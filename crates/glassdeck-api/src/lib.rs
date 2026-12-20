@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 10;
+pub const API_FORMAT_VERSION: u32 = 11;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
 /// glassdeckd exits with this when another glassdeckd already runs for the user, so a program that started
@@ -104,7 +104,22 @@ pub struct Status {
     /// Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is.
     pub theme_problem: Option<String>,
     pub blocked: Vec<BlockedPackage>,
-    pub applied: Vec<AppliedPackage>,
+    pub applied: AppliedTheme,
+}
+
+/// What the last theme that was applied uses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AppliedTheme {
+    pub packages: Vec<AppliedPackage>,
+    pub layers: Vec<AppliedLayer>,
+}
+
+/// A key layer as the last theme that was applied has it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AppliedLayer {
+    pub layer: LayerId,
+    /// The same as its library file's, until that changes
+    pub content_hash: String,
 }
 
 /// A package as the last theme that was applied has it, the built-in background aside.
@@ -461,8 +476,8 @@ pub enum Event {
     Streams { streams: Streams },
     /// Every blocked package, whenever another one is
     Blocked { packages: Vec<BlockedPackage> },
-    /// Every applied package, after a theme is pushed or the keyboard is brought up to date
-    Applied { packages: Vec<AppliedPackage> },
+    /// After a theme is pushed or the keyboard is brought up to date
+    Applied { applied: AppliedTheme },
 }
 
 #[cfg(test)]

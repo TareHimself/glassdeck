@@ -46,6 +46,13 @@ impl Deck {
     }
 }
 
+/// A hash of `value` as JSON, whatever order its objects' keys are in.
+pub fn json_hash(value: &impl serde::Serialize) -> Result<String> {
+    let mut hash = Fnv::new();
+    hash.add(sorted_json(&serde_json::to_value(value)?).as_bytes());
+    Ok(hash.hex())
+}
+
 struct ContentHash(Fnv);
 
 impl ContentHash {

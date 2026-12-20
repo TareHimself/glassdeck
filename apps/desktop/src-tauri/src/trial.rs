@@ -2,6 +2,7 @@
 //! made for an older API, with no promise that it works on this one. One that still works after it's
 //! saved, and passes its checks, gets this build's API in its `manifest.json`.
 
+use glassdeck_widget::PackageScript as _;
 use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -488,7 +488,7 @@ mod tests {
     #[test]
     #[ignore = "needs luau-lsp in GLASSDECK_NATIVE or target/native"]
     fn hovering_a_built_in_shows_the_comment_above_it_in_the_type_files() {
-        let native = crate::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"));
+        let native = crate::native::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"));
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-hover-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();

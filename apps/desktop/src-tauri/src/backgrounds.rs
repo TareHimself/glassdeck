@@ -1,11 +1,10 @@
 //! Backgrounds in the library: a canvas is a source folder packed with Slang; a video is converted once
 //! and kept as the result (see `videos`).
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageId, PackageType, QualifiedId, SourceCanvas,
+    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageType, QualifiedId, SourceCanvas,
     new_manifest, pack_folder, write_details,
 };
 use glassdeck_slang::pack::CANVAS_SOURCE;
@@ -15,7 +14,7 @@ use glassdeck_slang::types::ScriptTypes;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::library::{LibraryError, PackageFolder, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, unpack_into_library, write_sources};
+use crate::library::{create_package, write_files, NewPackage, LibraryError, PackageFolder, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, read_sources, typed_folder, unpack_into_library, write_sources};
 use crate::videos::{self, Conversion, VideoCut, VideoRecord};
 
 /// What marks a folder as a video background: where its video came from and how it was cut.
@@ -64,9 +63,7 @@ pub struct NewBackground {
 
 /// A checked request to create a background: everything past here trusts it.
 struct ValidNewBackground {
-    title: String,
-    id: PackageId,
-    qualified: QualifiedId,
+    package: NewPackage,
     content: ValidContent,
 }
 
@@ -77,21 +74,16 @@ enum ValidContent {
 }
 
 fn parse_new(root: &Path, new: NewBackground) -> Result<ValidNewBackground, LibraryError> {
-    let title = new.title.trim().to_owned();
-    if title.is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give the background a title".into() });
-    }
-    let id = PackageId::parse(new.id.trim()).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
-    let qualified = QualifiedId::new(PackageType::Background, &id);
+    let package = NewPackage::parse(PackageType::Background, &new.title, &new.id)?;
     let content = match new.content {
         NewContent::Canvas => ValidContent::Canvas,
         NewContent::Video { source, cut } => {
-            let (record, conversion) = videos::plan(&qualified, &root.join(qualified.as_str()), &PathBuf::from(source.trim()), cut)?;
+            let (record, conversion) = videos::plan(&package.qualified, &root.join(package.qualified.as_str()), &PathBuf::from(source.trim()), cut)?;
             ValidContent::Video { record, conversion }
         }
         NewContent::Image { source } => ValidContent::Image(crate::images::prepare(&PathBuf::from(source.trim()))?),
     };
-    Ok(ValidNewBackground { title, id, qualified, content })
+    Ok(ValidNewBackground { package, content })
 }
 
 /// The files a new background starts with, by name.
@@ -103,7 +95,7 @@ fn starting_files(new: &ValidNewBackground) -> Vec<(&'static str, String)> {
         ValidContent::Video { .. } => (None, None),
     };
     let details = content.map(|content| write_details::<DeckFormat>(&Kind::Background(content)).expect("a background's details serialize"));
-    let deck = new_manifest(&new.id, &new.title, &first_version(), api, PackageType::Background, details);
+    let deck = new_manifest(&new.package.id, &new.package.title, &first_version(), api, PackageType::Background, details);
     let mut files = vec![(MANIFEST, manifest_text(&deck))];
     match &new.content {
         ValidContent::Canvas => files.extend([
@@ -165,20 +157,10 @@ pub fn list_backgrounds(root: &Path) -> Result<BackgroundList, LibraryError> {
 /// Makes the background's folder; a video's conversion is returned for the caller to start.
 pub fn create_background(root: &Path, new: NewBackground) -> Result<(BackgroundSummary, Option<Conversion>), LibraryError> {
     let new = parse_new(root, new)?;
-    let folder = root.join(new.qualified.as_str());
-    if folder.exists() {
-        return Err(LibraryError::AlreadyExists { id: new.qualified.to_string() });
-    }
-    let staging = root.join(format!(".new-{}", new.qualified));
-    fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
-    for (name, text) in starting_files(&new) {
-        let path = staging.join(name);
-        fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
-    }
-    if let ValidContent::Image(image) = &new.content {
-        crate::images::write(&staging, image)?;
-    }
-    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
+    let folder = create_package(root, &new.package, |folder| {
+        write_files(folder, starting_files(&new))?;
+        if let ValidContent::Image(image) = &new.content { crate::images::write(folder, image) } else { Ok(()) }
+    })?;
     let conversion = match new.content {
         ValidContent::Canvas | ValidContent::Image(_) => None,
         ValidContent::Video { conversion, .. } => Some(conversion),
@@ -186,7 +168,6 @@ pub fn create_background(root: &Path, new: NewBackground) -> Result<(BackgroundS
     Ok((background_summary(&folder)?, conversion))
 }
 
-/// The summary of a folder known to hold a background.
 /// Copies a background's `.deck` into the library, as Pack .deck made it.
 pub fn import_background(root: &Path, deck: &Path) -> Result<BackgroundSummary, LibraryError> {
     let package = Deck::open(deck).map_err(crate::library::not_a_package)?;
@@ -197,6 +178,7 @@ pub fn import_background(root: &Path, deck: &Path) -> Result<BackgroundSummary, 
     background_summary(&folder)
 }
 
+/// The summary of a folder known to hold a background.
 pub fn background_summary(folder: &Path) -> Result<BackgroundSummary, LibraryError> {
     summarize(folder)?.ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("it isn't a background")))
 }
@@ -319,6 +301,7 @@ pub fn export_background(background: &PackageFolder, out: &Path, native: &Path) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use crate::library::{Unopenable, duplicate_package, list_widgets, rename_package};
 
     fn scratch(name: &str) -> PathBuf {

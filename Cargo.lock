@@ -2054,6 +2054,7 @@ name = "glassdeck-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "glassdeck-key-layers",
  "glassdeck-paths",
  "serde",
  "serde_json",
@@ -2234,6 +2235,7 @@ dependencies = [
  "glassdeck-layout",
  "serde",
  "serde_json",
+ "specta",
 ]
 
 [[package]]
@@ -2309,6 +2311,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glassdeck-draw",
+ "glassdeck-key-layers",
+ "glassdeck-layout",
  "glassdeck-package",
  "glow",
  "js-sys",

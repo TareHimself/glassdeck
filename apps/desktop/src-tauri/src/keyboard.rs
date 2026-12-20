@@ -298,8 +298,10 @@ pub fn keep_key_actuations(running: &Running, kept: &KeyActuations) -> Result<()
     if changes.is_empty() {
         return Ok(());
     }
-    scanner::set_key_actuations(&changes).map_err(failed(KEEPING_ACTUATION))?;
-    Ok(())
+    match scanner::set_key_actuations(&changes).map_err(failed(KEEPING_ACTUATION))? {
+        scanner::ActuationsSet::Set => Ok(()),
+        scanner::ActuationsSet::NotSupported { firmware } => Err(KeyboardError::CantMoveActuation { firmware }),
+    }
 }
 
 fn take_turn() -> Result<Turn, KeyboardError> {

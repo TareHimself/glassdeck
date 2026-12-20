@@ -22,11 +22,13 @@ import { overviewClass } from "../components/OverviewParts";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { previewedOf, useEffectPreview } from "../effects";
 import { refreshStreams, useGlassdeckd } from "../glassdeckd";
-import { itemsOf as listedItems, keyOf, ordered, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
+import { itemsOf, keyOf, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
 import { Latest, useLatest } from "../latest";
-import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer } from "../library";
+import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer, type Listed } from "../library";
 import type { Box } from "../placement";
 import { nextPreviewRun, pngUrl } from "../previews";
+import { usePlacedKeys } from "../previewWasm";
+import pageStyles from "../components/Page.module.css";
 
 export type View = "base" | "fn";
 
@@ -117,19 +119,16 @@ function useWidgetTiles(widgets: ThemeWidget[]): LibraryError | null {
   return failed;
 }
 
-/** One of the library's lists, as the Overview loads it. */
-type Listed<T> = { state: "loading" } | { state: "ready"; items: T[] } | { state: "failed"; error: LibraryError };
+type Library<T> = Listed<{ items: T[] }>;
 
-function listed<T, L>(answer: Answer<L>, items: (list: L) => T[]): Listed<T> {
+function listed<T, L>(answer: Answer<L>, items: (list: L) => T[]): Library<T> {
   return answer.status === "ok" ? { state: "ready", items: items(answer.data) } : { state: "failed", error: answer.error };
 }
 
-const itemsOf = <T,>(list: Listed<T>): T[] => (list.state === "ready" ? list.items : []);
-
 function useLibrary() {
-  const [backgrounds, setBackgrounds] = useState<Listed<BackgroundSummary>>({ state: "loading" });
-  const [widgets, setWidgets] = useState<Listed<WidgetSummary>>({ state: "loading" });
-  const [effects, setEffects] = useState<Listed<EffectSummary>>({ state: "loading" });
+  const [backgrounds, setBackgrounds] = useState<Library<BackgroundSummary>>({ state: "loading" });
+  const [widgets, setWidgets] = useState<Library<WidgetSummary>>({ state: "loading" });
+  const [effects, setEffects] = useState<Library<EffectSummary>>({ state: "loading" });
   const builtIn = useBuiltInBackground();
   useEffect(() => {
     void commands.listBackgrounds().then((r) => setBackgrounds(listed(r, (l) => l.backgrounds)));
@@ -183,30 +182,27 @@ export function useOverviewPicture(draft: Theme | null) {
 }
 
 /** How each key looks with the theme's layers on it, and which keys are Fn. With a `selected` layer, its keys stand out. */
-export function useKeyLooks(draft: Theme | null, layout: PanelLayout | null, view: View, selected: string | null = null): { looks: CapLook[]; fnKeys: number[] } {
-  const layers = listedItems(useLayers());
-  const sets = listedItems(useKeySets());
+function useKeyLooks(draft: Theme, layout: PanelLayout | null, view: View, selected: string | null = null): { looks: CapLook[]; fnKeys: number[] } {
+  const layers = itemsOf(useLayers());
+  const sets = itemsOf(useKeySets());
   const placedFace = usePlacedFaces(sets, layers.map((l) => l.layer));
-  if (!draft || !layout) return { looks: [], fnKeys: [] };
+  const placedKeys = usePlacedKeys();
+  if (!layout) return { looks: [], fnKeys: [] };
 
   const fnKeys = layout.slots.flatMap((slot, i) => (slot === null ? [i] : []));
-  const live = ordered(stackOf(draft, view)).filter((e) => !e.controlled);
-  const layerById = (id: string) => layers.find((l) => l.id === id)?.layer;
-  const placedAt = (layerId: string, key: number) => {
-    const slot = layout.slots[key];
-    return slot ? layerById(layerId)?.slots[slot] : undefined;
-  };
+  const slots = Object.fromEntries(layers.map((l) => [l.id, Object.keys(l.layer.slots)]));
+  const shown = placedKeys?.(stackOf(draft, view), slots) ?? [];
+  const chosen = (selected && placedKeys?.([{ layer: selected }], slots)) || [];
+  const dimmed = layers.some((l) => l.id === selected);
   const looks = layout.keys.map((_, i): CapLook => {
     const isFn = fnKeys.includes(i);
-    const slot = layout.slots[i];
-    const mine = selected ? placedAt(selected, i) : undefined;
-    const topLayer = mine ? selected : live.find((e) => placedAt(e.layer, i))?.layer;
-    const top = topLayer ? placedAt(topLayer, i) : undefined;
-    const known = top ? keyOf(sets, top.set, top.key) : null;
+    const at = chosen[i] ?? shown[i];
+    const from = at ? layers.findIndex((l) => l.id === at.layer) : -1;
+    const key = at && layers[from]?.layer.slots[at.slot];
     return {
-      cap: slot && top ? { kind: "placed", face: placedFace(layers.findIndex((l) => l.id === topLayer), slot), title: known?.key.title ?? top.key } : { kind: "plain", dim: !!selected && !!layerById(selected) && !isFn },
+      cap: key ? { kind: "placed", face: placedFace(from, at.slot), title: keyOf(sets, key.set, key.key)?.key.title ?? key.key } : { kind: "plain", dim: dimmed && !isFn },
       background: isFn && view === "fn" ? "var(--fn-cap)" : undefined,
-      border: mine ? "2px solid var(--accent-soft)" : undefined,
+      border: chosen[i] ? "2px solid var(--accent-soft)" : undefined,
     };
   });
   return { looks, fnKeys };
@@ -220,8 +216,10 @@ type Editing = {
   remove: (index: number) => void;
 };
 
+export type Picture = ReturnType<typeof useOverviewPicture>;
+
 type PictureProps = {
-  picture: ReturnType<typeof useOverviewPicture>;
+  picture: Picture;
   theme: Theme;
   /** Null hides the keys */
   looks: CapLook[] | null;
@@ -233,7 +231,7 @@ type PictureProps = {
 };
 
 /** The keyboard as the theme makes it look: the same on both of the Overview's tabs. */
-export function OverviewPicture({ picture, theme, looks, onPress, panelRef, boxOf = (widget) => widget, editing }: PictureProps) {
+function OverviewPicture({ picture, theme, looks, onPress, panelRef, boxOf = (widget) => widget, editing }: PictureProps) {
   const { layout, library, background } = picture;
   const stream = picture.attached ? theme.stream : null;
   const titleOf = (id: string) => library.widgets.find((w) => w.id === id)?.title ?? id;
@@ -269,12 +267,43 @@ export function OverviewPicture({ picture, theme, looks, onPress, panelRef, boxO
   );
 }
 
-/** The row under the keyboard: a tab's own controls, then what panel it is. */
-export function UnderPicture({ children }: { children?: ReactNode }) {
+/** What one of the Overview's tabs puts on the keyboard and around it. */
+export type OverviewTab = Pick<PictureProps, "panelRef" | "boxOf" | "editing"> & {
+  /** The stack the keys show, and the layer picked out on them */
+  view: View;
+  layer?: string | null;
+  onFnKey?: () => void;
+  problems?: string[];
+  /** Over the keyboard, reaching past its edges */
+  over?: ReactNode;
+  under?: ReactNode;
+  aside: ReactNode;
+};
+
+/** The keyboard, the row under it and a side panel, as `tab` has them. The keyboard stays as tabs change. */
+export function OverviewColumns({ picture, theme, showKeys, tab }: { picture: Picture; theme: Theme; showKeys: boolean; tab: OverviewTab }) {
+  const { looks, fnKeys } = useKeyLooks(theme, picture.layout, tab.view, tab.layer);
   return (
-    <div className={overviewClass.below}>
-      {children}
-      <span className={overviewClass.panelNote}>1920 × 1080 panel, ANSI</span>
+    <div className={pageStyles.columns}>
+      <section aria-label="Keyboard preview" className={pageStyles.main}>
+        <div className={overviewClass.stage}>
+          <OverviewPicture
+            picture={picture}
+            theme={theme}
+            looks={showKeys ? looks : null}
+            onPress={(key) => fnKeys.includes(key) && tab.onFnKey?.()}
+            panelRef={tab.panelRef}
+            boxOf={tab.boxOf}
+            editing={tab.editing}
+          />
+          <div className={overviewClass.controls}>{tab.over}</div>
+        </div>
+        <div className={overviewClass.below}>
+          {tab.under}
+          <span className={overviewClass.panelNote}>1920 × 1080 panel, ANSI</span>
+        </div>
+      </section>
+      <aside className={pageStyles.aside}>{tab.aside}</aside>
     </div>
   );
 }

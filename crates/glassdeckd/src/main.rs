@@ -222,7 +222,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         uplink,
         keyboard: config.keyboard,
         theme_problem: Mutex::new(current.problem().map(str::to_owned)),
-        applied: Mutex::new(current.copies(&held)),
+        applied: Mutex::new(current.applied(&held)?),
         active: Mutex::new(held),
         large_uploads: Mutex::new(0),
         theme_file: paths.theme.clone(),

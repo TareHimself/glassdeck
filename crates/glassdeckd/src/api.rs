@@ -2,7 +2,6 @@
 //! The routes and their types are in glassdeck-api. Handlers run glassdeckd's blocking work on
 //! tokio's blocking pool; `/events` streams what changes as it happens.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -17,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use glassdeck_api::{
+    AppliedLayer, AppliedTheme, LayerId,
     API_FORMAT_VERSION, ApiFile, AppliedPackage, ErrorCode, Event, HostVersions, LinkStatus, ShowState, Status, StreamEntry, StreamMode, Streams, Theme,
     ThemeApplied, ThemePush,
 };
@@ -28,7 +28,7 @@ use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::active::{ActivePackages, AppliedCopy};
+use crate::active::ActivePackages;
 use crate::blocked::{self, BlockedPackages};
 use crate::error::{Failure, answer, conflict};
 use crate::link::Uplink;
@@ -36,7 +36,7 @@ use crate::module_host::HostCommand;
 use crate::runner::{Choice, Reached, Runner};
 use crate::attached::{Attachments, Change};
 use crate::streams::{self, HostCanvas, MonitorStream, Playing, Stream, StreamName, monitor_streams};
-use crate::theme::{self, ActiveTheme, Current};
+use crate::theme::{self, ActiveTheme, AppliedCopies, Current};
 
 /// How long starting a source may take before the client is told it's still starting (CEF is the slow one).
 const START_WAIT: Duration = Duration::from_secs(30);
@@ -69,7 +69,7 @@ pub struct Api {
     pub theme_problem: Mutex<Option<String>>,
     /// The copies last applied, which the status can't wait for either. `active` can have newer ones, if
     /// a push fails after it's taken them in.
-    pub applied: Mutex<BTreeMap<QualifiedId, AppliedCopy>>,
+    pub applied: Mutex<AppliedCopies>,
     pub module_host: Sender<HostCommand>,
     pub blocked: Arc<BlockedPackages>,
     pub events: broadcast::Sender<Event>,
@@ -141,26 +141,29 @@ impl Api {
             stream: self.runner.status(),
             theme_problem: self.theme_problem.lock().expect("theme problem poisoned").clone(),
             blocked: self.blocked.all().iter().map(blocked::to_api).collect(),
-            applied: self.applied_packages(&self.applied.lock().expect("applied packages poisoned")),
+            applied: self.applied_now(&self.applied.lock().expect("applied copies poisoned")),
         }
     }
 
     /// It's locked until they're sent, so older ones never follow newer ones.
     fn publish_applied(&self) {
-        let applied = self.applied.lock().expect("applied packages poisoned");
-        self.publish(Event::Applied { packages: self.applied_packages(&applied) });
+        let applied = self.applied.lock().expect("applied copies poisoned");
+        self.publish(Event::Applied { applied: self.applied_now(&applied) });
     }
 
-    fn applied_packages(&self, applied: &BTreeMap<QualifiedId, AppliedCopy>) -> Vec<AppliedPackage> {
+    fn applied_now(&self, applied: &AppliedCopies) -> AppliedTheme {
         let inventory = self.uplink.inventory();
-        applied
+        let packages = applied
+            .packages
             .iter()
             .map(|(id, copy)| AppliedPackage {
                 package: id.to_string(),
                 content_hash: copy.content_hash.clone(),
                 on_keyboard: inventory.as_ref().map(|held| held.get(&Board::file_name(id)) == Some(&copy.board_digest)),
             })
-            .collect()
+            .collect();
+        let layers = applied.layers.iter().map(|(id, hash)| AppliedLayer { layer: LayerId(id.clone()), content_hash: hash.clone() }).collect();
+        AppliedTheme { packages, layers }
     }
 
     fn streams(&self) -> Result<Streams> {
@@ -251,7 +254,7 @@ impl Api {
         let chosen = active.stream.clone();
         *guard = Current::Shown { theme: theme.clone(), active };
         *self.theme_problem.lock().expect("theme problem poisoned") = None;
-        *self.applied.lock().expect("applied packages poisoned") = guard.copies(&held);
+        *self.applied.lock().expect("applied copies poisoned") = guard.applied(&held)?;
         let change = self.change_stream(stream_before.as_ref(), chosen, found)?;
         drop((held, guard));
         self.publish(Event::Theme { theme });
@@ -597,6 +600,7 @@ mod tests {
     use glassdeck_proto::{HeldPackage, Message};
 
     use super::*;
+    use std::collections::BTreeMap;
     use crate::feeds::Feeds;
     use crate::runner::StatusBoard;
 
@@ -681,14 +685,14 @@ mod tests {
         let mut events = api.events.subscribe();
         let mut check = |hash: &str, on_keyboard: Option<bool>, why: &str| {
             let expected = vec![AppliedPackage { package: id.into(), content_hash: hash.into(), on_keyboard }];
-            assert_eq!(api.status().applied, expected, "{why}");
+            assert_eq!(api.status().applied.packages, expected, "{why}");
             let told = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|event| match event {
-                Event::Applied { packages } => Some(packages),
+                Event::Applied { applied } => Some(applied.packages),
                 _ => None,
             });
             assert_eq!(told.last(), Some(expected), "{why}");
         };
-        assert!(api.status().applied.is_empty(), "the built-in background isn't listed");
+        assert!(api.status().applied.packages.is_empty(), "the built-in background isn't listed");
 
         push(&first).unwrap();
         check(&first_hash, None, "the keyboard hasn't said what it has");
@@ -706,10 +710,10 @@ mod tests {
         check(&second_hash, Some(true), "the same copy works this time");
         let held = ActivePackages::open(scratch.0.join("active")).unwrap();
         let restored = Current::restored(theme::load(&api.theme_file).unwrap(), &theme::packages(held.folder()).unwrap(), &held, &theme::Layers::new());
-        assert_eq!(restored.copies(&held), *api.applied.lock().unwrap(), "after a restart");
+        assert_eq!(restored.applied(&held).unwrap(), *api.applied.lock().unwrap(), "after a restart");
 
         api.apply_theme(ThemePush { theme: starting(), packages: BTreeMap::new(), layers: BTreeMap::new() }).unwrap();
-        assert!(api.status().applied.is_empty(), "it isn't used any more");
+        assert!(api.status().applied.packages.is_empty(), "it isn't used any more");
     }
 
     /// Attaches a stream that never sends a picture.

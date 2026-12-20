@@ -1,4 +1,3 @@
-import { forgetFaces, panelKeySize } from "../keyLayers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey } from "../bindings";
@@ -8,6 +7,7 @@ import { Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMed
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog } from "../components/SourcePanel";
+import { forgetFaces, panelKeySize, useFaces } from "../keyLayers";
 import { keyLines, type LineRange } from "../keyLines";
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEditor";
@@ -26,8 +26,6 @@ const NARROW = { gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto"
 type Mode = "editor" | "resources";
 type KeyKind = "scripted" | "designed";
 type Picked = { kind: KeyKind; id: string };
-/** A scripted key's look as the saved set draws it, up and pressed */
-type Drawn = { up: string; down: string | null };
 
 /** What `ui:image` and `ui:sprite` can draw: a keyboard PNG, SVG or sprite. */
 const isLook = (file: ResourceFile) => file.half === "keyboard" && (file.sprite?.state === "ready" || /\.(svg|png)$/i.test(file.path));
@@ -77,7 +75,8 @@ export function KeySetEditor() {
   const [resources, setResources] = useState<ResourceList | null>(null);
   const [resourcesVersion, setResourcesVersion] = useState(0);
   const [keySize, setKeySize] = useState<{ w: number; h: number } | null>(null);
-  const [drawn, setDrawn] = useState<Map<string, Drawn>>(new Map());
+  /** The pressed look of each key pressed since the last save */
+  const [pressedFaces, setPressedFaces] = useState<Map<string, string>>(new Map());
   const [pressed, setPressed] = useState(false);
   const log = useDebugLog();
   const narrow = useMediaQuery("(max-width: 900px)");
@@ -96,9 +95,10 @@ export function KeySetEditor() {
         setKeyTab(first.design ? "designed" : "scripted");
       }
     },
-    saved: () => {
+    saved: (summary) => {
       setAdded([]);
-      forgetFaces(id);
+      setPressedFaces(new Map());
+      forgetFaces(summary);
     },
     edited: (summary) => JSON.stringify(designedOf(summary)) !== JSON.stringify(designed),
     refuse: (): LibraryError | null => {
@@ -120,18 +120,7 @@ export function KeySetEditor() {
 
   const scripted = useMemo(() => (summary ? [...scriptedOf(summary), ...added] : added), [summary, added]);
 
-  useEffect(() => {
-    if (!summary || !keySize) return;
-    let live = true;
-    const keys = scriptedOf(summary);
-    void Promise.all(keys.map((key) => commands.drawSetKey(id, key.id, keySize.w, keySize.h, false))).then((results) => {
-      if (!live) return;
-      setDrawn(new Map(keys.flatMap((key, i) => (results[i]?.status === "ok" ? [[key.id, { up: results[i].data, down: null }] as const] : []))));
-    });
-    return () => {
-      live = false;
-    };
-  }, [id, summary, keySize]);
+  const faceOf = useFaces(summary ? [summary] : []);
 
   const allFiles = useMemo(() => resources?.files ?? [], [resources]);
   const looks = useMemo(() => allFiles.filter(isLook), [allFiles]);
@@ -200,10 +189,10 @@ export function KeySetEditor() {
   const press = () => {
     setPressed(true);
     window.setTimeout(() => setPressed(false), PRESS_MS);
-    if (!scriptedKey || !keySize || drawn.get(scriptedKey.id)?.down) return;
+    if (!scriptedKey || !keySize || pressedFaces.has(scriptedKey.id)) return;
     const keyId = scriptedKey.id;
-    void commands.drawSetKey(id, keyId, keySize.w, keySize.h, true).then((result) => {
-      if (result.status === "ok") setDrawn((d) => new Map(d).set(keyId, { up: d.get(keyId)?.up ?? result.data, down: result.data }));
+    void commands.drawPressedKey(id, keyId, keySize.w, keySize.h).then((result) => {
+      if (result.status === "ok") setPressedFaces((faces) => new Map(faces).set(keyId, result.data));
     });
   };
 
@@ -216,8 +205,7 @@ export function KeySetEditor() {
       const look = key ? lookOf(key.design.look) : undefined;
       return <KeySetKeyFace setId={id} look={look} tint={key?.design.tint} thumb={thumbOf(look)} title={title} size={size} />;
     }
-    const looks = drawn.get(keyId);
-    return <KeySetKeyFace setId={id} drawn={(down ? looks?.down : null) ?? looks?.up} title={title} size={size} />;
+    return <KeySetKeyFace setId={id} drawn={(down ? pressedFaces.get(keyId) : undefined) ?? faceOf(id, keyId)?.src} title={title} size={size} />;
   };
   const current = designedKey ? { kind: "designed" as const, ...designedKey } : scriptedKey ? { kind: "scripted" as const, ...scriptedKey } : null;
 

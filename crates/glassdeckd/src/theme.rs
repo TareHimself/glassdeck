@@ -13,7 +13,7 @@ use glassdeck_api::{THEME_FORMAT_VERSION, Theme, ThemeStacks};
 use glassdeck_key_layers::Stacks;
 use glassdeck_key_layers::doc::{DeclaredKeys, KeyLayersDoc, LayerFile};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
-use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId};
+use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId, json_hash};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, RunsOn, WidgetSlot};
 use serde_json::{Map, Value as Json};
 
@@ -200,6 +200,14 @@ impl ActiveTheme {
     }
 }
 
+/// Which copy of each package and key layer was applied.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppliedCopies {
+    pub packages: BTreeMap<QualifiedId, AppliedCopy>,
+    /// Each layer's content hash, by its id in the app's library
+    pub layers: BTreeMap<String, String>,
+}
+
 /// The last theme pushed.
 pub enum Current {
     /// What the keyboard is kept up to date with
@@ -237,9 +245,11 @@ impl Current {
         }
     }
 
-    /// Which copies of its packages are held, if it can be shown.
-    pub fn copies(&self, held: &ActivePackages) -> BTreeMap<QualifiedId, AppliedCopy> {
-        self.active().map(|active| held.copies(&active.package_ids())).unwrap_or_default()
+    /// What's applied with it, if it can be shown.
+    pub fn applied(&self, held: &ActivePackages) -> Result<AppliedCopies> {
+        let Some(active) = self.active() else { return Ok(AppliedCopies::default()) };
+        let layers = active.key_layers.layers.iter().map(|(id, layer)| Ok((id.clone(), json_hash(layer)?))).collect::<Result<_>>()?;
+        Ok(AppliedCopies { packages: held.copies(&active.package_ids()), layers })
     }
 
     pub fn problem(&self) -> Option<&str> {
@@ -401,6 +411,12 @@ mod tests {
         assert_eq!(active.key_layers.layers.keys().collect::<Vec<_>>(), ["music"], "only what the stacks use is kept");
         assert_eq!(active.key_layers.stacks.base[0].priority, glassdeck_api::LayerPriority::High);
         assert!(active.key_layers.stacks.fn_[0].controlled);
+
+        let folder = std::env::temp_dir().join(format!("glassdeckd-applied-layers-{}", std::process::id()));
+        let held = ActivePackages::open(folder.clone()).unwrap();
+        let applied = Current::Shown { theme, active }.applied(&held).unwrap();
+        assert_eq!(applied.layers, BTreeMap::from([("music".to_owned(), json_hash(&music_layer()).unwrap())]), "the app compares this with its library's copy");
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -50,7 +50,7 @@ function applyEvent(current: Connection, event: Event): Connection {
     case "blocked":
       return { state: "connected", status: { ...status, blocked: event.packages } };
     case "applied":
-      return { state: "connected", status: { ...status, applied: event.packages } };
+      return { state: "connected", status: { ...status, applied: event.applied } };
     case "streams":
       return current;
   }

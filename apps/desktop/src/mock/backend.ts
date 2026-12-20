@@ -11,7 +11,7 @@ import type {
   Layer,
   NewKeySet,
   TravelRead,
-  AppliedPackage,
+  AppliedTheme,
   AppSettings,
   BackgroundSummary,
   BlockedPackage,
@@ -56,7 +56,8 @@ import type {
   WidgetSummary,
 } from "../bindings";
 import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES,
-  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, OBS_RESOURCES, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
+  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, OBS_RESOURCES, RIPPLE_SHADER, type StoredLayer, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
+import { stackedLayers } from "../keyLayers";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -83,7 +84,7 @@ void main() { color = vec4(0.0, 0.0, 0.0, 1.0); }
 `;
 
 /** A library a test puts in place of the usual samples, with `localStorage["glassdeck.mock.library"]`. */
-export type MockLibrary = Partial<{ widgets: WidgetSummary[]; backgrounds: BackgroundSummary[]; effects: EffectSummary[]; theme: Partial<Theme>; keyboard: Partial<{ build: GlassdeckBuild; offer: GlassdeckOffer; backups: BackupSummary[]; scannerFirmware: string; serial: string; freeBytes: number }>; layers: LayerItem[]; keySets: KeySetSummary[]; stacks: Theme["stacks"]; controllers: ControllerSummary[]; keyLabels: string[]; options: Record<string, { set: PanelItem[]; keys: Record<string, PanelItem[]> }>; resources: Record<string, MockResource[]>; /** A widget's scripts, by file name */ files: Record<string, Record<string, string>>; /** The one frame a canvas preview shows */ canvas: { time: number; inputs: { name: string; values: number[] }[] }; videos: Record<string, ConvertedVideo> }>;
+export type MockLibrary = Partial<{ widgets: WidgetSummary[]; backgrounds: BackgroundSummary[]; effects: EffectSummary[]; theme: Partial<Theme>; keyboard: Partial<{ build: GlassdeckBuild; offer: GlassdeckOffer; backups: BackupSummary[]; scannerFirmware: string; serial: string; freeBytes: number }>; layers: StoredLayer[]; keySets: KeySetSummary[]; stacks: Theme["stacks"]; controllers: ControllerSummary[]; keyLabels: string[]; options: Record<string, { set: PanelItem[]; keys: Record<string, PanelItem[]> }>; resources: Record<string, MockResource[]>; /** A widget's scripts, by file name */ files: Record<string, Record<string, string>>; /** The one frame a canvas preview shows */ canvas: { time: number; inputs: { name: string; values: number[] }[] }; videos: Record<string, ConvertedVideo> }>;
 const library = JSON.parse(localStorage.getItem("glassdeck.mock.library") ?? "{}") as MockLibrary;
 
 /** The app's native side, faked in memory for running the frontend in a plain browser. */
@@ -133,19 +134,25 @@ function libraryCopy(id: string): LibraryCopy {
   return { state: "found", content_hash: state.contents.get(id) ?? JSON.stringify(files) };
 }
 
-/** Every package in the theme, as the library has them now. */
-function appliedPackages(): AppliedPackage[] {
+/** A layer as `list_layers` gives it. */
+const layerItem = (stored: StoredLayer): LayerItem => ({ ...stored, content_hash: JSON.stringify(stored.layer) });
+
+/** Everything in the theme, as the library has it now. */
+function appliedNow(): AppliedTheme {
   const effect = state.theme.effect?.package;
   const used = new Set([state.theme.background.package, ...(state.theme.widgets ?? []).map((w) => w.package), ...(effect ? [effect] : [])]);
-  return [...used].flatMap((id) => {
+  const packages = [...used].flatMap((id) => {
     const copy = libraryCopy(id);
     return copy.state === "found" ? [{ package: id, content_hash: copy.content_hash, on_keyboard: true }] : [];
   });
+  const stacked = stackedLayers(state.theme);
+  const layers = state.layers.filter((l) => stacked.includes(l.id)).map((l) => ({ layer: l.id, content_hash: layerItem(l).content_hash }));
+  return { packages, layers };
 }
 
-function setApplied(applied: AppliedPackage[]) {
+function setApplied(applied: AppliedTheme) {
   state.status = { ...state.status, applied };
-  glassdeckd({ state: "message", event: { type: "applied", packages: applied } });
+  glassdeckd({ state: "message", event: { type: "applied", applied } });
 }
 
 const notFound = (id: string): LibraryError => ({ kind: "not_found", id });
@@ -165,12 +172,12 @@ const SAMPLE_ICONS: Record<string, string> = {
 };
 const SAMPLE_SETS = ["key_set.local.user.media", "key_set.local.user.shortcuts"];
 
-/** A key's face as its set's script might draw it, so the mock's previews look like the keyboard's. */
 /** The real commands take u32 sizes and refuse fractions. */
 function wholePixels(w: unknown, h: unknown) {
   if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`invalid args: a key size must be whole pixels, got ${w} by ${h}`);
 }
 
+/** A key's face as its set's script might draw it, so the mock's previews look like the keyboard's. */
 function mockFace(set: string, key: SetKey, options: Args = {}): string {
   const tile = (fill: string, body: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${body}</svg>`)}`;
   const text = (t: string, size = 22, fill = "#fff") => `<text x="32" y="${32 + size * 0.35}" text-anchor="middle" font-family="sans-serif" font-size="${size}" font-weight="700" fill="${fill}">${t}</text>`;
@@ -783,7 +790,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     state.secrets.waiting.clear();
     state.theme = structuredClone(theme as Theme);
     state.status = { ...state.status, theme_problem: null };
-    setApplied(appliedPackages());
+    setApplied(appliedNow());
     glassdeckd({ state: "message", event: { type: "theme", theme: state.theme } });
     return { theme: { stream: null } };
   },
@@ -824,7 +831,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
-  list_layers: () => ({ layers: [...state.layers].sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [] }),
+  list_layers: () => ({ layers: state.layers.map(layerItem).sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [] }),
   save_layer: ({ id, layer }) => {
     const saved = layer as Layer;
     if (saved.name.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;
@@ -861,7 +868,9 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const config = files.find((f) => f.name === "config.luau")?.text ?? "";
     const scripted = [...config.matchAll(/^key\("([a-z_][a-z0-9_]*)",\s*"([^"]*)"(.*)$/gm)].map(([, id, title, rest]) => ({ id, title, prevents_default: /prevents_default\s*=\s*true/.test(rest ?? ""), design: null }));
     const designs = (designed as DesignedKeyEdit[]).map((k) => ({ id: k.id, title: k.title, prevents_default: false, design: k.design }));
-    return Object.assign(set, { title, version, keys: [...scripted, ...designs] });
+    const saved = Object.assign({ ...set }, { title, version, keys: [...scripted, ...designs] });
+    state.keySets = state.keySets.map((s) => (s === set ? saved : s));
+    return saved;
   },
   draw_set_keys: ({ id, w, h }) => {
     wholePixels(w, h);
@@ -874,13 +883,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
     if (!placed) throw notFound(key as string);
     return mockFace(id as string, placed, options as Args);
   },
-  draw_set_key: ({ id, key, w, h, pressed }) => {
+  draw_pressed_key: ({ key, w, h }) => {
     wholePixels(w, h);
-    const declared = state.keySets.find((s) => s.id === id)?.keys.find((k) => k.id === key);
-    if (declared && !pressed) return mockFace(id as string, declared);
     const label = (key as string).replace(/-/g, " ");
-    const fill = pressed ? "#6aa8ff" : "#e9edf3";
-    return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="38" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="${fill}">${label}</text></svg>`)}`;
+    return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="38" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#6aa8ff">${label}</text></svg>`)}`;
   },
   check_key_set: () => ({ problems: [], checked: 2 }),
   key_set_options: ({ id, setValues, key, keyValues }) => keySetOptions(id as string, setValues as Args, key as string | null, keyValues as Args),
@@ -1289,7 +1295,7 @@ function setKeyboard(connection: KeyboardLink) {
 
 /** As when glassdeckd has just started and can't use the packages it kept. */
 function setThemeProblem(theme_problem: string) {
-  state.status = { ...state.status, theme_problem, applied: [] };
+  state.status = { ...state.status, theme_problem, applied: { packages: [], layers: [] } };
   glassdeckd({ state: "message", event: { type: "status", status: state.status } });
 }
 
@@ -1371,7 +1377,7 @@ function stopHolding(command: string) {
 
 /** As when glassdeckd has tried to bring the keyboard up to date. */
 function setOnKeyboard(on_keyboard: boolean | null) {
-  setApplied(state.status.applied.map((a) => ({ ...a, on_keyboard })));
+  setApplied({ ...state.status.applied, packages: state.status.applied.packages.map((a) => ({ ...a, on_keyboard })) });
 }
 
 /** As when the app has tried a package. */
@@ -1391,7 +1397,7 @@ function dragFiles(type: "enter" | "drop" | "leave", paths: string[] = []) {
 }
 
 export function installMockBackend() {
-  state.status.applied = appliedPackages();
+  state.status.applied = appliedNow();
   mockWindows("main");
   mockConvertFileSrc("windows");
   // A test makes commands fail with `localStorage["glassdeck.mock.fail"] = JSON.stringify({ command: error })`.
