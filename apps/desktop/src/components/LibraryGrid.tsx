@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 import { GridHoverPlay, useHoverPlay } from "./hoverPlay";
 import styles from "./LibraryGrid.module.css";
 import { PlainButton, Text } from "../ui";
+import type { LibraryError, UnreadablePackage } from "../bindings";
+import { describeLibraryError, describeUnreadable, type Listed } from "../library";
+import { Problem } from "./Problem";
 
 /** Cards in as many columns of at least `minColWidth` as fit. One of them plays at a time. */
 export function LibraryGrid({ minColWidth = 260, children }: { minColWidth?: number; children: ReactNode }) {
@@ -32,3 +35,14 @@ export function NoMatch({ children }: { children: ReactNode }) {
 
 /** Card pictures: a strip of keys, or the panel at 16:9. */
 export const previewClass = { strip: styles.strip, panel: styles.panel };
+
+/** Why a library page couldn't list, why its last action failed, and each package it couldn't read. */
+export function LibraryProblems({ library, problem }: { library: Listed<{ unreadable: UnreadablePackage[] }>; problem: LibraryError | null }) {
+  return (
+    <>
+      {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
+      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      {library.state === "ready" && library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
+    </>
+  );
+}

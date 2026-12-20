@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, type BackgroundKind, type BackgroundSummary, type LibraryError, type UnreadablePackage } from "../bindings";
+import { commands, type BackgroundKind, type BackgroundSummary } from "../bindings";
 import { Button, Segments, Stack } from "../ui";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundBadges, ConvertingCover } from "../components/BackgroundBadges";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
-import { LibraryGrid, NewTile, previewClass } from "../components/LibraryGrid";
+import { LibraryGrid, NewTile, previewClass, LibraryProblems } from "../components/LibraryGrid";
 import { BackgroundThumb } from "../components/Thumbs";
 import { DropOverlay } from "../components/DropOverlay";
 import { useFileDrop, type DroppedFile } from "../fileDrop";
@@ -15,14 +15,13 @@ import { SearchRow } from "../components/SearchRow";
 import { setDraft, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
-import { describeLibraryError, describeUnreadable, useBuiltInBackground } from "../library";
+import { describeLibraryError, useBuiltInBackground, useListed } from "../library";
 import { useConverting } from "../conversions";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
 
-type Library = { state: "loading" } | { state: "ready"; backgrounds: BackgroundSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
 type Filter = "all" | BackgroundKind;
 /** The New background dialog; `opened` starts it afresh when another file is dropped while it's open. */
 type Creating = { state: "closed" } | { state: "open"; file: DroppedFile | undefined; opened: number };
@@ -57,17 +56,7 @@ function BackgroundCard({ background, inUse, use, useWhileConverting }: { backgr
   );
 }
 
-function useBackgrounds() {
-  const [library, setLibrary] = useState<Library>({ state: "loading" });
-  const reload = async () => {
-    const result = await commands.listBackgrounds();
-    setLibrary(result.status === "ok" ? { state: "ready", ...result.data } : { state: "failed", error: result.error });
-  };
-  useEffect(() => {
-    void reload();
-  }, []);
-  return { library, reload };
-}
+const useBackgrounds = () => useListed(commands.listBackgrounds);
 
 function useShown(backgrounds: BackgroundSummary[]) {
   const [query, setQuery] = useState("");
@@ -111,10 +100,7 @@ export function Backgrounds() {
       />
       {search}
 
-      {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-      {library.state === "ready" &&
-        library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
+      <LibraryProblems library={library} problem={problem} />
 
       <LibraryGrid minColWidth={280}>
         {shown.map((background) => {

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, type LibraryError, type UnreadablePackage, type WidgetSummary } from "../bindings";
+import { commands, type WidgetSummary } from "../bindings";
 import { Button, Segments, Stack, Tag } from "../ui";
 import { IncompatibleSign } from "../components/Incompatible";
-import { LibraryGrid, NewTile, NoMatch, previewClass } from "../components/LibraryGrid";
+import { LibraryGrid, NewTile, NoMatch, previewClass, LibraryProblems } from "../components/LibraryGrid";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
@@ -12,12 +12,11 @@ import { WidgetThumb } from "../components/Thumbs";
 import { placeWidget, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
-import { describeLibraryError, describeUnreadable, sizeLabel } from "../library";
+import { describeLibraryError, sizeLabel, useListed } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewWidgetDialog } from "./NewWidgetDialog";
 
-type Library = { state: "loading" } | { state: "ready"; widgets: WidgetSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
 type Filter = "all" | "in-use" | "host";
 
 /** Router state the Overview reads to select a widget just added from the library. */
@@ -66,17 +65,7 @@ function WidgetCard({ widget, inUse, use }: { widget: WidgetSummary; inUse: stri
   );
 }
 
-function useWidgets() {
-  const [library, setLibrary] = useState<Library>({ state: "loading" });
-  const reload = async () => {
-    const result = await commands.listWidgets();
-    setLibrary(result.status === "ok" ? { state: "ready", ...result.data } : { state: "failed", error: result.error });
-  };
-  useEffect(() => {
-    void reload();
-  }, []);
-  return { library, reload };
-}
+const useWidgets = () => useListed(commands.listWidgets);
 
 /** The search row and what it lets through; Active lets through the ones in `using`. */
 function useShown(widgets: WidgetSummary[], using: Set<string>) {
@@ -128,10 +117,7 @@ export function Widgets() {
       />
       {search}
 
-      {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-      {library.state === "ready" &&
-        library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
+      <LibraryProblems library={library} problem={problem} />
 
       <LibraryGrid>
         {shown.map((widget) => (

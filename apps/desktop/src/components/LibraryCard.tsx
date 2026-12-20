@@ -43,6 +43,13 @@ function DotsIcon() {
   );
 }
 
+/** A menu clones its trigger, so this is the element itself, not a component around it. */
+const moreButton = (title: string) => (
+  <button type="button" className={styles.more} aria-label={`More actions for ${title}`}>
+    <DotsIcon />
+  </button>
+);
+
 /** A widget or background in the library: its preview, title and tags; opened to edit, or picked. */
 export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag = "row", use }: Props) {
   const { live, start, stop } = useGridHoverPlay();
@@ -89,11 +96,7 @@ export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag
       {use.kind === "edit" && <CardMenu id={id} title={title} href={use.href} actions={use.actions} inUse={inUse !== null} onRename={() => setRenaming(true)} onRenameShown={() => renameField.current?.select()} />}
       {use.kind === "copy" && (
         <Menu
-          trigger={
-            <button type="button" className={styles.more} aria-label={`More actions for ${title}`}>
-              <DotsIcon />
-            </button>
-          }
+          trigger={moreButton(title)}
         >
           <MenuItem onSelect={use.onCopy}>Duplicate</MenuItem>
         </Menu>
@@ -136,11 +139,7 @@ function CardMenu({ id, title, href, actions, inUse, onRename, onRenameShown }: 
         renaming.current = false;
         onRenameShown();
       }}
-      trigger={
-        <button type="button" className={styles.more} aria-label={`More actions for ${title}`}>
-          <DotsIcon />
-        </button>
-      }
+      trigger={moreButton(title)}
     >
       <MenuLink to={href}>Edit</MenuLink>
       <MenuItem onSelect={() => actions.duplicate(id)}>Duplicate</MenuItem>

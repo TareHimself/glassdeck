@@ -9,15 +9,6 @@ export function KeyboardIcon({ size = 20 }: Props) {
   );
 }
 
-export function MonitorIcon({ size = 20 }: Props) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
-      <rect x="2" y="3" width="18" height="12" rx="2" />
-      <path d="M8 19h6M11 15v4" />
-    </svg>
-  );
-}
-
 export function SlidersIcon({ size = 20 }: Props) {
   return (
     <svg width={size} height={size} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">

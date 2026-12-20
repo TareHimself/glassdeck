@@ -5,14 +5,14 @@ import { Button, Segments, Stack, Tag } from "../ui";
 import { EffectStrip, LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
-import { LibraryGrid, NewTile, NoMatch, previewClass } from "../components/LibraryGrid";
+import { LibraryGrid, NewTile, NoMatch, previewClass, LibraryProblems } from "../components/LibraryGrid";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
 import { setDraft, useSeededDraft } from "../draft";
 import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects, useEffectStill, useStripKeys, previewedOf, type EffectChoice, type LayerKey } from "../effects";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
-import { describeLibraryError, describeUnreadable } from "../library";
+import { describeLibraryError } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewEffectDialog } from "./NewEffectDialog";
@@ -133,10 +133,7 @@ export function Effects() {
       />
       {search}
 
-      {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-      {library.state === "ready" &&
-        library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
+      <LibraryProblems library={library} problem={problem} />
 
       <LibraryGrid>
         {shown.map((choice) => {

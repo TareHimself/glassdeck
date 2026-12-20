@@ -7,15 +7,13 @@ import {
   events,
   type EffectPicture,
   type EffectSummary,
-  type LibraryError,
   type PanelRect,
   type PreviewedEffect,
   type Program,
   type ScriptError,
-  type UnreadablePackage,
 } from "./bindings";
 import { Latest } from "./latest";
-import { describeLibraryError } from "./library";
+import { describeLibraryError, useListed } from "./library";
 import { nextPreviewRun } from "./previews";
 
 export const RING_TITLE = "Ring";
@@ -42,19 +40,7 @@ export function previewedOf(id: string): PreviewedEffect {
   return id === BUILT_IN_EFFECT ? { kind: "built_in" } : { kind: "saved", id };
 }
 
-type Library = { state: "loading" } | { state: "ready"; effects: EffectSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
-
-export function useEffects() {
-  const [library, setLibrary] = useState<Library>({ state: "loading" });
-  const reload = async () => {
-    const result = await commands.listEffects();
-    setLibrary(result.status === "ok" ? { state: "ready", ...result.data } : { state: "failed", error: result.error });
-  };
-  useEffect(() => {
-    void reload();
-  }, []);
-  return { library, reload };
-}
+export const useEffects = () => useListed(commands.listEffects);
 
 /** A box on the effect layer, in its pixels. */
 export type LayerRect = { x: number; y: number; w: number; h: number };
