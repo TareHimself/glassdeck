@@ -1,7 +1,7 @@
 import styles from "./Loading.module.css";
 
-export function Spinner() {
-  return <span className={styles.spinner} aria-hidden="true" />;
+export function Spinner({ size = "large" }: { size?: "small" | "large" }) {
+  return <span className={styles.spinner} data-size={size} aria-hidden="true" />;
 }
 
 /** Over a preview while something for it loads: a spinner and what's happening. */

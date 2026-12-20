@@ -6,6 +6,7 @@ import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
 import { Button, classes } from "../ui";
+import { Spinner } from "./Loading";
 import styles from "./ApplyToKeyboard.module.css";
 
 type Props = {
@@ -46,7 +47,7 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
     case "converting":
       return (
         <Button className={classes(styles.apply, styles.converting)} disabled aria-busy="true">
-          <span className={styles.spinner} aria-hidden="true" />
+          <Spinner size="small" />
           {["Converting…", converting && convertedPercent(converting)].filter(Boolean).join(" ")}
         </Button>
       );

@@ -12,13 +12,24 @@
   font-weight: 500;
 }
 
+.spin {
+  animation: spin var(--spin-time, 0.9s) linear infinite;
+}
+
 .spinner {
+  composes: spin;
+  flex: none;
   width: 28px;
   height: 28px;
   border-radius: 50%;
   border: 3px solid var(--spinner-track);
   border-top-color: var(--accent-soft);
-  animation: spin 0.9s linear infinite;
+}
+
+.spinner[data-size="small"] {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
 }
 
 @keyframes spin {
@@ -28,7 +39,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
+  .spin {
     animation: none;
   }
 }
