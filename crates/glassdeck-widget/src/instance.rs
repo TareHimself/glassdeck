@@ -982,7 +982,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         end)";
         assert_eq!(errors("deepest", deepest), ["none", "none"]);
         let rows = "script.on_draw(function(ui) local function d() ui:row(nil, d) end d() end)";
-        assert!(errors("rows", rows).iter().all(|e| e.contains("can only be 32 deep")));
+        assert!(errors("deep-rows", rows).iter().all(|e| e.contains("can only be 32 deep")));
         let table = "local t = {} script.on_draw(function() for i = 1, 1e9 do t[i] = string.rep('x', 1e6) .. i end end)";
         for error in errors("table", table) {
             assert!(error.contains("memory"), "{error}");
