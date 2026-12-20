@@ -3,6 +3,7 @@
 //! straight to `keyboard.luau`, as the Link would carry it. Each new frame is sent as a PNG, and what
 //! the scripts print, and the errors that stop them, as log lines.
 
+use glassdeck_widget::PackageScript as _;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

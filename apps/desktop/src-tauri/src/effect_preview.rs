@@ -579,7 +579,7 @@ mod tests {
 
     /// Slang's native libraries, as `glassdeck_slang`'s tests find them.
     fn native() -> PathBuf {
-        crate::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"))
+        crate::native::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"))
     }
 
     /// A still of `source`, drawn as the app draws one.

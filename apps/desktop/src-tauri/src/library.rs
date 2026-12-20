@@ -215,21 +215,14 @@ fn check_sizing(sizing: Sizing) -> Result<(), String> {
 
 /// A checked request to create a widget: everything past here trusts it.
 struct ValidNewWidget {
-    title: String,
-    id: PackageId,
-    qualified: QualifiedId,
+    package: NewPackage,
     sizing: Sizing,
 }
 
 fn parse_new(new: NewWidget) -> Result<ValidNewWidget, LibraryError> {
-    let title = new.title.trim().to_owned();
-    if title.is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give the widget a title".into() });
-    }
-    let id = PackageId::parse(new.id.trim()).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
+    let package = NewPackage::parse(PackageType::Widget, &new.title, &new.id)?;
     check_sizing(new.sizing).map_err(|reason| LibraryError::InvalidSize { reason })?;
-    let qualified = QualifiedId::new(PackageType::Widget, &id);
-    Ok(ValidNewWidget { title, id, qualified, sizing: new.sizing })
+    Ok(ValidNewWidget { package, sizing: new.sizing })
 }
 
 pub(crate) fn luau_string(text: &str) -> String {
@@ -240,7 +233,7 @@ pub(crate) fn luau_string(text: &str) -> String {
 /// `config.luau` and `host.luau`, which mean no options and no host half until something is written there.
 fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
     let details = write_details::<DeckFormat>(&Kind::Widget(widget_size(new.sizing))).expect("a widget's details serialize");
-    let deck = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::Widget, Some(details));
+    let deck = new_manifest(&new.package.id, &new.package.title, &first_version(), Some(API), PackageType::Widget, Some(details));
     let mut files = vec![
         (MANIFEST, manifest_text(&deck)),
         (KEYBOARD_SCRIPT, keyboard_script(new)),
@@ -251,7 +244,7 @@ fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
 }
 
 fn keyboard_script(new: &ValidNewWidget) -> String {
-    let title = luau_string(&new.title);
+    let title = luau_string(&new.package.title);
     format!(
         "local text = {title}\n\nscript.on_draw(function(ui: Ui)\n    ui:text(text, {{ size = ui.size, font_size = ui.size.y * 0.3, align = \"center\" }})\nend)\n"
     )
@@ -337,18 +330,61 @@ pub(crate) fn list_packages<T>(
 
 pub fn create_widget(root: &Path, new: NewWidget) -> Result<WidgetSummary, LibraryError> {
     let new = parse_new(new)?;
+    let folder = create_package(root, &new.package, |folder| write_files(folder, starting_files(&new)))?;
+    summarize(&folder)?.ok_or_else(|| unreadable_files(&folder)(anyhow!("the new widget didn't read back")))
+}
+
+/// A new package's title and id, checked.
+pub struct NewPackage {
+    pub title: String,
+    pub id: PackageId,
+    pub qualified: QualifiedId,
+}
+
+impl NewPackage {
+    pub fn parse(kind: PackageType, title: &str, id: &str) -> Result<Self, LibraryError> {
+        let title = title.trim().to_owned();
+        if title.is_empty() {
+            return Err(LibraryError::InvalidTitle { reason: format!("Give the {} a title", kind.as_str().replace('_', " ")) });
+        }
+        let id = PackageId::parse(id.trim()).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
+        Ok(Self { title, qualified: QualifiedId::new(kind, &id), id })
+    }
+
+    /// Under `base`, or the first of `base`-2, `base`-3 and so on that the library doesn't have.
+    pub fn numbered(root: &Path, kind: PackageType, title: &str, base: &PackageId) -> Self {
+        let (id, qualified) = (1..)
+            .map(|n| if n == 1 { base.clone() } else { PackageId::parse(&format!("{}-{n}", base.as_str())).expect("a numbered id is an id") })
+            .map(|id| (id.clone(), QualifiedId::new(kind, &id)))
+            .find(|(_, qualified)| !root.join(qualified.as_str()).exists())
+            .expect("some number is free");
+        Self { title: title.to_owned(), id, qualified }
+    }
+}
+
+/// Makes a package's folder with what `fill` puts in it, and gives its path. The library only has it
+/// once it's whole.
+pub fn create_package(root: &Path, new: &NewPackage, fill: impl FnOnce(&Path) -> Result<(), LibraryError>) -> Result<PathBuf, LibraryError> {
     let folder = root.join(new.qualified.as_str());
     if folder.exists() {
         return Err(LibraryError::AlreadyExists { id: new.qualified.to_string() });
     }
     let staging = root.join(format!(".new-{}", new.qualified.as_str()));
+    if staging.exists() {
+        fs::remove_dir_all(&staging).map_err(io(format!("deleting {}", staging.display())))?;
+    }
     fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
-    for (name, text) in starting_files(&new) {
-        let path = staging.join(name);
+    fill(&staging)?;
+    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
+    Ok(folder)
+}
+
+pub fn write_files(folder: &Path, files: impl IntoIterator<Item = (&'static str, String)>) -> Result<(), LibraryError> {
+    for (name, text) in files {
+        let path = folder.join(name);
         fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
     }
-    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
-    summarize(&folder)?.ok_or_else(|| unreadable_files(&folder)(anyhow!("the new widget didn't read back")))
+    Ok(())
 }
 
 /// A package's id as the frontend sends it, parsed where a command takes it.
@@ -567,6 +603,11 @@ pub(crate) fn read_sources(folder: &Path, names: &[&str]) -> Result<Vec<SourceFi
 
 /// Writes an editor's files, which must be among `names`, and the title and version into `manifest.json`.
 pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> Result<(), LibraryError> {
+    write_sources_and(folder, edit, names, |_| Ok(()))
+}
+
+/// Writes the edit, and `change`s the manifest in the same write.
+pub(crate) fn write_sources_and(folder: &Path, edit: SourceEdit, names: &[&str], change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError>) -> Result<(), LibraryError> {
     let title = edit.title.trim();
     if title.is_empty() {
         return Err(LibraryError::InvalidTitle { reason: "Give it a title".into() });
@@ -576,13 +617,14 @@ pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> 
         return Err(failed("saving a widget")(anyhow!("{} isn't a file the editor writes", stray.name)));
     }
     let _editing = editing();
+    let mut deck = read_manifest(folder)?;
+    deck.insert("title".into(), json!(title));
+    deck.insert("version".into(), json!(version.to_string()));
+    change(&mut deck)?;
     for file in &edit.files {
         let path = folder.join(&file.name);
         fs::write(&path, &file.text).map_err(io(format!("writing {}", path.display())))?;
     }
-    let mut deck = read_manifest(folder)?;
-    deck.insert("title".into(), json!(title));
-    deck.insert("version".into(), json!(version.to_string()));
     write_manifest(folder, &deck)
 }
 

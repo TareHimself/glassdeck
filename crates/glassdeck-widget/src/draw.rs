@@ -1,44 +1,39 @@
 //! What a module's `draw` asked for, and the rasteriser that turns it into a tile.
 
-use std::collections::HashMap;
-use std::f32::consts::PI;
 use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use fontdue::{Font, FontSettings, Metrics};
+use fontdue::Font;
 use glassdeck_package::Resource;
 use glassdeck_luau::ResourceRef;
-use kurbo::{Affine, BezPath, PathEl};
+use kurbo::{Affine, BezPath};
 use resvg::tiny_skia::{
-    self, FillRule, GradientStop, IntRect, LineCap, LineJoin, LinearGradient, Mask, Paint as SkiaPaint, Path, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient,
+    self, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint as SkiaPaint, Pixmap, PixmapPaint, Point, RadialGradient,
     SpreadMode, Stroke, Transform,
 };
 
-use crate::path::{MAX_REACH, is_within_reach, without_extra_turns};
+use crate::path::{MAX_REACH, is_within_reach};
 use crate::sprite::Sheet;
-use crate::svg::Svg;
 use crate::text::{self, Fit, Scrolls};
 
+mod paths;
+mod resources;
 mod scene;
+pub use resources::{ReadResource, ResourceCache, picture_size};
 pub use scene::{Bitmap, BitmapPart, Filter, Pixels, SceneCache, Shape, scene};
+use paths::{arc_path, graph_area_path, graph_path, graph_points, rounded_corners, rounded_rect, skia_path};
+use resources::{GlyphCache, Image, MAX_CACHED_BYTES, sheet_cell, sheet_pixels};
 
 /// Text keeps the key labels' shadow, so it reads over any wallpaper or effect.
 const SHADOW_OFFSET: f32 = 2.0;
 const SHADOW_ALPHA: u8 = 170;
-/// Bezier handle length for a quarter circle.
-const KAPPA: f32 = 0.552_284_8;
-const ARC_STEP_DEGREES: f32 = 3.0;
 /// How closely curves are followed when a stroke is outlined or a cubic split, in pixels.
 const PATH_TOLERANCE: f64 = 0.1;
-/// Glyphs kept per module before the cache starts over; text fitted to a width can ask for many sizes.
-const MAX_CACHED_GLYPHS: usize = 2048;
 /// The biggest text, in pixels. The whole panel is 1080 high.
 pub const MAX_TEXT_PX: f32 = 512.0;
 /// The most pixels a text line or an image can have: 8 panels of them, or 64 MB.
 const MAX_PICTURE_PIXELS: u64 = 8 * 1920 * 1080;
-/// A cache of pixels starts over once it would hold more than this.
-const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 
 /// A widget picks its pictures' sizes, and running out of memory would stop every widget.
 pub(crate) fn check_picture_size(w: u32, h: u32) -> Result<()> {
@@ -386,184 +381,12 @@ impl Measure for Measurer<'_, '_> {
     }
 }
 
-enum Image {
-    Raster(Pixmap),
-    Vector(Box<Svg>),
-    /// A board's picture: ASTC 4x4 blocks of premultiplied RGBA, which only the GPU draws
-    Astc { width: u32, height: u32, blocks: Vec<u8> },
-}
-
-/// The start of a zstd frame, which a board's pictures are in
-const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
-
-const ASTC_BLOCK_BYTES: usize = 16;
-
-/// A board's picture, unpacked. Its header is checked before its blocks are unpacked, since a few bytes of zstd can unpack to gigabytes.
-fn astc(bytes: &[u8], resource: &ResourceRef) -> Result<Image> {
-    use std::io::Read;
-    let mut unpacked = zstd::stream::Decoder::new(bytes).with_context(|| format!("unpacking {resource}"))?;
-    let mut header = [0u8; glassdeck_astc::HEADER_BYTES];
-    unpacked.read_exact(&mut header).with_context(|| format!("unpacking {resource}"))?;
-    let header = glassdeck_astc::AstcHeader::parse(&header).with_context(|| format!("reading {resource}"))?;
-    ensure!(header.block == glassdeck_astc::Block::FOUR, "{resource} isn't in 4x4 ASTC blocks");
-    let (width, height) = (header.width, header.height);
-    check_picture_size(width, height).with_context(|| format!("reading {resource}"))?;
-    let (across, down) = header.block.count(width, height);
-    let expected = across as usize * down as usize * ASTC_BLOCK_BYTES;
-    let mut blocks = Vec::new();
-    unpacked.take(expected as u64 + 1).read_to_end(&mut blocks).with_context(|| format!("unpacking {resource}"))?;
-    ensure!(blocks.len() <= expected, "{resource} has more after its {width}x{height} picture");
-    let image = glassdeck_astc::AstcImage::new(header.block, width, height, blocks).with_context(|| format!("reading {resource}"))?;
-    Ok(Image::Astc { width, height, blocks: image.blocks().to_vec() })
-}
-
-/// A picture's size from the start of its bytes: a PNG's header, or a board's ASTC header.
-pub fn picture_size(bytes: &[u8]) -> Result<(u32, u32)> {
-    if let Some(size) = glassdeck_package::png_size(bytes) {
-        return Ok(size);
-    }
-    ensure!(bytes.starts_with(&ZSTD_MAGIC), "it isn't a PNG, or a board's picture");
-    let mut header = [0u8; glassdeck_astc::HEADER_BYTES];
-    let mut unpacked = zstd::stream::Decoder::new(bytes).context("unpacking its header")?;
-    std::io::Read::read_exact(&mut unpacked, &mut header).context("unpacking its header")?;
-    let header = glassdeck_astc::AstcHeader::parse(&header)?;
-    Ok((header.width, header.height))
-}
-
-/// The decoded sheet, if it's there yet, after checking it's the size `sprite.auto` read from its header.
-fn sheet_pixels<'a>(images: &'a mut ResourceCache, sheet: &Sheet, read_resource: ReadResource) -> Result<Option<&'a Pixmap>> {
-    match images.get(&sheet.resource, read_resource)? {
-        None => Ok(None),
-        Some(Image::Raster(pixels)) => {
-            let (width, height) = sheet.size();
-            ensure!(
-                (pixels.width(), pixels.height()) == (width, height),
-                "{} decodes as {}x{}, but its header said {width}x{height}",
-                sheet.resource,
-                pixels.width(),
-                pixels.height()
-            );
-            Ok(Some(pixels))
-        }
-        Some(Image::Vector(_)) => bail!("{} isn't a PNG", sheet.resource),
-        Some(Image::Astc { .. }) => bail!("{} is ASTC, which only the GPU draws", sheet.resource),
-    }
-}
-
 /// tiny-skia has no `Pixel`, so the CPU draws it as `Nearest`.
 fn cpu_quality(filter: Filter) -> tiny_skia::FilterQuality {
     match filter {
         Filter::Linear => tiny_skia::FilterQuality::Bilinear,
         Filter::Nearest | Filter::Pixel => tiny_skia::FilterQuality::Nearest,
     }
-}
-
-/// Cell `index` of `sheet`, on its own, so drawing it smoothly can't reach into the cells around it.
-fn sheet_cell(images: &mut ResourceCache, sheet: &Sheet, index: u32, read_resource: ReadResource) -> Result<Option<Pixmap>> {
-    let Some(pixels) = sheet_pixels(images, sheet, read_resource)? else { return Ok(None) };
-    let (x, y) = sheet.cell_at(index);
-    let (w, h) = sheet.cell;
-    let cell = IntRect::from_xywh(x as i32, y as i32, w, h).context("a cell outside its sheet")?;
-    Ok(Some(pixels.clone_rect(cell).context("a cell outside its sheet")?))
-}
-
-impl Image {
-    fn pixel_bytes(&self) -> usize {
-        match self {
-            Self::Raster(pixmap) => pixmap.data().len(),
-            Self::Vector(_) => 0,
-            Self::Astc { blocks, .. } => blocks.len(),
-        }
-    }
-}
-
-/// Reads a resource's bytes; `None` for a live resource the host half hasn't sent yet.
-pub type ReadResource<'a> = &'a dyn Fn(&ResourceRef) -> Result<Option<Vec<u8>>>;
-
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-
-/// A module's images, fonts and rasterised glyphs, made on first use.
-pub struct ResourceCache {
-    decoded: HashMap<ResourceRef, Image>,
-    fonts: HashMap<Resource, Font>,
-    glyphs: GlyphCache,
-}
-
-impl ResourceCache {
-    pub fn new() -> Self {
-        Self { decoded: HashMap::new(), fonts: HashMap::new(), glyphs: GlyphCache::default() }
-    }
-
-    /// The font a text command draws with (its own, else `default`), and the glyph cache to draw from.
-    fn text_font<'a>(&'a mut self, chosen: Option<&Resource>, default: &'a Font, read: ReadResource) -> Result<(&'a Font, &'a mut GlyphCache)> {
-        let Some(resource) = chosen else { return Ok((default, &mut self.glyphs)) };
-        if !self.fonts.contains_key(resource) {
-            let packaged = ResourceRef::Packaged(resource.clone());
-            let bytes = read(&packaged)?.with_context(|| format!("{resource} has no bytes"))?;
-            let font = Font::from_bytes(bytes, FontSettings::default()).map_err(|e| anyhow!("parsing {resource} as a font: {e}"))?;
-            self.fonts.insert(resource.clone(), font);
-        }
-        Ok((&self.fonts[resource], &mut self.glyphs))
-    }
-
-    /// For a live resource that changed, so the next draw decodes the new bytes.
-    pub fn forget(&mut self, resource: &ResourceRef) {
-        self.decoded.remove(resource);
-    }
-
-    fn get(&mut self, resource: &ResourceRef, read: ReadResource) -> Result<Option<&Image>> {
-        if !self.decoded.contains_key(resource) {
-            let Some(bytes) = read(resource)? else { return Ok(None) };
-            let image = match resource {
-                ResourceRef::Live(_) if bytes.starts_with(PNG_SIGNATURE) => raster(&bytes, resource)?,
-                ResourceRef::Live(_) => bail!("{resource} isn't a PNG"),
-                ResourceRef::Packaged(packaged) => {
-                    match packaged.name.as_str().rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
-                        Some("png") if bytes.starts_with(&ZSTD_MAGIC) => astc(&bytes, resource)?,
-                        Some("png") => raster(&bytes, resource)?,
-                        Some("svg") => Image::Vector(Box::new(Svg::read(&bytes).with_context(|| format!("reading {resource}"))?)),
-                        _ => bail!("{resource} is not a .png or .svg"),
-                    }
-                }
-            };
-            let held: usize = self.decoded.values().map(Image::pixel_bytes).sum();
-            if held + image.pixel_bytes() > MAX_CACHED_BYTES {
-                self.decoded.clear();
-            }
-            self.decoded.insert(resource.clone(), image);
-        }
-        Ok(self.decoded.get(resource))
-    }
-}
-
-/// Rasterised glyphs by font, character and pixel size, so unchanged text isn't rasterised again.
-#[derive(Default)]
-struct GlyphCache {
-    glyphs: HashMap<(Option<Resource>, char, u32), (Metrics, Vec<u8>)>,
-    bytes: usize,
-}
-
-impl GlyphCache {
-    fn glyph(&mut self, font: &Font, which: Option<&Resource>, c: char, px: f32) -> &(Metrics, Vec<u8>) {
-        let key = (which.cloned(), c, px.to_bits());
-        if !self.glyphs.contains_key(&key) {
-            let glyph = font.rasterize(c, px);
-            if self.glyphs.len() >= MAX_CACHED_GLYPHS || self.bytes + glyph.1.len() > MAX_CACHED_BYTES {
-                self.glyphs.clear();
-                self.bytes = 0;
-            }
-            self.bytes += glyph.1.len();
-            self.glyphs.insert(key.clone(), glyph);
-        }
-        &self.glyphs[&key]
-    }
-}
-
-fn raster(bytes: &[u8], resource: &ResourceRef) -> Result<Image> {
-    let mut header = png::Decoder::new(std::io::Cursor::new(bytes));
-    let (w, h) = header.read_header_info().with_context(|| format!("reading {resource}"))?.size();
-    check_picture_size(w, h).with_context(|| format!("decoding {resource}"))?;
-    Ok(Image::Raster(Pixmap::decode_png(bytes).map_err(|e| anyhow!("decoding {resource}: {e}"))?))
 }
 
 /// Draws `commands` into a transparent tile of `size`; anything outside it is clipped. Scrolling text
@@ -742,33 +565,6 @@ fn draw_shadow(pixmap: &mut Pixmap, shadow: &Shadow, area: Area, radius: f32) {
     }
 }
 
-fn skia_path(path: &BezPath) -> Option<Path> {
-    let point = |p: kurbo::Point| (p.x as f32, p.y as f32);
-    let mut builder = PathBuilder::new();
-    for element in path.elements() {
-        match *element {
-            PathEl::MoveTo(p) => {
-                let (x, y) = point(p);
-                builder.move_to(x, y);
-            }
-            PathEl::LineTo(p) => {
-                let (x, y) = point(p);
-                builder.line_to(x, y);
-            }
-            PathEl::QuadTo(c, p) => {
-                let ((cx, cy), (x, y)) = (point(c), point(p));
-                builder.quad_to(cx, cy, x, y);
-            }
-            PathEl::CurveTo(a, b, p) => {
-                let ((ax, ay), (bx, by), (x, y)) = (point(a), point(b), point(p));
-                builder.cubic_to(ax, ay, bx, by, x, y);
-            }
-            PathEl::ClosePath => builder.close(),
-        }
-    }
-    builder.finish()
-}
-
 /// `commands` drawn both ways, for checking a GPU against the rasteriser: the rasteriser's tile as
 /// premultiplied ARGB, and the scene a GPU draws. They use only the built-in font and no resources.
 pub fn rasterised_and_scene(commands: &[Command], size: (u32, u32), font: &Font) -> Result<(Vec<u32>, Vec<Shape>)> {
@@ -837,90 +633,6 @@ fn blend(pixmap: &mut Pixmap, x: i32, y: i32, color: Color, coverage: u8) {
     pixel[3] = (a + (pixel[3] as u32 * keep + 127) / 255) as u8;
 }
 
-/// A mask that keeps `area` with rounded corners; `None` when nothing is rounded.
-fn rounded_corners(pixmap: &Pixmap, area: Area, radius: f32) -> Option<Mask> {
-    if radius <= 0.0 {
-        return None;
-    }
-    let mut mask = Mask::new(pixmap.width(), pixmap.height())?;
-    mask.fill_path(&rounded_rect(area, radius)?, FillRule::Winding, true, Transform::identity());
-    Some(mask)
-}
-
-fn rounded_rect(area: Area, radius: f32) -> Option<Path> {
-    let Area { x, y, w, h } = area;
-    if w <= 0.0 || h <= 0.0 {
-        return None;
-    }
-    let r = radius.clamp(0.0, w.min(h) / 2.0);
-    let k = r * KAPPA;
-    let mut path = PathBuilder::new();
-    path.move_to(x + r, y);
-    path.line_to(x + w - r, y);
-    path.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
-    path.line_to(x + w, y + h - r);
-    path.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
-    path.line_to(x + r, y + h);
-    path.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
-    path.line_to(x, y + r);
-    path.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
-    path.close();
-    path.finish()
-}
-
-fn graph_points(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) -> Option<Vec<(f32, f32)>> {
-    if values.len() < 2 {
-        return None;
-    }
-    let low = min.unwrap_or_else(|| values.iter().copied().fold(f32::INFINITY, f32::min));
-    let high = max.unwrap_or_else(|| values.iter().copied().fold(f32::NEG_INFINITY, f32::max));
-    let span = if high > low { high - low } else { 1.0 };
-    let step = area.w / (values.len() - 1) as f32;
-    let point = |(i, value): (usize, &f32)| (area.x + i as f32 * step, area.y + area.h - ((value - low) / span).clamp(0.0, 1.0) * area.h);
-    Some(values.iter().enumerate().map(point).collect())
-}
-
-fn graph_path(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) -> Option<Path> {
-    let points = graph_points(values, area, min, max)?;
-    let mut path = PathBuilder::new();
-    path.move_to(points[0].0, points[0].1);
-    for &(x, y) in &points[1..] {
-        path.line_to(x, y);
-    }
-    path.finish()
-}
-
-/// The line closed down to the area's bottom edge.
-fn graph_area_path(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) -> Option<Path> {
-    let points = graph_points(values, area, min, max)?;
-    let bottom = area.y + area.h;
-    let mut path = PathBuilder::new();
-    path.move_to(points[0].0, bottom);
-    for &(x, y) in &points {
-        path.line_to(x, y);
-    }
-    path.line_to(points[points.len() - 1].0, bottom);
-    path.close();
-    path.finish()
-}
-
-fn arc_path(cx: f32, cy: f32, r: f32, from: f32, to: f32) -> Option<Path> {
-    let sweep = without_extra_turns(f64::from(to) - f64::from(from)) as f32;
-    let steps = (sweep.abs() / ARC_STEP_DEGREES).ceil().max(1.0) as usize;
-    let point = |degrees: f32| {
-        let radians = degrees * PI / 180.0;
-        (cx + r * radians.sin(), cy - r * radians.cos())
-    };
-    let mut path = PathBuilder::new();
-    let (x, y) = point(from);
-    path.move_to(x, y);
-    for i in 1..=steps {
-        let (x, y) = point(from + sweep * i as f32 / steps as f32);
-        path.line_to(x, y);
-    }
-    path.finish()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,47 +644,6 @@ mod tests {
         for bad in ["ff8000", "#ff80", "#gg0000"] {
             assert!(Color::parse(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn a_boards_picture_gives_its_size_and_anything_else_says_why_not() {
-        let blocks = vec![0; 3 * 2 * 16];
-        let file = glassdeck_astc::AstcImage::new(glassdeck_astc::Block::FOUR, 12, 6, blocks).unwrap().to_file();
-        assert_eq!(picture_size(&zstd::bulk::compress(&file, 3).unwrap()).unwrap(), (12, 6));
-        let not_astc = zstd::bulk::compress(&[7; 32], 3).unwrap();
-        assert!(format!("{:#}", picture_size(&not_astc).unwrap_err()).contains("not an .astc file"));
-        assert!(format!("{:#}", picture_size(&ZSTD_MAGIC).unwrap_err()).contains("unpacking its header"));
-        assert!(format!("{:#}", picture_size(b"GIF89a").unwrap_err()).contains("isn't a PNG"));
-    }
-
-    fn packed_astc(width: u32, height: u32, blocks_len: usize) -> Vec<u8> {
-        let mut file = glassdeck_astc::AstcImage::new(glassdeck_astc::Block::FOUR, 4, 4, vec![0; ASTC_BLOCK_BYTES]).unwrap().to_file();
-        file.truncate(glassdeck_astc::HEADER_BYTES);
-        file[7..10].copy_from_slice(&width.to_le_bytes()[..3]);
-        file[10..13].copy_from_slice(&height.to_le_bytes()[..3]);
-        file.resize(glassdeck_astc::HEADER_BYTES + blocks_len, 0);
-        zstd::bulk::compress(&file, 3).unwrap()
-    }
-
-    fn astc_problem(bytes: &[u8]) -> String {
-        let cover = ResourceRef::Live(glassdeck_luau::LiveName::parse("cover").unwrap());
-        match astc(bytes, &cover) {
-            Ok(_) => "it was read".into(),
-            Err(e) => format!("{e:#}"),
-        }
-    }
-
-    #[test]
-    fn a_boards_picture_is_checked_before_its_blocks_are_unpacked() {
-        assert_eq!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES)), "it was read");
-
-        let mut huge_then_damaged = packed_astc(60_000, 60_000, 0);
-        huge_then_damaged.extend_from_slice(&[0xff; 8]);
-        assert!(astc_problem(&huge_then_damaged).contains("60000x60000 is too big to draw"), "{}", astc_problem(&huge_then_damaged));
-
-        assert!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES + 1)).contains("has more after its 12x6 picture"));
-        assert!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES - 1)).contains("bytes, not 95"));
-        assert!(astc_problem(&packed_astc(12, 6, 0)).contains("bytes, not 0"));
     }
 
     #[test]

@@ -1,6 +1,5 @@
 //! The library's controllers: the scripts that turn a theme's Controlled key layers on and off.
 
-use std::fs;
 use std::path::Path;
 
 use glassdeck_package::{
@@ -9,7 +8,7 @@ use glassdeck_package::{
 use serde::Serialize;
 use specta::Type;
 
-use crate::library::{self, first_version, io, manifest_text, LibraryError, SourceEdit, SourceFile};
+use crate::library::{self, create_package, write_files, NewPackage, first_version, manifest_text, LibraryError, SourceEdit, SourceFile};
 
 /// The scripts a controller's editor shows. It has no options.
 const SCRIPTS: [&str; 3] = [KEYBOARD_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT];
@@ -68,28 +67,18 @@ pub fn save_controller(root: &Path, id: &QualifiedId, edit: SourceEdit) -> Resul
 /// A new controller under the first free id, whose scripts turn layers on by the app in front.
 pub fn create_controller(root: &Path) -> Result<ControllerSummary, LibraryError> {
     let base = PackageId::from_name("local.user", NEW_TITLE).expect("the new title makes an id");
-    let (id, qualified) = (1..)
-        .map(|n| if n == 1 { base.clone() } else { PackageId::parse(&format!("{}-{n}", base.as_str())).expect("a numbered id is an id") })
-        .map(|id| (id.clone(), QualifiedId::new(PackageType::Controller, &id)))
-        .find(|(_, qualified)| !root.join(qualified.as_str()).exists())
-        .expect("some number is free");
+    let new = NewPackage::numbered(root, PackageType::Controller, NEW_TITLE, &base);
     let details = write_details::<DeckFormat>(&Kind::Controller(ControllerDetails {})).expect("a controller's details serialize");
-    let manifest = new_manifest(&id, NEW_TITLE, &first_version(), Some(API), PackageType::Controller, Some(details));
-    let staging = root.join(format!(".new-{}", qualified.as_str()));
-    fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
+    let manifest = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::Controller, Some(details));
     let files = [(MANIFEST, manifest_text(&manifest)), (KEYBOARD_SCRIPT, STARTING_KEYBOARD.into()), (HOST_SCRIPT, STARTING_HOST.into()), (BRIDGE_SCRIPT, STARTING_BRIDGE.into())];
-    for (name, text) in files {
-        let path = staging.join(name);
-        fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
-    }
-    let folder = root.join(qualified.as_str());
-    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
-    summary(&folder, &qualified)
+    let folder = create_package(root, &new, |folder| write_files(folder, files))?;
+    summary(&folder, &new.qualified)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn new_controllers_take_free_ids_and_their_scripts_read_and_save_back() {
@@ -120,7 +109,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let made = create_controller(&root).unwrap();
-        let luau = glassdeck_luau_check::LuauChecker::load(&crate::native_libraries().unwrap()).unwrap();
+        let luau = glassdeck_luau_check::LuauChecker::load(&crate::native::native_libraries().unwrap()).unwrap();
         let checked = glassdeck_slang::pack::controller_problems(&luau, &root.join(&made.id)).unwrap();
         assert_eq!(checked.check.problems, Vec::<String>::new());
         fs::remove_dir_all(&root).unwrap();

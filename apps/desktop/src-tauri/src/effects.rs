@@ -1,7 +1,6 @@
 //! The library's key effects: listing, making, editing, exporting and importing them. An effect's
 //! folder is like a widget's: `manifest.json`, the same four scripts, and `assets/`.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
@@ -12,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
 
-use crate::library::{
-    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, io, unpack_into_library, list_packages, manifest_text, read_manifest, read_sources,
+use crate::library::{create_package, write_files, NewPackage, 
+    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, unpack_into_library, list_packages, manifest_text, read_manifest, read_sources,
     typed_folder, write_manifest, write_sources,
 };
 
@@ -232,30 +231,19 @@ pub fn list_effects(root: &Path) -> Result<EffectList, LibraryError> {
 
 /// Makes a new effect from its starting script or shader, with the other scripts empty.
 pub fn create_effect(root: &Path, new: NewEffect) -> Result<EffectSummary, LibraryError> {
-    let title = new.title.trim().to_owned();
-    if title.is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give the effect a title".into() });
-    }
-    let id = PackageId::parse(new.id.trim()).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
-    let qualified = QualifiedId::new(PackageType::Effect, &id);
-    let folder = root.join(qualified.as_str());
-    if folder.exists() {
-        return Err(LibraryError::AlreadyExists { id: qualified.to_string() });
-    }
-    let details = write_details::<DeckFormat>(&Kind::Effect(EffectDetails::starting(new.program.into()))).expect("an effect's details serialize");
-    let deck = new_manifest(&id, &title, &first_version(), Some(API), PackageType::Effect, Some(details));
-    let staging = root.join(format!(".new-{}", qualified.as_str()));
-    fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
-    let (keyboard, shader) = match new.program {
+    let package = NewPackage::parse(PackageType::Effect, &new.title, &new.id)?;
+    create(root, &package, new.program)
+}
+
+fn create(root: &Path, new: &NewPackage, program: Program) -> Result<EffectSummary, LibraryError> {
+    let details = write_details::<DeckFormat>(&Kind::Effect(EffectDetails::starting(program.into()))).expect("an effect's details serialize");
+    let deck = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::Effect, Some(details));
+    let (keyboard, shader) = match program {
         Program::Script => (STARTING_SCRIPT, None),
         Program::Shader => ("", Some((EFFECT_SOURCE, STARTING_SHADER))),
     };
     let files = [(MANIFEST, manifest_text(&deck)), (KEYBOARD_SCRIPT, keyboard.to_owned()), (CONFIG_SCRIPT, String::new()), (HOST_SCRIPT, String::new())];
-    for (name, text) in files.into_iter().chain(shader.map(|(name, text)| (name, text.to_owned()))) {
-        let path = staging.join(name);
-        fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
-    }
-    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
+    let folder = create_package(root, new, |folder| write_files(folder, files.into_iter().chain(shader.map(|(name, text)| (name, text.to_owned())))))?;
     summarize(&folder)?.ok_or_else(|| crate::library::unreadable_files(&folder)(anyhow::anyhow!("the new effect didn't read back")))
 }
 
@@ -268,9 +256,8 @@ pub fn read_effect(root: &Path, id: &QualifiedId) -> Result<EffectSource, Librar
 
 /// A shader effect that starts as the built-in ring looks, named as its copy.
 pub fn copy_ring(root: &Path) -> Result<EffectSummary, LibraryError> {
-    let free = |id: &String| !root.join(QualifiedId::new(PackageType::Effect, &PackageId::parse(id).expect("a ring copy's id is valid")).as_str()).exists();
-    let id = (1..).map(|n| if n == 1 { "local.user.ring-copy".to_owned() } else { format!("local.user.ring-copy-{n}") }).find(free).expect("an unbounded range finds a free id");
-    create_effect(root, NewEffect { title: "Ring copy".into(), id, program: Program::Shader })
+    let base = PackageId::parse("local.user.ring-copy").expect("the ring copy's id is an id");
+    create(root, &NewPackage::numbered(root, PackageType::Effect, "Ring copy", &base), Program::Shader)
 }
 
 /// Compiles a shader effect's shader as saved, and type-checks its scripts; the types are `None` when
@@ -339,6 +326,7 @@ pub fn import_effect(root: &Path, deck: &Path) -> Result<EffectSummary, LibraryE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("glassdeck-effects-{name}-{}", std::process::id()));

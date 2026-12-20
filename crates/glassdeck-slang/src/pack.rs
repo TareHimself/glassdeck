@@ -242,45 +242,12 @@ pub fn canvas_problems(luau: &LuauChecker, types: &ScriptTypes, sources: &Canvas
     )
 }
 
-/// The drawing options with every field marked `read`. Without it Luau refuses a table made before the call,
-/// as `ui:row(card, ...)`, because the call could put another kind of value in it. The type files stay
-/// without it, as luau-lsp can't read it.
-fn read_only_options(file: &LuauFile) -> String {
-    if file.name != "drawing.d.luau" {
-        return file.text.to_owned();
-    }
-    let mut in_type = false;
-    let mut text = String::with_capacity(file.text.len() + 1024);
-    for line in file.text.lines() {
-        in_type = if line.starts_with(' ') || line.starts_with('}') { in_type } else { line.starts_with("export type ") };
-        if in_type && !line.trim_start().starts_with("--") { text.push_str(&mark_fields(line)) } else { text.push_str(line) }
-        text.push('\n');
-    }
-    text
-}
-
-fn mark_fields(line: &str) -> String {
-    let mut pieces = line.split(": ").peekable();
-    let mut marked = String::new();
-    while let Some(piece) = pieces.next() {
-        if pieces.peek().is_none() {
-            marked.push_str(piece);
-            break;
-        }
-        let name = piece.rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_').map_or(0, |at| at + 1);
-        marked.push_str(&format!("{}read {}: ", &piece[..name], &piece[name..]));
-    }
-    marked
-}
-
 fn check_scripts(luau: &LuauChecker, types: &ScriptTypes, bridge: Option<&str>, scripts: &[(ScriptFile, Option<&str>)]) -> Result<ScriptCheck> {
     let mut problems: Vec<String> = types.bridge_problems().iter().map(ToString::to_string).collect();
     let mut checked: Vec<&'static str> = bridge.iter().map(|_| BRIDGE_SCRIPT).collect();
     for &(script, text) in scripts {
         if let Some(text) = text {
-            let definitions: Vec<(&str, String)> = types.definitions(script).iter().map(|file| (file.name, read_only_options(file))).collect();
-            let definitions: Vec<LuauFile> = definitions.iter().map(|(name, text)| LuauFile { name, text }).collect();
-            problems.extend(luau.check(&definitions, LuauFile { name: script.name(), text })?);
+            problems.extend(luau.check(&types.definitions(script), LuauFile { name: script.name(), text })?);
             checked.push(script.name());
         }
     }
@@ -467,14 +434,6 @@ mod tests {
                 check_package_scripts(&luau, &folder).unwrap_or_else(|e| panic!("{}: {e:#}", folder.display()));
             }
         }
-    }
-
-    #[test]
-    fn only_the_fields_of_drawing_types_are_marked_read() {
-        let text = "-- a: note\nexport type Pad = {\n    -- top: it\n    top: number?,\n    sides: { left: number? },\n}\n\nexport type Dot = { x: number, y: number }\ndeclare path: {\n    new: () -> Path,\n}\n";
-        let marked = "-- a: note\nexport type Pad = {\n    -- top: it\n    read top: number?,\n    read sides: { read left: number? },\n}\n\nexport type Dot = { read x: number, read y: number }\ndeclare path: {\n    new: () -> Path,\n}\n";
-        assert_eq!(read_only_options(&LuauFile { name: "drawing.d.luau", text }), marked);
-        assert_eq!(read_only_options(&LuauFile { name: "keyboard.d.luau", text }), text);
     }
 
     #[test]

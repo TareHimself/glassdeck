@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+glassdeck-key-layers.workspace = true
 glassdeck-paths.workspace = true
 anyhow.workspace = true
 serde.workspace = true

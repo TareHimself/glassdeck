@@ -312,9 +312,9 @@ fn library_layers(theme: &Theme, library: &Path) -> Result<BTreeMap<String, Stri
     let folder = library.join(glassdeck_key_layers::doc::LAYERS_FOLDER);
     let mut layers = BTreeMap::new();
     for entry in theme.stacks.base.iter().chain(&theme.stacks.fn_) {
-        let path = folder.join(glassdeck_key_layers::doc::layer_file_name(&entry.layer)?);
+        let path = folder.join(glassdeck_key_layers::doc::layer_file_name(&entry.layer.0)?);
         if path.is_file() {
-            layers.insert(entry.layer.clone(), absolute(&path)?);
+            layers.insert(entry.layer.0.clone(), absolute(&path)?);
         }
     }
     Ok(layers)

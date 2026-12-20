@@ -8,3 +8,4 @@ license.workspace = true
 glassdeck-layout.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+specta.workspace = true

@@ -15,22 +15,40 @@ use glassdeck_package::ResourceKind;
 use mlua::{Lua, MetaMethod, UserData, UserDataFields, UserDataMethods};
 
 use crate::Installed;
-use crate::instance::contained;
+use crate::run::{PackageScript, ScriptRun};
 
 /// Which names the theme's Controlled layers have, and which of them the script turned on.
 #[derive(Debug, Default)]
 struct Switches {
     names: BTreeSet<String>,
     on: BTreeSet<String>,
-    changed: bool,
 }
 
 type Shared = Rc<RefCell<Switches>>;
 
 pub struct Controller {
-    pub label: String,
-    pub installed: Installed,
-    run: Result<Box<Live>, String>,
+    installed: Installed,
+    run: ScriptRun<Live>,
+    /// The names that were on at the last `take_on`
+    taken: BTreeSet<String>,
+}
+
+impl PackageScript for Controller {
+    fn installed(&self) -> &Installed {
+        &self.installed
+    }
+
+    fn error(&self) -> Option<&str> {
+        self.run.error()
+    }
+
+    fn crash(&self) -> Option<&str> {
+        self.run.crash()
+    }
+
+    fn block(&mut self, error: &str) {
+        self.run.block(error);
+    }
 }
 
 /// Field order matters: the Lua values drop before the VM that owns them.
@@ -43,57 +61,47 @@ struct Live {
 impl Controller {
     /// Never fails: a controller whose script can't start turns nothing on and logs why.
     pub fn start(installed: Installed, names: BTreeSet<String>) -> Self {
-        let label = format!("controller {}", installed.package.id());
-        let run = contained(|| Live::start(&installed, names)).map(Box::new).map_err(|e| {
-            eprintln!("error: {label}: {e:#}");
-            format!("{e:#}")
-        });
-        Self { label, installed, run }
+        let run = ScriptRun::start(label(&installed), || Live::start(&installed, names));
+        Self { installed, run, taken: BTreeSet::new() }
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.run.as_ref().err().map(String::as_str)
+    /// One that isn't run, because its package is blocked.
+    pub fn blocked(installed: Installed, error: &str) -> Self {
+        Self { run: ScriptRun::blocked(label(&installed), error), installed, taken: BTreeSet::new() }
     }
 
     /// The theme's Controlled layers are now called `names`. A name that's gone stays on, harmlessly,
     /// until the script turns it off.
     pub fn rename(&mut self, names: BTreeSet<String>) {
-        if let Ok(live) = &self.run {
+        if let Some(live) = self.run.running() {
             live.switches.borrow_mut().names = names;
         }
     }
 
     pub fn deliver_message(&mut self, message: u16, payload: &[u8]) {
-        self.with_live(|live| live.messages.deliver(&live.vm, message, payload));
+        self.run.with(|live| live.messages.deliver(&live.vm, message, payload));
     }
 
     pub fn tick(&mut self, now: Instant) {
-        self.with_live(|live| live.vm.run_due_timers(now));
+        self.run.with(|live| live.vm.run_due_timers(now));
     }
 
     pub fn next_timer(&self) -> Option<Instant> {
-        self.run.as_ref().ok()?.vm.next_timer()
+        self.run.running()?.vm.next_timer()
     }
 
-    /// The names turned on, if they changed since the last call. A controller that stopped turns them all off.
+    /// The names turned on, if they changed since the last call. A controller that stopped has none on.
     pub fn take_on(&mut self) -> Option<BTreeSet<String>> {
-        match &self.run {
-            Ok(live) => {
-                let mut switches = live.switches.borrow_mut();
-                std::mem::take(&mut switches.changed).then(|| switches.on.clone())
-            }
-            Err(_) => None,
-        }
+        let on = self.run.running().map(|live| live.switches.borrow().on.clone()).unwrap_or_default();
+        (on != self.taken).then(|| {
+            self.taken.clone_from(&on);
+            on
+        })
     }
+}
 
-    fn with_live(&mut self, act: impl FnOnce(&Live) -> Result<()>) {
-        if let Ok(live) = &self.run
-            && let Err(e) = contained(|| act(live))
-        {
-            eprintln!("error: {}: {e:#}", self.label);
-            self.run = Err(format!("{e:#}"));
-        }
-    }
+fn label(installed: &Installed) -> String {
+    format!("controller {}", installed.package.id())
 }
 
 impl Live {
@@ -145,8 +153,11 @@ impl UserData for ControlledLayer {
         methods.add_method("set_active", |_, this, on: bool| {
             let mut switches = this.switches.borrow_mut();
             known(&switches, &this.name)?;
-            let changed = if on { switches.on.insert(this.name.clone()) } else { switches.on.remove(&this.name) };
-            switches.changed |= changed;
+            if on {
+                switches.on.insert(this.name.clone());
+            } else {
+                switches.on.remove(&this.name);
+            }
             Ok(())
         });
     }
@@ -216,6 +227,25 @@ mod tests {
         let controller = Controller::start(installed(&folder, "layers.controlled.Games:set_active(true)", ""), names(&["Music"]));
         let error = controller.error().unwrap();
         assert!(error.contains(r#"no Controlled layer called "Games"; it has Music"#), "{error}");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_controller_that_breaks_turns_its_layers_off() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-controller-breaks-{}", std::process::id()));
+        let script = r#"
+            layers.controlled.Music:set_active(true)
+            bridge.on_focus(function(app) error("broke") end)
+        "#;
+        let bridge = "export type focus = KeyboardState<string>";
+        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music"]));
+        assert_eq!(controller.take_on(), Some(names(&["Music"])));
+        assert_eq!(controller.take_on(), None);
+
+        let shape = &glassdeck_messages::parse(bridge).unwrap().0[0].shape;
+        controller.deliver_message(0, &glassdeck_messages::encode(shape, &glassdeck_messages::Value::String("Steam".into())));
+        assert!(controller.error().is_some_and(|e| e.contains("broke")));
+        assert_eq!(controller.take_on(), Some(names(&[])));
         fs::remove_dir_all(&folder).unwrap();
     }
 }

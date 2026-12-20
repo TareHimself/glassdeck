@@ -1,5 +1,6 @@
 //! Reads only the syntax our type files use. Anything else is an error, so nothing drops out of the docs silently.
 
+use glassdeck_luau_check::definitions::without_read;
 use std::fmt::Display;
 use std::iter::Peekable;
 use std::vec::IntoIter;
@@ -11,6 +12,7 @@ use crate::{File, Item, Kind, Name};
 const LOOSE_COMMENT: &str = "a comment followed by a blank line explains nothing: put it right above what it explains, or in the file's first comment";
 
 pub fn parse(file: &str, text: &str) -> Result<File> {
+    let text = &without_read(text);
     let mut parser = Parser {
         file,
         lines: text

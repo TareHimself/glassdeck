@@ -1,17 +1,16 @@
 //! The key sets' scripts, on the widget thread: one `KeySet` per package whose keys a layer shows.
 
-use std::collections::BTreeMap;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
 use fontdue::Font;
-use glassdeck_package::{Board, PackageType, QualifiedId};
-use glassdeck_widget::Installed;
+use glassdeck_key_layers::SetId;
+use glassdeck_package::PackageType;
+use glassdeck_widget::PackageScript;
 use glassdeck_widget::key_set::{KeySend, KeySet};
 
+use super::installed;
 use super::outside::Outside;
 use crate::key_caps::ShownScripts;
 
@@ -19,6 +18,8 @@ use crate::key_caps::ShownScripts;
 pub struct KeySets {
     shown: ShownScripts,
     running: BTreeMap<String, KeySet>,
+    /// What `key_sets_stopped` last said
+    told_stopped: BTreeSet<SetId>,
 }
 
 impl KeySets {
@@ -35,9 +36,13 @@ impl KeySets {
         }
         for (set, keys) in &shown {
             if !self.running.contains_key(set) {
-                match open(set, packages) {
+                match installed::open(set, PackageType::KeySet, packages) {
                     Ok(installed) => {
-                        self.running.insert(set.clone(), KeySet::start(installed));
+                        let started = match outside.blocked_error(&installed.package) {
+                            Some(error) => KeySet::blocked(installed, &error),
+                            None => KeySet::start(installed),
+                        };
+                        self.running.insert(set.clone(), started);
                     }
                     Err(e) => {
                         eprintln!("error: key set {set}: {e:#}");
@@ -50,11 +55,24 @@ impl KeySets {
         self.shown = shown;
     }
 
-    /// Stops every set and starts them again from `packages`, as after an install.
+    /// Starts the sets again whose package was installed or replaced since they started.
     pub fn reload(&mut self, packages: &Path, outside: &dyn Outside) {
-        let shown = std::mem::take(&mut self.shown);
-        self.show(ShownScripts::new(), packages, outside);
-        self.show(shown, packages, outside);
+        let replaced = |(set, running): &(&String, &KeySet)| installed::modified(set, packages) != Some(running.installed().modified);
+        let replaced: Vec<String> = self.running.iter().filter(replaced).map(|(set, _)| set.clone()).collect();
+        for set in replaced {
+            let stopped = self.running.remove(&set).expect("listed from running");
+            send(stopped.unload(), outside);
+        }
+        self.show(self.shown.clone(), packages, outside);
+    }
+
+    pub fn scripts(&mut self) -> impl Iterator<Item = &mut dyn PackageScript> {
+        self.running.values_mut().map(|running| running as &mut dyn PackageScript)
+    }
+
+    /// The shown sets that can't run or broke.
+    fn stopped(&self) -> BTreeSet<SetId> {
+        self.shown.keys().filter(|set| self.running.get(*set).is_none_or(|running| running.error().is_some())).cloned().map(SetId).collect()
     }
 
     pub fn press(&mut self, set: &str, slot: usize, down: bool) {
@@ -77,16 +95,21 @@ impl KeySets {
         self.running.values().any(KeySet::wants_frame)
     }
 
-    /// Puts what the keys drew on their caps, and sends what the scripts pressed.
+    /// Puts what the keys drew on their caps, and sends what the scripts pressed. A set that stopped
+    /// gives its keys back first.
     pub fn publish(&mut self, font: &Font, outside: &dyn Outside) {
-        let mut sends = Vec::new();
-        for (set, running) in &mut self.running {
-            for (key, picture) in running.draw(font) {
-                outside.key_drawn(set, &key, picture);
-            }
-            sends.extend(running.take_sends());
+        let drawn: Vec<_> = self.running.iter_mut().map(|(set, running)| (set.clone(), running.draw(font))).collect();
+        let stopped = self.stopped();
+        if stopped != self.told_stopped {
+            outside.key_sets_stopped(stopped.clone());
+            self.told_stopped = stopped;
         }
-        send(sends, outside);
+        for (set, keys) in drawn {
+            for (key, picture) in keys {
+                outside.key_drawn(&set, &key, picture);
+            }
+        }
+        send(self.running.values_mut().flat_map(KeySet::take_sends).collect(), outside);
     }
 }
 
@@ -96,22 +119,14 @@ fn send(sends: Vec<KeySend>, outside: &dyn Outside) {
     }
 }
 
-/// The installed key set package `set` names.
-fn open(set: &str, packages: &Path) -> Result<Installed> {
-    let id = QualifiedId::parse(set)?;
-    anyhow::ensure!(id.package_type() == PackageType::KeySet, "{set} isn't a key set");
-    let path = packages.join(Board::file_name(&id));
-    let modified = fs::metadata(&path).and_then(|m| m.modified()).with_context(|| format!("{} isn't installed", path.display()))?;
-    let package = Board::open(&path)?;
-    Ok(Installed { package: Rc::new(package), modified })
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::sync::mpsc;
 
     use glassdeck_layout::Variant;
     use glassdeck_layout::keymap::Keymap;
+    use glassdeck_package::Board;
 
     use std::sync::{Arc, Mutex};
 
@@ -119,6 +134,7 @@ mod tests {
     use crate::key_caps::KeyCaps;
     use crate::overlay::Labels;
     use crate::scanner_out::ScannerOut;
+    use crate::unfinished_start::Start;
     use crate::widgets::outside::ReceiverSide;
     use crate::platform::Doorbell;
     use crate::widgets::{Change, Changes, Input};
@@ -140,42 +156,91 @@ mod tests {
         script.keys.play.on_pressed(function() script.send("KC_MEDIA_PLAY_PAUSE") end)
     "##;
 
-    fn install(folder: &Path) {
+    fn install(folder: &Path, script: &str) {
         let source = folder.join("source");
         fs::create_dir_all(&source).unwrap();
         let manifest = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "key_set", "details": { "format": 1 } }"#;
         fs::write(source.join("manifest.json"), manifest).unwrap();
-        fs::write(source.join("keyboard.luau"), SCRIPT).unwrap();
+        fs::write(source.join("keyboard.luau"), script).unwrap();
         fs::write(source.join("config.luau"), CONFIG).unwrap();
         let deck = glassdeck_package::pack_folder(&source, &folder.join("test.deck")).unwrap();
         fs::create_dir_all(folder.join("packages")).unwrap();
         deck.write_board(&folder.join("packages").join(Board::file_name(deck.id())), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
     }
 
+    struct Receiver {
+        folder: std::path::PathBuf,
+        caps: Arc<Mutex<KeyCaps>>,
+        changes: Arc<Changes>,
+        outside: ReceiverSide,
+        key_sets: KeySets,
+    }
+
+    impl Receiver {
+        /// With one key of the set running `script` on F8
+        fn new(name: &str, script: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("glassdeck-receiver-key-sets-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            install(&folder, script);
+            let keymap = Keymap::default_for(Variant::Ansi);
+            let labels = Labels { font: glassdeck_widget::built_in_font(), variant: Variant::Ansi, keymap: keymap.clone() };
+            let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
+            let scanner = Arc::new(ScannerOut::default());
+            let (widgets, inputs) = mpsc::channel();
+            let caps = Arc::new(Mutex::new(KeyCaps::start(Some(labels), keymap, Arc::clone(&changes), Arc::clone(&scanner), widgets, &folder, Start::Remembered)));
+            caps.lock().unwrap().set_layers(crate::key_caps::tests::PLUGIN_DOC.as_bytes()).unwrap();
+            let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("shown keys") };
+            changes.take();
+            let outside = ReceiverSide::for_tests(Arc::clone(&changes), Arc::clone(&caps), scanner, &folder);
+            let mut key_sets = KeySets::new();
+            key_sets.show(shown, &folder.join("packages"), &outside);
+            Self { folder, caps, changes, outside, key_sets }
+        }
+
+        fn publish(&mut self) {
+            self.key_sets.publish(glassdeck_widget::built_in_font(), &self.outside);
+        }
+
+        fn masked(&self) -> bool {
+            self.caps.lock().unwrap().key_mask() != Default::default()
+        }
+    }
+
+    impl Drop for Receiver {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
     #[test]
     fn a_shown_keys_drawing_lands_on_its_cap() {
-        let folder = std::env::temp_dir().join(format!("glassdeck-receiver-key-sets-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        install(&folder);
-        let keymap = Keymap::default_for(Variant::Ansi);
-        let labels = Labels { font: glassdeck_widget::built_in_font(), variant: Variant::Ansi, keymap: keymap.clone() };
-        let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
-        let scanner = Arc::new(ScannerOut::default());
-        let caps = Arc::new(Mutex::new(KeyCaps::start(Some(labels), keymap, Arc::clone(&changes), Arc::clone(&scanner), &folder)));
-        let (widgets, inputs) = mpsc::channel();
-        caps.lock().unwrap().run_scripts_on(widgets);
-        caps.lock().unwrap().set_layers(crate::key_caps::tests::PLUGIN_DOC.as_bytes()).unwrap();
-        let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("shown keys") };
-        changes.take();
-
-        let outside = ReceiverSide::for_tests(Arc::clone(&changes), Arc::clone(&caps), scanner, &folder);
-        let mut key_sets = KeySets::new();
-        key_sets.show(shown, &folder.join("packages"), &outside);
-        key_sets.publish(glassdeck_widget::built_in_font(), &outside);
-        let drawn = changes.take();
+        let mut receiver = Receiver::new("drawing", SCRIPT);
+        receiver.publish();
+        let drawn = receiver.changes.take();
         assert_eq!(drawn.len(), 1, "the one shown key's cap");
         let Change::Label { pixels, .. } = &drawn[0] else { panic!("a cap") };
         assert!(pixels.contains(&0xFFFF_0000), "the script's red is on it");
-        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_set_that_breaks_gives_its_keys_back_until_its_replaced() {
+        let mut receiver = Receiver::new("breaks", "script.keys.play.on_pressed(function() error('broke') end)");
+        let slot = receiver.key_sets.shown.values().next().unwrap()[0].slot;
+        receiver.publish();
+        assert!(receiver.masked());
+
+        receiver.key_sets.press("key_set.local.user.test", slot, true);
+        receiver.publish();
+        assert!(!receiver.masked(), "the key does what Keyboard's does");
+
+        let packages = receiver.folder.join("packages");
+        receiver.key_sets.reload(&packages, &receiver.outside);
+        receiver.publish();
+        assert!(!receiver.masked(), "the same package isn't tried again");
+
+        install(&receiver.folder, SCRIPT);
+        receiver.key_sets.reload(&packages, &receiver.outside);
+        receiver.publish();
+        assert!(receiver.masked());
     }
 }

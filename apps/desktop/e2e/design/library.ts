@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BackgroundSummary, EffectSummary, KeySetSummary, LayerItem, OptionKind, PanelItem, SetKey, Theme, Value, WidgetSummary } from "../../src/bindings";
+import type { BackgroundSummary, EffectSummary, KeySetSummary, OptionKind, PanelItem, SetKey, Theme, Value, WidgetSummary } from "../../src/bindings";
 import { BUILT_IN_BACKGROUND } from "../../src/bindings";
 import type { MockLibrary } from "../../src/mock/backend";
-import { OBS_RESOURCES, PANEL_LAYOUT } from "../../src/mock/fixtures";
+import { OBS_RESOURCES, PANEL_LAYOUT, type StoredLayer } from "../../src/mock/fixtures";
 
 const set = (name: string, title: string, keys: [string, string, boolean?][]): KeySetSummary => ({
   id: `key_set.local.user.${name}`,
@@ -15,7 +15,7 @@ const set = (name: string, title: string, keys: [string, string, boolean?][]): K
 
 const ids = (name: string) => `key_set.local.user.${name}`;
 
-const layer = (id: string, name: string, sets: string[], slots: Record<number, [string, string]>): LayerItem => ({
+const layer = (id: string, name: string, sets: string[], slots: Record<number, [string, string]>): StoredLayer => ({
   id,
   layer: {
     name,

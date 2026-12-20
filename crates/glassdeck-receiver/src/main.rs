@@ -151,18 +151,18 @@ fn main() {
 
 /// Blocks every package the keyboard remembered: starts kept stopping with them on, and which did it isn't known.
 fn block_remembered(state: &Path, packages: &Path, blocked: &BlockedPackages) {
+    let remembered = [
+        ("background", director::remembered_board(state).map(Vec::from_iter)),
+        ("key effect", key_effect::remembered_board(state).map(Vec::from_iter)),
+        ("widgets", widgets::remembered_boards(state)),
+        ("key layers", key_caps::remembered_boards(state)),
+    ];
     let mut boards = BTreeSet::new();
-    match director::remembered_board(state) {
-        Ok(board) => boards.extend(board),
-        Err(e) => eprintln!("error: can't block the remembered background: {e:#}"),
-    }
-    match key_effect::remembered_board(state) {
-        Ok(board) => boards.extend(board),
-        Err(e) => eprintln!("error: can't block the remembered key effect: {e:#}"),
-    }
-    match widgets::remembered_boards(state) {
-        Ok(remembered) => boards.extend(remembered),
-        Err(e) => eprintln!("error: can't block the remembered widgets: {e:#}"),
+    for (what, files) in remembered {
+        match files {
+            Ok(files) => boards.extend(files),
+            Err(e) => eprintln!("error: can't block the remembered {what}: {e:#}"),
+        }
     }
     for file in boards {
         match Board::open(&packages.join(&file)) {
@@ -198,7 +198,8 @@ fn run() -> Result<()> {
     let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file, Arc::clone(&blocked), start));
     let background_keys = Arc::new(BackgroundKeys::default());
     let scanner = Arc::new(ScannerOut::default());
-    let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), Arc::clone(&scanner), &cli.state)));
+    let (widgets, widget_inputs) = mpsc::channel();
+    let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), Arc::clone(&scanner), widgets.clone(), &cli.state, start)));
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
             caps: Arc::clone(&caps),
@@ -228,8 +229,7 @@ fn run() -> Result<()> {
         caps: Arc::clone(&caps),
         scanner: Arc::clone(&scanner),
     };
-    let widgets = widgets::start(config, Arc::clone(&changes), Arc::clone(&upstream))?;
-    caps.lock().expect("key caps poisoned").run_scripts_on(widgets.clone());
+    widgets::start(config, widget_inputs, Arc::clone(&changes), Arc::clone(&upstream))?;
     let over_usb = cli.usb_function.is_some();
     let listener: Box<dyn Listener> = match &cli.usb_function {
         Some(function) => Box::new(platform::start_usb_link(function)?),

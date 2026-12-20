@@ -37,7 +37,7 @@ export const commands = {
 	createKeySet: (keySet: NewKeySet, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("create_key_set", { keySet }, options)),
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
 	saveKeySet: (id: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit, designed }, options)),
-	drawSetKey: (id: string, key: string, w: number, h: number, pressed: boolean, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_set_key", { id, key, w, h, pressed }, options)),
+	drawPressedKey: (id: string, key: string, w: number, h: number, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_pressed_key", { id, key, w, h }, options)),
 	/**  A key as a layer places it, drawn with its own options and the layer's for its set. */
 	drawPlacedKey: (id: string, key: string, options: { [key in string]: Value }, setOptions: { [key in string]: Value }, w: number, h: number, _options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_placed_key", { id, key, options, setOptions, w, h }, _options)),
 	/**  Every key of a saved key set as it draws itself, for the libraries and the layer editor. */
@@ -287,6 +287,13 @@ export type Applied = {
 	theme: ThemeApplied,
 };
 
+/**  A key layer as the last theme that was applied has it. */
+export type AppliedLayer = {
+	layer: LayerId,
+	/**  The same as its library file's, until that changes */
+	content_hash: string,
+};
+
 /**  A package as the last theme that was applied has it, the built-in background aside. */
 export type AppliedPackage = {
 	package: string,
@@ -294,6 +301,12 @@ export type AppliedPackage = {
 	content_hash: string,
 	/**  Whether the keyboard has it. `None` until it says what it has, each time it connects */
 	on_keyboard: boolean | null,
+};
+
+/**  What the last theme that was applied uses. */
+export type AppliedTheme = {
+	packages: AppliedPackage[],
+	layers: AppliedLayer[],
 };
 
 /**  Why Apply didn't reach the keyboard. */
@@ -564,8 +577,8 @@ export type Event =
 { type: "streams"; streams: Streams } | 
 /**  Every blocked package, whenever another one is */
 { type: "blocked"; packages: BlockedPackage[] } | 
-/**  Every applied package, after a theme is pushed or the keyboard is brought up to date */
-{ type: "applied"; packages: AppliedPackage[] };
+/**  After a theme is pushed or the keyboard is brought up to date */
+{ type: "applied"; applied: AppliedTheme };
 
 export type FormatError = 
 /**  The script doesn't parse, so it can't be formatted */
@@ -766,13 +779,18 @@ export type Layer = {
 	name: string,
 	/**  Each key set the layer uses, with its settings in this layer */
 	sets: { [key in string]: { [key in string]: Value } },
-	/**  By slot name, as [`PanelLayout::slots`](crate::PanelLayout) names them */
+	/**  By slot name, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them */
 	slots: { [key in string]: Placed },
 };
+
+/**  A layer's id in the library, such as `music`. */
+export type LayerId = string;
 
 export type LayerItem = {
 	id: string,
 	layer: Layer,
+	/**  The same as the applied layer's, until either changes */
+	content_hash: string,
 };
 
 export type LayerList = {
@@ -780,6 +798,7 @@ export type LayerList = {
 	unreadable: UnreadablePackage[],
 };
 
+/**  Ordered from the top of a stack down, so sorting puts High first. */
 export type LayerPriority = "high" | "normal" | "low";
 
 export type LibraryCopy = { state: "found"; content_hash: string } | 
@@ -1176,9 +1195,9 @@ delays: number[];
 /**  The delay most frames have, which the timing dialog edits as one */
 delay: number } | { state: "broken"; reason: string };
 
+/**  One layer in one stack. */
 export type StackEntry = {
-	/**  A layer's id in the library, such as `music` */
-	layer: string,
+	layer: LayerId,
 	priority?: LayerPriority,
 	/**  Off until the theme's controller turns it on; otherwise on whenever the theme is */
 	controlled?: boolean,
@@ -1192,7 +1211,7 @@ export type Status = {
 	/**  Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is. */
 	theme_problem: string | null,
 	blocked: BlockedPackage[],
-	applied: AppliedPackage[],
+	applied: AppliedTheme,
 };
 
 /**  A still on disk, with a stamp that changes whenever it's redrawn, so the webview doesn't show a stale copy. */

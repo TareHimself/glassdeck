@@ -22,9 +22,9 @@ const BLOCK_AFTER: u32 = 2;
 /// What a run starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
-    /// The background, key effect and widgets the keyboard remembered
+    /// The background, key effect, widgets and key layers the keyboard remembered
     Remembered,
-    /// The built-in canvas, no key effect and no widgets
+    /// The built-in canvas, no key effect, no widgets and no key layers
     Bare,
 }
 
@@ -86,7 +86,7 @@ pub fn begin(state: &Path) -> LastStarts {
         }
     };
     if last.start() == Start::Bare {
-        println!("The last start never finished, so this one leaves out the remembered background, key effect and widgets");
+        println!("The last start never finished, so this one leaves out the remembered background, key effect, widgets and key layers");
     }
     let state = state.to_owned();
     let watch = thread::Builder::new().name("start watch".into()).spawn(move || {

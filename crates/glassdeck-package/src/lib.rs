@@ -30,7 +30,7 @@ pub use blocked::{BlockList, Blocked, Unpromised};
 pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
-pub use content::content_hash;
+pub use content::{content_hash, json_hash};
 pub use entry::ScriptFile;
 pub use effect::{CANVAS_ROOT_WORDS, EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas};

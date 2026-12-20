@@ -56,7 +56,7 @@ export const STATUS: Status = {
   stream: { state: "idle" },
   theme_problem: null,
   blocked: [],
-  applied: [],
+  applied: { packages: [], layers: [] },
 };
 
 export const STREAMS: StreamEntry[] = [
@@ -219,7 +219,10 @@ const SHORTCUTS = "key_set.local.user.shortcuts";
 
 const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });
 
-export const LAYERS: LayerItem[] = [
+/** A layer as its file has it; the backend works out its hash. */
+export type StoredLayer = Omit<LayerItem, "content_hash">;
+
+export const LAYERS: StoredLayer[] = [
   { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { KC_F5: placed(MEDIA, "prev"), KC_F6: placed(MEDIA, "play"), KC_F7: placed(SHORTCUTS, "lock"), KC_F11: placed(MEDIA, "vol_down"), KC_F12: placed(MEDIA, "vol_up") } } },
   { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { KC_F7: placed("key_set.local.user.spotify", "prev"), KC_F8: placed("key_set.local.user.spotify", "play"), KC_F9: placed("key_set.local.user.spotify", "next") } } },
   { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": { accent: "#6aa8ffff" } }, slots: { KC_F1: placed("key_set.local.user.obs", "record"), KC_F2: placed("key_set.local.user.obs", "scene", { number: 1 }), KC_F3: placed("key_set.local.user.obs", "scene", { number: 2, picture: false }), KC_F4: placed("key_set.local.user.obs", "replay") } } },

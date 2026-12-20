@@ -1,9 +1,9 @@
 //! The placed widgets' modules: a thread that runs each placed module's `keyboard.luau` and hands the
 //! compositor changes to put on the key layer. Profile and module changes are picked up while running.
 
-
 mod controller;
 pub mod flat;
+mod installed;
 mod key_sets;
 mod outside;
 
@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_luau::LiveName;
-use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache};
+use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache, PackageScript};
 
 use glassdeck_proto::ScriptTarget;
 
@@ -231,13 +231,12 @@ struct Scripts {
     drawing: Drawing,
 }
 
-pub fn start(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Result<Sender<Input>> {
-    let (inbox, inputs) = mpsc::channel();
+pub fn start(config: Config, inputs: Receiver<Input>, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Result<()> {
     thread::Builder::new().name("widgets".into()).spawn(move || {
         let (scripts, layout, outside) = split(config, changes, upstream);
         Host::new(scripts, layout, Box::new(outside)).run(inputs)
     })?;
-    Ok(inbox)
+    Ok(())
 }
 
 /// What the scripts need, the layout they start with, and the rest of the receiver as they reach it.
@@ -332,10 +331,11 @@ impl Host {
     /// Blocks packages that crashed on an API that doesn't promise to run them.
     fn block_crashed(&mut self) {
         let mut added = false;
-        for instance in &self.instances {
-            if let Some(error) = instance.crash()
-                && let Some(package) = instance.installed.package.unpromised()
-                && self.outside.blocked_error(&instance.installed.package).is_none()
+        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.controllers) {
+            let board = &script.installed().package;
+            if let Some(error) = script.crash()
+                && let Some(package) = board.unpromised()
+                && self.outside.blocked_error(board).is_none()
             {
                 added |= self.outside.crashed(&package, error);
             }
@@ -345,13 +345,13 @@ impl Host {
         }
     }
 
-    /// Stops every widget whose package is blocked, such as another copy of one that crashed.
+    /// Stops every script whose package is blocked, such as another copy of a widget that crashed.
     fn stop_blocked(&mut self) {
-        for instance in &mut self.instances {
-            if instance.error().is_none()
-                && let Some(error) = self.outside.blocked_error(&instance.installed.package)
+        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.controllers) {
+            if script.error().is_none()
+                && let Some(error) = self.outside.blocked_error(&script.installed().package)
             {
-                instance.block(&error);
+                script.block(&error);
             }
         }
     }
@@ -539,7 +539,7 @@ impl Host {
             let installed = packages[&widget.package].clone();
             let previous = old.get_mut(instance).and_then(Option::take);
             let running = match previous {
-                Some(mut kept) if kept.package == widget.package.as_str() && kept.installed.same_version(&installed) => {
+                Some(mut kept) if kept.package == widget.package.as_str() && kept.installed().same_version(&installed) => {
                     if kept.placement != widget.placement {
                         self.take_down(instance);
                         match (kept.placement.w, kept.placement.h) == (widget.placement.w, widget.placement.h) {
@@ -575,6 +575,11 @@ impl Host {
         self.live.retain(|instance, _| usize::from(*instance) < count);
         self.options.retain(|instance, _| usize::from(*instance) < count);
     }
+}
+
+/// Every package script there is.
+fn scripts<'a>(instances: &'a mut [Instance], key_sets: &'a mut KeySets, controllers: &'a mut Controllers) -> impl Iterator<Item = &'a mut dyn PackageScript> {
+    instances.iter_mut().map(|instance| instance as &mut dyn PackageScript).chain(key_sets.scripts()).chain(controllers.script())
 }
 
 /// Widgets later in the layout go on top.
@@ -659,7 +664,7 @@ mod tests {
         let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
         let keymap = glassdeck_layout::keymap::Keymap::default_for(glassdeck_layout::Variant::Ansi);
         let scanner = Arc::new(ScannerOut::default());
-        let caps = KeyCaps::start(None, keymap, Arc::clone(&changes), Arc::clone(&scanner), &folder.join("state"));
+        let caps = KeyCaps::start(None, keymap, Arc::clone(&changes), Arc::clone(&scanner), std::sync::mpsc::channel().0, &folder.join("state"), start);
         let config = Config {
             packages: folder.join("packages"),
             state: folder.join("state"),
@@ -777,7 +782,7 @@ mod tests {
     #[test]
     fn what_the_host_has_blocked_stops() {
         let mut keyboard = keyboard("heard", "0.1.0", WORKS);
-        let package = keyboard.host.instances[0].installed.package.unpromised().unwrap();
+        let package = keyboard.host.instances[0].installed().package.unpromised().unwrap();
         let wire = package.crashed("host.luau broke").to_wire();
         let edited = glassdeck_proto::BlockedPackage { deck: "another".into(), ..wire.clone() };
         assert!(keyboard.blocked.heard(&[edited]));

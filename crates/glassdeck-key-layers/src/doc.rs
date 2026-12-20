@@ -1,12 +1,13 @@
 //! Key layers as library files and as the keyboard gets them: slots by name, keys by set and id.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use glassdeck_layout::keymap::{KeyAction, Keymap};
 use serde::{Deserialize, Serialize};
 
-use crate::{Entry, Layer, LayerId, Library, Options, Placement, Priority, SetId, KeyId, Slot, Stacks};
+use crate::{KeyId, Layer, LayerId, Library, Options, Placement, SetId, Slot, Stacks};
 
 pub const LAYER_FORMAT: u32 = 1;
 
@@ -54,7 +55,7 @@ pub struct PlacedKey {
 #[serde(deny_unknown_fields)]
 pub struct KeyLayersDoc {
     pub layers: BTreeMap<String, LayerFile>,
-    pub stacks: StacksDoc,
+    pub stacks: Stacks,
     /// The keys each installed key set the layers use declares, by set then key id. Built-in sets aren't listed.
     #[serde(default)]
     pub key_sets: BTreeMap<String, DeclaredKeys>,
@@ -71,44 +72,6 @@ pub type DeclaredKeys = BTreeMap<String, DeclaredKey>;
 pub struct DeclaredKey {
     pub title: String,
     pub prevents_default: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StacksDoc {
-    #[serde(default)]
-    pub base: Vec<EntryDoc>,
-    #[serde(default, rename = "fn")]
-    pub fn_: Vec<EntryDoc>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EntryDoc {
-    pub layer: String,
-    #[serde(default)]
-    pub priority: PriorityDoc,
-    #[serde(default)]
-    pub controlled: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PriorityDoc {
-    High,
-    #[default]
-    Normal,
-    Low,
-}
-
-impl From<PriorityDoc> for Priority {
-    fn from(p: PriorityDoc) -> Self {
-        match p {
-            PriorityDoc::High => Self::High,
-            PriorityDoc::Normal => Self::Normal,
-            PriorityDoc::Low => Self::Low,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,7 +122,7 @@ impl SlotName {
 }
 
 /// A doc whose layers, slot names, keys and stack entries check out, before a keymap places it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckedDoc {
     layers: BTreeMap<LayerId, CheckedLayer>,
     stacks: Stacks,
@@ -169,32 +132,18 @@ pub struct CheckedDoc {
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedLayer {
     name: String,
-    sets: Vec<(SetId, Options)>,
     slots: Vec<(SlotName, Placement)>,
 }
 
-/// The keys only a package declares, so far none: plugin keys come with `script.key`.
 impl KeyLayersDoc {
     pub fn check(&self) -> Result<CheckedDoc, DocError> {
         let layers = self.layers.iter().map(|(id, file)| Ok((LayerId(id.clone()), self.check_layer(id, file)?))).collect::<Result<BTreeMap<_, _>, DocError>>()?;
-        let entries = |stack: &[EntryDoc]| {
-            stack
-                .iter()
-                .map(|e| {
-                    let layer = LayerId(e.layer.clone());
-                    if !layers.contains_key(&layer) {
-                        return Err(error(format!("a stack lists the layer {}, which isn't sent with it", e.layer)));
-                    }
-                    Ok(Entry { layer, priority: e.priority.into(), controlled: e.controlled })
-                })
-                .collect::<Result<Vec<_>, DocError>>()
-        };
-        let stacks = Stacks { base: entries(&self.stacks.base)?, fn_: entries(&self.stacks.fn_)? };
-        Ok(CheckedDoc { layers, stacks, controller: self.controller.clone() })
+        if let Some(entry) = self.stacks.base.iter().chain(&self.stacks.fn_).find(|e| !layers.contains_key(&e.layer)) {
+            return Err(error(format!("a stack lists the layer {}, which isn't sent with it", entry.layer.0)));
+        }
+        Ok(CheckedDoc { layers, stacks: self.stacks.clone(), controller: self.controller.clone() })
     }
-}
 
-impl KeyLayersDoc {
     fn check_layer(&self, id: &str, file: &LayerFile) -> Result<CheckedLayer, DocError> {
         if file.format != LAYER_FORMAT {
             return Err(error(format!("the layer {id} has format {}, not the {LAYER_FORMAT} this build reads", file.format)));
@@ -202,19 +151,19 @@ impl KeyLayersDoc {
         if let Some(set) = file.sets.keys().find(|set| !self.key_sets.contains_key(*set)) {
             return Err(error(format!("the layer {id} uses the key set {set}, which isn't installed")));
         }
-        let sets = file.sets.iter().map(|(set, settings)| (SetId(set.clone()), settings.options.clone())).collect();
+        let sets: BTreeMap<SetId, Arc<Options>> = file.sets.iter().map(|(set, settings)| (SetId(set.clone()), Arc::new(settings.options.clone()))).collect();
         let mut slots = Vec::with_capacity(file.slots.len());
         for (name, placed) in &file.slots {
             let slot = SlotName::parse(name)?;
-            if !file.sets.contains_key(&placed.set) {
+            let set = SetId(placed.set.clone());
+            let Some(set_options) = sets.get(&set).cloned() else {
                 return Err(error(format!("the layer {id} places a key from {} on {name} but doesn't use that key set", placed.set)));
-            }
+            };
             let prevents_default = self.declared(&placed.set, &placed.key).ok_or_else(|| error(format!("{} has no key {}", placed.set, placed.key)))?;
-            let set_options = file.sets[&placed.set].options.clone();
-            let placement = Placement { set: SetId(placed.set.clone()), key: KeyId(placed.key.clone()), prevents_default, options: placed.options.clone(), set_options };
+            let placement = Placement { set, key: KeyId(placed.key.clone()), prevents_default, options: Arc::new(placed.options.clone()), set_options };
             slots.push((slot, placement));
         }
-        Ok(CheckedLayer { name: file.name.clone(), sets, slots })
+        Ok(CheckedLayer { name: file.name.clone(), slots })
     }
 
     /// Whether `set`'s `key` prevents the default action, if the set has that key.
@@ -224,6 +173,7 @@ impl KeyLayersDoc {
 }
 
 /// The layers on this keyboard's slots, and the slot names its keymap has no key for.
+#[derive(Clone, Debug, Default)]
 pub struct Placed {
     pub library: Library,
     pub stacks: Stacks,
@@ -234,6 +184,12 @@ impl CheckedDoc {
     /// The controller package's qualified id, if the theme has one.
     pub fn controller(&self) -> Option<&str> {
         self.controller.as_deref()
+    }
+
+    /// Every package the doc runs, by qualified id: the key sets its layers use, and its controller.
+    pub fn packages(&self) -> BTreeSet<&str> {
+        let sets = self.layers.values().flat_map(|layer| &layer.slots).map(|(_, placement)| placement.set.0.as_str());
+        sets.chain(self.controller()).collect()
     }
 
     pub fn place(&self, keymap: &Keymap) -> Placed {
@@ -251,7 +207,7 @@ impl CheckedDoc {
                         None => unplaced.push(format!("{} in {}", slot_name_text(name), id.0)),
                     }
                 }
-                (id.clone(), Layer { name: layer.name.clone(), sets: layer.sets.clone(), slots })
+                (id.clone(), Layer { name: layer.name.clone(), slots })
             })
             .collect();
         Placed { library, stacks: self.stacks.clone(), unplaced }
@@ -268,6 +224,7 @@ fn slot_name_text(name: &SlotName) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{LayerPriority, StackEntry};
     use glassdeck_layout::Variant;
 
     const MEDIA: &str = "key_set.local.user.media";
@@ -304,8 +261,8 @@ mod tests {
         let blank = &music.slots[&Slot::new(20).unwrap()];
         assert!(blank.prevents_default);
         assert_eq!(blank.options["label"], "Hi");
-        assert_eq!(placed.stacks.base, [Entry { layer: LayerId("music".into()), priority: Priority::High, controlled: true }]);
-        assert_eq!(placed.stacks.fn_, [Entry { layer: LayerId("music".into()), priority: Priority::Normal, controlled: false }]);
+        assert_eq!(placed.stacks.base, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::High, controlled: true }]);
+        assert_eq!(placed.stacks.fn_, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::Normal, controlled: false }]);
         assert!(placed.unplaced.is_empty());
     }
 

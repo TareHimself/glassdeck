@@ -1,11 +1,10 @@
-import init, { CanvasPreview } from "./generated/glassdeck-preview/glassdeck_preview";
+import { CanvasPreview } from "./generated/glassdeck-preview/glassdeck_preview";
 import type { InputUpdate, PreviewPass, PreviewTarget } from "./bindings";
+import { loadPreviewWasm } from "./previewWasm";
 
 export type CanvasFrame = { time: number; delta: number; index: number; inputs: InputUpdate[] };
 /** A canvas's shaders: the passes drawn first into their targets, then the canvas at `width` by `height`. */
 export type CanvasShaders = { fragment: string; width: number; height: number; passes: PreviewPass[]; targets: PreviewTarget[] };
-
-let loading: Promise<unknown> | null = null;
 
 /**
  * Draws a canvas with glassdeck-draw's `GlCanvas` built as WebAssembly (crates/glassdeck-preview), the
@@ -27,8 +26,7 @@ export class CanvasRenderer {
   }
 
   static async create(canvas: HTMLCanvasElement): Promise<CanvasRenderer> {
-    loading ??= init();
-    await loading;
+    await loadPreviewWasm();
     return new CanvasRenderer(canvas, new CanvasPreview(canvas));
   }
 

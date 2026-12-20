@@ -1,6 +1,7 @@
 //! Language servers for the editors. Each runs as a child process speaking LSP over stdio; this relays
 //! its JSON-RPC messages to the webview and back unchanged, and knows nothing about any language.
 
+use glassdeck_luau_check::definitions::without_read;
 use crate::logged::logged;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -229,9 +230,9 @@ pub fn launch(server: LspServer, types: &ScriptTypes, folder: &Path, native: &Pa
 fn joined_definitions(types: &ScriptTypes, script: ScriptFile) -> String {
     let mut joined = String::new();
     let mut declared = std::collections::HashSet::new();
-    let definitions = types.definitions(script);
+    let definitions: Vec<String> = types.definitions(script).iter().map(|file| without_read(file.text)).collect();
     // Files that each declare the same alias can't share one file twice.
-    for line in definitions.iter().flat_map(|file| file.text.lines()) {
+    for line in definitions.iter().flat_map(|text| text.lines()) {
         if line.starts_with("export type ") && !declared.insert(line) {
             continue;
         }
@@ -487,7 +488,7 @@ mod tests {
     #[test]
     #[ignore = "needs luau-lsp in GLASSDECK_NATIVE or target/native"]
     fn hovering_a_built_in_shows_the_comment_above_it_in_the_type_files() {
-        let native = crate::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"));
+        let native = crate::native::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"));
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-hover-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();

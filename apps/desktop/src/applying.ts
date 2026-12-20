@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
 import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
-import { rememberAppliedLayers } from "./keyLayers";
+import { itemsOf, layerKeySets, stackedLayers, useLayers } from "./keyLayers";
 import { describeLibraryError } from "./library";
 import { refreshWaitingSecrets, useSecrets } from "./secrets";
 
@@ -77,7 +77,22 @@ export function useNeedsApplying(ids: string[]): boolean {
 
   if (!status) return false;
   const connected = status.link.connection.state === "connected";
-  return used.some((id) => waiting.includes(id) || needsApplying(copies[id], status.applied.find((a) => a.package === id), connected));
+  return used.some((id) => waiting.includes(id) || needsApplying(copies[id], status.applied.packages.find((a) => a.package === id), connected));
+}
+
+/** Whether anything `theme` uses needs applying: its packages, its key layers, or a key set one of those uses. */
+export function useThemeNeedsApplying(theme: Theme | null): boolean {
+  const library = itemsOf(useLayers());
+  const applied = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status.applied.layers : null));
+  const layers = theme ? stackedLayers(theme).flatMap((id) => library.find((l) => l.id === id) ?? []) : [];
+  const packages = useNeedsApplying(theme ? [...packagesOf(theme), ...layerKeySets(layers.map((l) => l.layer))] : []);
+  return packages || (applied !== null && layers.some((l) => applied.find((a) => a.layer === l.id)?.content_hash !== l.content_hash));
+}
+
+/** The packages a theme names itself. Its layers name more. */
+function packagesOf(theme: Theme): string[] {
+  const widgets = (theme.widgets ?? []).map((w) => w.package);
+  return [theme.background.package, ...widgets, theme.effect?.package, theme.stacks?.controller].filter((id) => id != null);
 }
 
 export type ApplyState = "converting" | "set up" | "up to date" | "applying" | "ready";
@@ -105,7 +120,6 @@ export function useApplyTheme() {
   const apply = async (theme: Theme): Promise<boolean> => {
     setApplying(true);
     const result = await commands.applyTheme(theme);
-    if (result.status === "ok") await rememberAppliedLayers(theme);
     setApplying(false);
     void refreshWaitingSecrets();
     if (result.status === "ok") {

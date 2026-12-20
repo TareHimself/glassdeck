@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::anyhow;
@@ -11,13 +12,13 @@ use base64::Engine;
 
 use glassdeck_key_layers::doc::{layer_file_name, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
 use glassdeck_layout::keymap::{KeyAction, Keymap};
-use glassdeck_package::{new_manifest, write_details, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageId, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
+use glassdeck_package::{json_hash, new_manifest, write_details, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
 
 use crate::logged::logged;
-use crate::library::{self, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
+use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
 
 const LAYER_EXTENSION: &str = ".layer.json";
 
@@ -27,7 +28,7 @@ pub struct Layer {
     pub name: String,
     /// Each key set the layer uses, with its settings in this layer
     pub sets: BTreeMap<String, Map<String, Json>>,
-    /// By slot name, as [`PanelLayout::slots`](crate::PanelLayout) names them
+    /// By slot name, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them
     pub slots: BTreeMap<String, Placed>,
 }
 
@@ -42,6 +43,8 @@ pub struct Placed {
 pub struct LayerItem {
     pub id: String,
     pub layer: Layer,
+    /// The same as the applied layer's, until either changes
+    pub content_hash: String,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -92,7 +95,10 @@ pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
         let path = entry.map_err(io(format!("reading {}", folder.display())))?.path();
         let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(LAYER_EXTENSION)).map(str::to_owned) else { continue };
         match read_layer_file(&path) {
-            Ok(file) => layers.push(LayerItem { id, layer: file.into() }),
+            Ok(file) => {
+                let content_hash = json_hash(&file).map_err(failed("working out a layer's content hash"))?;
+                layers.push(LayerItem { id, layer: file.into(), content_hash });
+            }
             Err(e) => {
                 let why = logged(&format!("reading {}", path.display()), &e, Unopenable::FilesUnreadable);
                 unreadable.push(UnreadablePackage { id, why });
@@ -263,16 +269,16 @@ pub fn read_key_set(root: &Path, id: &QualifiedId, scratch: &Path) -> Result<Key
 pub fn save_key_set(root: &Path, id: &QualifiedId, edit: SourceEdit, designed: Vec<DesignedKeyEdit>, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
     let designed = designed_details(designed)?;
-    library::write_sources(&folder, edit, &SCRIPTS)?;
-    let mut manifest = library::read_manifest(&folder)?;
-    let details = manifest.entry("details").or_insert_with(|| Json::Object(Map::new()));
-    let Json::Object(details) = details else { return Err(failed(&format!("saving {}", folder.display()))(anyhow!("the manifest's details aren't an object"))) };
-    if designed.is_empty() {
-        details.remove("designed");
-    } else {
-        details.insert("designed".into(), serde_json::to_value(designed).expect("designed keys serialize"));
-    }
-    library::write_manifest(&folder, &manifest)?;
+    library::write_sources_and(&folder, edit, &SCRIPTS, |manifest| {
+        let details = manifest.entry("details").or_insert_with(|| Json::Object(Map::new()));
+        let Json::Object(details) = details else { return Err(failed(&format!("saving {}", folder.display()))(anyhow!("the manifest's details aren't an object"))) };
+        if designed.is_empty() {
+            details.remove("designed");
+        } else {
+            details.insert("designed".into(), serde_json::to_value(designed).expect("designed keys serialize"));
+        }
+        Ok(())
+    })?;
     summarized(&folder, id, scratch)
 }
 
@@ -294,14 +300,14 @@ fn designed_details(designed: Vec<DesignedKeyEdit>) -> Result<Vec<DesignedKey>, 
         .collect()
 }
 
-/// A key as the saved set draws it, as a `data:` PNG URL. `w` and `h` are the key's size in pixels.
-pub fn draw_set_key(root: &Path, id: &QualifiedId, key: &str, (w, h): (u32, u32), pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
-    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Map::new(), set_options: Map::new(), size: (w, h) }, pressed, scratch)
+/// A key as the saved set draws it while it's held down, as a `data:` PNG URL. `w` and `h` are the key's size in pixels.
+pub fn draw_pressed_key(root: &Path, id: &QualifiedId, key: &str, (w, h): (u32, u32), scratch: &Path) -> Result<String, LibraryError> {
+    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Arc::default(), set_options: Arc::default(), size: (w, h) }, true, scratch)
 }
 
 /// A key as a layer places it, drawn with that layer's values for its set and its own options.
 pub fn draw_placed_key(root: &Path, id: &QualifiedId, key: &str, options: Map<String, Json>, set_options: Map<String, Json>, size: (u32, u32), scratch: &Path) -> Result<String, LibraryError> {
-    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options, set_options, size }, false, scratch)
+    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Arc::new(options), set_options: Arc::new(set_options), size }, false, scratch)
 }
 
 fn draw_alone(root: &Path, id: &QualifiedId, shown: glassdeck_widget::key_set::ShownKey, pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
@@ -329,7 +335,7 @@ pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch:
     let shown = keys
         .iter()
         .enumerate()
-        .map(|(slot, key)| glassdeck_widget::key_set::ShownKey { slot, key: key.id.clone(), options: Map::new(), set_options: Map::new(), size: (w, h) })
+        .map(|(slot, key)| glassdeck_widget::key_set::ShownKey { slot, key: key.id.clone(), options: Arc::default(), set_options: Arc::default(), size: (w, h) })
         .collect();
     let drawn = with_board(&folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font())).map_err(failed("drawing a key set"))?;
     drawn
@@ -369,25 +375,11 @@ pub struct NewKeySet {
 
 /// A new key set whose script declares one key that draws its title.
 pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
-    let title = new.title.trim().to_owned();
-    if title.is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give the key set a title".into() });
-    }
-    let id = PackageId::parse(new.id.trim()).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
-    let qualified = QualifiedId::new(PackageType::KeySet, &id);
-    let folder = root.join(qualified.as_str());
-    if folder.exists() {
-        return Err(LibraryError::AlreadyExists { id: qualified.to_string() });
-    }
+    let new = NewPackage::parse(PackageType::KeySet, &new.title, &new.id)?;
     let details = write_details::<DeckFormat>(&Kind::KeySet(KeySetDetails::default())).expect("a key set's details serialize");
-    let manifest = new_manifest(&id, &title, &first_version(), Some(API), PackageType::KeySet, Some(details));
-    let staging = root.join(format!(".new-{}", qualified.as_str()));
-    fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
-    for (name, text) in [(MANIFEST, manifest_text(&manifest)), (CONFIG_SCRIPT, starting_config(&title)), (KEYBOARD_SCRIPT, starting_script(&title))] {
-        let path = staging.join(name);
-        fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
-    }
-    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
+    let manifest = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::KeySet, Some(details));
+    let files = [(MANIFEST, manifest_text(&manifest)), (CONFIG_SCRIPT, starting_config(&new.title)), (KEYBOARD_SCRIPT, starting_script(&new.title))];
+    let folder = create_package(root, &new, |folder| write_files(folder, files))?;
     summarize_key_set(&folder, scratch)?.ok_or_else(|| library::unreadable_files(&folder)(anyhow!("the new key set didn't read back")))
 }
 
@@ -482,7 +474,7 @@ mod tests {
             let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
             let sends = with_board(&folder, &id, &scratch, |installed| {
                 let mut running = glassdeck_widget::key_set::KeySet::start(installed);
-                running.show(vec![glassdeck_widget::key_set::ShownKey { slot: 0, key: key.into(), options: Map::new(), set_options: Map::new(), size: (48, 48) }]);
+                running.show(vec![glassdeck_widget::key_set::ShownKey { slot: 0, key: key.into(), options: Arc::default(), set_options: Arc::default(), size: (48, 48) }]);
                 running.press(0, true);
                 running.press(0, false);
                 Ok(running.take_sends())
@@ -494,7 +486,7 @@ mod tests {
             let drawn = draw_set_keys(&root, &id, (48, 48), &scratch).unwrap();
             assert!(drawn.iter().all(|k| k.face.starts_with("data:image/png;base64,")), "{set} draws every key");
             for k in &drawn {
-                let alone = draw_set_key(&root, &id, &k.key, (96, 96), false, &scratch).unwrap_or_else(|e| panic!("{set}/{} draws alone: {e:?}", k.key));
+                let alone = draw_placed_key(&root, &id, &k.key, Map::new(), Map::new(), (96, 96), &scratch).unwrap_or_else(|e| panic!("{set}/{} draws alone: {e:?}", k.key));
                 assert!(alone.starts_with("data:image/png;base64,"), "{set}/{} draws alone", k.key);
             }
         }
@@ -509,7 +501,7 @@ mod tests {
         let id = QualifiedId::parse("key_set.local.user.media").unwrap();
         std::thread::scope(|threads| {
             for _ in 0..8 {
-                threads.spawn(|| draw_set_key(&root, &id, "play", (16, 16), false, &scratch).unwrap());
+                threads.spawn(|| draw_placed_key(&root, &id, "play", Map::new(), Map::new(), (16, 16), &scratch).unwrap());
             }
         });
         fs::remove_dir_all(&root).unwrap();
@@ -549,7 +541,8 @@ mod tests {
         let draw = |options: Json, set_options: Json| draw_placed_key(&root, &id, "scene", options.as_object().unwrap().clone(), set_options.as_object().unwrap().clone(), (16, 16), &scratch).unwrap();
         let none = serde_json::json!({});
         let plain = draw(none.clone(), none.clone());
-        assert_eq!(plain, draw_set_key(&root, &id, "scene", (16, 16), false, &scratch).unwrap());
+        let together = draw_set_keys(&root, &id, (16, 16), &scratch).unwrap();
+        assert_eq!(plain, together.iter().find(|k| k.key == "scene").unwrap().face);
         assert_ne!(plain, draw(serde_json::json!({ "number": 9 }), none.clone()), "the key's own option");
         assert_ne!(plain, draw(none, serde_json::json!({ "accent": "#00ff00ff" })), "the set's option");
         fs::remove_dir_all(&root).unwrap();
@@ -590,8 +583,8 @@ mod tests {
         let saved = save_key_set(&root, &id, edit.clone(), vec![replay], &scratch).unwrap();
         assert_eq!(saved.problem, None);
         assert_eq!(saved.keys, [SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false, design: Some(design.clone()) }]);
-        assert!(draw_set_key(&root, &id, "replay", (24, 24), false, &scratch).unwrap().starts_with("data:image/png;base64,"));
-        assert!(draw_set_key(&root, &id, "gone", (24, 24), false, &scratch).is_err(), "a key the set doesn't have");
+        assert!(draw_placed_key(&root, &id, "replay", Map::new(), Map::new(), (24, 24), &scratch).unwrap().starts_with("data:image/png;base64,"));
+        assert!(draw_placed_key(&root, &id, "gone", Map::new(), Map::new(), (24, 24), &scratch).is_err(), "a key the set doesn't have");
 
         let twice = vec![
             DesignedKeyEdit { id: "a".into(), title: "A".into(), design: design.clone() },

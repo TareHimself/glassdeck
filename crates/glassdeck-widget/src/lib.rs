@@ -10,6 +10,7 @@ pub mod key_set;
 mod layout;
 mod live;
 mod path;
+mod run;
 mod sprite;
 mod svg;
 mod text;
@@ -29,6 +30,7 @@ pub use draw::{Align, Area, Bitmap, BitmapPart, Filter, Pixels, Color, Command, 
 pub use effect::{EffectScript, PressDrawn, PressView};
 pub use instance::{Drawing, Drawn, Instance};
 pub use live::LiveCache;
+pub use run::PackageScript;
 
 /// Noto Sans JP Bold (SIL Open Font License, `fonts/OFL.txt`): Latin, Cyrillic and Japanese.
 const BUILT_IN_FONT: &[u8] = include_bytes!("../fonts/NotoSansJP-Bold.otf");

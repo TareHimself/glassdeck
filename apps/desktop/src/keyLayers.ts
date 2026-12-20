@@ -1,20 +1,16 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type LibraryError, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage } from "./bindings";
+import type { Listed } from "./library";
+import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage } from "./bindings";
 
-type Listed<T> = { state: "loading" } | { state: "ready"; items: T[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
+type Library<T> = Listed<{ items: T[]; unreadable: UnreadablePackage[] }>;
 
-const useLayerStore = create<{ listed: Listed<LayerItem> }>(() => ({ listed: { state: "loading" } }));
-const useKeySetStore = create<{ listed: Listed<KeySetSummary> }>(() => ({ listed: { state: "loading" } }));
+const useLayerStore = create<{ listed: Library<LayerItem> }>(() => ({ listed: { state: "loading" } }));
+const useKeySetStore = create<{ listed: Library<KeySetSummary> }>(() => ({ listed: { state: "loading" } }));
 
-export async function reloadLayers(): Promise<LayerItem[]> {
+export async function reloadLayers() {
   const result = await commands.listLayers();
-  if (result.status === "error") {
-    useLayerStore.setState({ listed: { state: "failed", error: result.error } });
-    return [];
-  }
-  useLayerStore.setState({ listed: { state: "ready", items: result.data.layers, unreadable: result.data.unreadable } });
-  return result.data.layers;
+  useLayerStore.setState({ listed: result.status === "ok" ? { state: "ready", items: result.data.layers, unreadable: result.data.unreadable } : { state: "failed", error: result.error } });
 }
 
 export async function reloadKeySets() {
@@ -23,7 +19,7 @@ export async function reloadKeySets() {
 }
 
 /** The library's layers, read again each time a screen using them opens. */
-export function useLayers(): Listed<LayerItem> {
+export function useLayers(): Library<LayerItem> {
   useEffect(() => {
     void reloadLayers();
   }, []);
@@ -31,14 +27,14 @@ export function useLayers(): Listed<LayerItem> {
 }
 
 /** The library's key sets, read again each time a screen using them opens. */
-export function useKeySets(): Listed<KeySetSummary> {
+export function useKeySets(): Library<KeySetSummary> {
   useEffect(() => {
     void reloadKeySets();
   }, []);
   return useKeySetStore((s) => s.listed);
 }
 
-export function itemsOf<T>(listed: Listed<T>): T[] {
+export function itemsOf<T>(listed: Listed<{ items: T[] }>): T[] {
   return listed.state === "ready" ? listed.items : [];
 }
 
@@ -59,17 +55,7 @@ export const PRIORITIES: { id: LayerPriority; name: string }[] = [
   { id: "low", name: "Low" },
 ];
 
-const RANK: Record<LayerPriority, number> = { high: 0, normal: 1, low: 2 };
-
 export const priorityOf = (entry: StackEntry): LayerPriority => entry.priority ?? "normal";
-
-/** The stack in the order the keyboard reads it: by priority, then as listed. */
-export function ordered(stack: StackEntry[]): StackEntry[] {
-  return stack
-    .map((entry, i) => ({ entry, i }))
-    .sort((a, b) => RANK[priorityOf(a.entry)] - RANK[priorityOf(b.entry)] || a.i - b.i)
-    .map((x) => x.entry);
-}
 
 /** Where a dragged layer would land: before or after a row, or at the end of a priority group. */
 export type DropTarget = { over: string | null; priority: LayerPriority; after: boolean };
@@ -101,41 +87,6 @@ export function layerKeySets(layers: Layer[]): string[] {
   return [...new Set(layers.flatMap((l) => Object.keys(l.sets)))];
 }
 
-const APPLIED_LAYERS = "glassdeck.applied-layers";
-
-/** Bumped when the applied layers are recorded, so the pages reading them draw again. */
-const useAppliedLayersRecorded = create<{ times: number }>(() => ({ times: 0 }));
-
-function layersOf(theme: Theme, items: LayerItem[]): string {
-  const used = stackedLayers(theme).sort();
-  return JSON.stringify(used.map((id) => [id, items.find((l) => l.id === id)?.layer ?? null]));
-}
-
-/** Called after an Apply that worked: the layers as they were sent. */
-export async function rememberAppliedLayers(theme: Theme) {
-  const applied = layersOf(theme, await reloadLayers());
-  localStorage.setItem(APPLIED_LAYERS, applied);
-  useAppliedLayersRecorded.setState(({ times }) => ({ times: times + 1 }));
-}
-
-/** Whether a layer the draft's stacks use was edited since the last Apply. */
-export function useLayersEdited(draft: Theme | null): boolean {
-  const listed = useLayerStore((s) => s.listed);
-  useAppliedLayersRecorded((s) => s.times);
-  if (!draft || listed.state !== "ready" || stackedLayers(draft).length === 0) return false;
-  const applied = localStorage.getItem(APPLIED_LAYERS);
-  return applied !== null && applied !== layersOf(draft, listed.items);
-}
-
-/** What the draft's layers add to an Apply: the key set packages they use, and whether a layer was edited since the last one. */
-export function useDraftLayers(draft: Theme | null): { keySets: string[]; edited: boolean } {
-  const listed = useLayers();
-  const edited = useLayersEdited(draft);
-  if (!draft) return { keySets: [], edited };
-  const used = stackedLayers(draft).flatMap((id) => itemsOf(listed).find((l) => l.id === id)?.layer ?? []);
-  return { keySets: layerKeySets(used), edited };
-}
-
 /** Router state that carries a layer being edited to the key set picker and back, so unsaved edits come back too. */
 export type LayerDraft = { layer: Layer; editor: string; picked: string | null };
 
@@ -164,8 +115,10 @@ export function withoutDraft(state: unknown): Record<string, unknown> {
 export type Face = { src: string };
 
 const stampOf = (set: KeySetSummary) => `${set.id}|${set.version}|${JSON.stringify(set.keys)}`;
-const useFaceStore = create<{ drawn: Record<string, Record<string, string>> }>(() => ({ drawn: {} }));
-const drawing = new Set<string>();
+type Faces = Record<string, string>;
+/** The faces drawn for each stamp, and each set's last ones, shown until it's drawn again. */
+const useFaceStore = create<{ drawn: Record<string, Faces>; last: Record<string, Faces> }>(() => ({ drawn: {}, last: {} }));
+const drawing = new Map<string, symbol>();
 let keySize: Promise<{ w: number; h: number }> | null = null;
 
 /** A panel key's size in whole pixels, the size keys are drawn at. */
@@ -180,30 +133,35 @@ export function panelKeySize() {
 async function drawFaces(set: KeySetSummary) {
   const stamp = stampOf(set);
   if (drawing.has(stamp) || useFaceStore.getState().drawn[stamp]) return;
-  drawing.add(stamp);
+  const run = Symbol(stamp);
+  drawing.set(stamp, run);
   const { w, h } = await panelKeySize();
   const result = await commands.drawSetKeys(set.id, w, h);
+  if (drawing.get(stamp) !== run) return;
   drawing.delete(stamp);
   if (result.status === "error") return console.error(`drawing ${set.id}'s keys`, result.error);
-  useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: Object.fromEntries(result.data.map((k) => [k.key, k.face])) } }));
+  const faces = Object.fromEntries(result.data.map((k) => [k.key, k.face]));
+  useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: faces }, last: { ...s.last, [set.id]: faces } }));
 }
 
-/** Drops the drawn faces of `id`, after its script changed. */
-export function forgetFaces(id: string) {
-  useFaceStore.setState((s) => ({ drawn: Object.fromEntries(Object.entries(s.drawn).filter(([stamp]) => !stamp.startsWith(`${id}|`))) }));
+/** Has `saved`'s keys drawn again, after its scripts changed. */
+export function forgetFaces(saved: KeySetSummary) {
+  const stamp = stampOf(saved);
+  drawing.delete(stamp);
+  useFaceStore.setState(({ drawn: { [stamp]: _, ...drawn } }) => ({ drawn }));
 }
 
 /** Each key's face in `sets`, drawing the sets' keys the first time they're asked for. */
 export function useFaces(sets: KeySetSummary[]): (set: string, key: string) => Face | null {
-  const drawn = useFaceStore((s) => s.drawn);
+  const { drawn, last } = useFaceStore();
   const wanted = sets.filter((s) => !s.problem);
-  const stamps = wanted.map(stampOf).join("\n");
+  const undrawn = wanted.map(stampOf).filter((stamp) => !drawn[stamp]).join("\n");
   useEffect(() => {
     for (const set of wanted) void drawFaces(set);
-  }, [stamps]);
+  }, [undrawn]);
   return (setId, key) => {
     const set = sets.find((s) => s.id === setId);
-    const src = set ? drawn[stampOf(set)]?.[key] : undefined;
+    const src = set ? (drawn[stampOf(set)] ?? last[set.id])?.[key] : undefined;
     return src ? { src } : null;
   };
 }
@@ -227,9 +185,11 @@ function placedWithOptions(sets: KeySetSummary[], layers: Layer[]): PlacedKey[] 
 
 async function drawPlaced({ stamp, set, setOptions, placed }: PlacedKey) {
   if (drawing.has(stamp) || useFaceStore.getState().drawn[stamp]) return;
-  drawing.add(stamp);
+  const run = Symbol(stamp);
+  drawing.set(stamp, run);
   const { w, h } = await panelKeySize();
   const result = await commands.drawPlacedKey(set.id, placed.key, placed.options, setOptions, w, h);
+  if (drawing.get(stamp) !== run) return;
   drawing.delete(stamp);
   if (result.status === "error") return console.error(`drawing ${set.id}'s ${placed.key}`, result.error);
   useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: { [placed.key]: result.data } } }));

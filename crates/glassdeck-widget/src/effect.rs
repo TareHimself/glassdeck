@@ -19,7 +19,7 @@ use glassdeck_package::ResourceKind;
 use mlua::Table;
 
 use crate::draw::{self, Area, Measurer, ResourceCache, SceneCache, Shape};
-use crate::instance::contained;
+use crate::run::contained;
 use crate::text::Scrolls;
 use crate::ui::Ui;
 use crate::vectors::vector;

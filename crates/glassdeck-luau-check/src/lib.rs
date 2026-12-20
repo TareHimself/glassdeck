@@ -108,7 +108,9 @@ pub mod definitions {
     pub const SHADER_SCRIPT: &str = include_str!("../../glassdeck-luau/types/shader-script.d.luau");
     pub const CANVAS: &str = include_str!("../../glassdeck-luau/types/canvas.d.luau");
     pub const SHADER_EFFECT: &str = include_str!("../../glassdeck-luau/types/shader-effect.d.luau");
-    /// The `ui`, paths and sprites a widget's or key effect's `keyboard.luau` draws with
+    /// The `ui`, paths and sprites a widget's or key effect's `keyboard.luau` draws with. Its options' fields
+    /// are `read`, or Luau refuses a table made before the call, as `ui:row(card, ...)`, because the call
+    /// could put another kind of value in it.
     pub const DRAWING: &str = include_str!("../../glassdeck-luau/types/drawing.d.luau");
     /// What every `keyboard.luau` gets
     pub const KEYBOARD: &str = include_str!("../../glassdeck-luau/types/keyboard.d.luau");
@@ -130,6 +132,11 @@ pub mod definitions {
     pub const CURRENT: &str = "declare current: Current\n";
     /// The message kinds `bridge.luau` writes its messages with
     pub const BRIDGE_API: &str = include_str!("../../glassdeck-luau/types/bridge-api.d.luau");
+
+    /// A type file as luau-lsp and the docs take it, which can't read `read` fields.
+    pub fn without_read(text: &str) -> String {
+        text.split_inclusive('\n').map(|line| if line.trim_start().starts_with("--") { line.to_owned() } else { line.replace("read ", "") }).collect()
+    }
 
     /// Each script's API: the four kinds of `keyboard.luau`, then `host.luau`, `config.luau` and `bridge.luau`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -1,13 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { StackEntry } from "../src/bindings";
-import { dropped, ordered } from "../src/keyLayers";
+import { dropped } from "../src/keyLayers";
 
 const entry = (layer: string, priority: StackEntry["priority"]): StackEntry => ({ layer, priority, controlled: false });
-
-test("the keyboard reads a stack by priority, then in the order listed", () => {
-  const stack = [entry("desk", "normal"), entry("game", "low"), entry("music", "high"), entry("meet", "normal")];
-  expect(ordered(stack).map((e) => e.layer)).toEqual(["music", "desk", "meet", "game"]);
-});
 
 test("a dropped layer takes the priority of where it lands, before or after a row or at the end of a group", () => {
   const stack = [entry("music", "high"), entry("desk", "normal"), entry("meet", "normal")];
@@ -199,6 +194,18 @@ test("a new scripted key is declared in config.luau and handled in keyboard.luau
   const text = (name: string) => files?.find((f) => f.name === name)?.text ?? "";
   expect(text("config.luau")).toContain('key("scripted_1", "New scripted key", { prevents_default = true })');
   for (const handler of ["on_pressed(function(key: Key)", "on_released(function(key: Key)", "on_draw(function(key: Key, ui: Ui)"]) expect(text("keyboard.luau")).toContain(`scripted_1_key.${handler}`);
+});
+
+test("saving a key set asks for its keys' faces again", async ({ page }) => {
+  await page.goto("/key-sets/key_set.local.user.obs");
+  const drawn = () => page.evaluate(() => window.glassdeckMock?.commandCalls("draw_set_keys") ?? 0);
+  await expect.poll(drawn).toBeGreaterThan(0);
+  await page.waitForLoadState("networkidle");
+  const before = await drawn();
+  await page.getByRole("button", { name: "Add a scripted key" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  await expect.poll(drawn).toBe(before + 1);
 });
 
 test("a layer sets its key sets' options from the gear, and each placed key's on its card", async ({ page }) => {
