@@ -11,6 +11,7 @@ use glassdeck_luau::messages::read_messages;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_messages::{Shape as Carries, Value as Carried, encode};
 use glassdeck_package::pack_folder;
+use glassdeck_widget::PackageScript;
 use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache, built_in_font};
 use serde_json::{Value, json};
 
