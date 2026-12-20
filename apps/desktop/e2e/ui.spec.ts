@@ -61,6 +61,7 @@ test("a dialog looks as approved and closes on Escape", async ({ page }) => {
   await page.goto("/stories/dialog");
   const dialog = page.getByRole("dialog", { name: "Delete Aurora?" });
   await expect(dialog).toHaveScreenshot("dialog.png");
+  await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/stories$/);
 });
