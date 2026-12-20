@@ -22,11 +22,36 @@ TAKE_OVER_WAIT_S=10
 # A receiver that stays up this long counts as a good boot.
 CONFIRM_AFTER_S=60
 RESTART_DELAY_S=2
+# A receiver that keeps stopping early waits longer each time, up to this. Garfield has USB to itself
+# while it waits, which is when the PC can roll an update back.
+MAX_RESTART_DELAY_S=60
+LOG_LINES_KEPT=2000
+LOG_TRIM_EVERY_S=600
+# Without its USB function the receiver has no PC to talk to, and the network must not reach it.
+LOOPBACK_ONLY=127.0.0.1:7878
 
 mkdir -p "$GLASSDECK"
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
 }
+
+# Cuts a log to its last lines in place, so a program still appending to it carries on in the same file.
+# With no room for the copy the disk is full, and an empty log is what frees it.
+trim_log() {
+    [ -f "$1" ] || return 0
+    if tail -n "$LOG_LINES_KEPT" "$1" > "$1.tmp"; then
+        cat "$1.tmp" > "$1"
+    else
+        : > "$1"
+    fi
+    rm -f "$1.tmp"
+}
+trim_logs() {
+    trim_log "$LOG"
+    trim_log "$GLASSDECK/receiver.log"
+    trim_log "$GLASSDECK/stock-bridge.log"
+}
+trim_logs
 
 run_stock() {
     log "running the stock launcher: $1"
@@ -160,6 +185,7 @@ usb_prepare() {
 usb_bind_when_ready() {
     waited=0
     until [ -e "$FFS/ep1" ]; do
+        kill -0 "$receiver" 2>/dev/null || { log "the receiver stopped before it set up its USB function"; return 1; }
         [ "$waited" -ge "$EP1_WAIT_S" ] && { log "the receiver didn't set up its USB function within ${EP1_WAIT_S}s"; return 1; }
         sleep 1
         waited=$((waited + 1))
@@ -225,10 +251,31 @@ take_over() {
     usb_down
     rm -f "$STARTED_WITH"
 }
+# What to wait before the next start: longer each time the receiver stops before it counted as up.
+next_restart_delay() {
+    if [ "$2" -ge "$CONFIRM_AFTER_S" ]; then
+        echo "$RESTART_DELAY_S"
+    elif [ "$(($1 * 2))" -ge "$MAX_RESTART_DELAY_S" ]; then
+        echo "$MAX_RESTART_DELAY_S"
+    else
+        echo "$(($1 * 2))"
+    fi
+}
+
+keep_logs_small() {
+    while true; do
+        sleep "$LOG_TRIM_EVERY_S"
+        trim_logs
+    done
+}
+
 take_over
 confirm_when_up &
+keep_logs_small &
 
+restart_delay=$RESTART_DELAY_S
 while true; do
+    started=$(date +%s)
     if usb_prepare; then
         run_receiver --usb-function "$FFS" &
         receiver=$!
@@ -243,11 +290,12 @@ while true; do
     else
         log "couldn't add the USB function; running the receiver without it"
         usb_down
-        run_receiver
+        run_receiver --listen "$LOOPBACK_ONLY"
         status=$?
     fi
-    log "receiver exited with $status; restarting in ${RESTART_DELAY_S}s"
+    restart_delay=$(next_restart_delay "$restart_delay" "$(($(date +%s) - started))")
+    log "receiver exited with $status; restarting in ${restart_delay}s"
     [ "$status" -eq 0 ] || log_crash "$status"
-    tail -n 2000 "$GLASSDECK/receiver.log" > "$GLASSDECK/receiver.log.tmp" && mv -f "$GLASSDECK/receiver.log.tmp" "$GLASSDECK/receiver.log"
-    sleep "$RESTART_DELAY_S"
+    trim_logs
+    sleep "$restart_delay"
 done

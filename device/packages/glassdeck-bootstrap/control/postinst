@@ -13,22 +13,31 @@ log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
 }
 
+refuse() {
+    log "$*; the launcher was not changed"
+    exit 1
+}
+# Any build's stand-in for the stock launcher hands over to glassdeck-launch.sh; the stock one never names it.
+is_glassdeck_stand_in() {
+    grep -q 'glassdeck-launch\.sh' "$1"
+}
+
 mkdir -p "$RESCUE_DIR"
 # Only a stock launcher goes in the rescue copy, never ours from an earlier install.
-if ! cmp -s "$LAUNCHER" "$OURS"; then
+if ! is_glassdeck_stand_in "$LAUNCHER"; then
     cp -p "$LAUNCHER" "$RESCUE_DIR/flux-weston-autolaunch.sh.tmp" \
-        && mv -f "$RESCUE_DIR/flux-weston-autolaunch.sh.tmp" "$RESCUE_DIR/flux-weston-autolaunch.sh"
+        && mv -f "$RESCUE_DIR/flux-weston-autolaunch.sh.tmp" "$RESCUE_DIR/flux-weston-autolaunch.sh" \
+        || refuse "couldn't keep a rescue copy of the stock launcher"
 fi
-if [ ! -x "$RESCUE_DIR/flux-weston-autolaunch.sh" ]; then
-    log "no rescue copy of the stock launcher; nothing was changed"
-    exit 1
-fi
+[ -x "$RESCUE_DIR/flux-weston-autolaunch.sh" ] || refuse "no rescue copy of the stock launcher"
+is_glassdeck_stand_in "$RESCUE_DIR/flux-weston-autolaunch.sh" && refuse "the rescue copy is Glassdeck's stand-in, not the stock launcher"
 sync
 
 chmod +x /usr/lib/glassdeck/*
 cp -p /usr/lib/glassdeck/S04glassdeck-guard /etc/init.d/S04glassdeck-guard.tmp \
-    && mv -f /etc/init.d/S04glassdeck-guard.tmp /etc/init.d/S04glassdeck-guard
-echo 0 > "$GLASSDECK/armed"
+    && mv -f /etc/init.d/S04glassdeck-guard.tmp /etc/init.d/S04glassdeck-guard \
+    || refuse "couldn't install the boot counter"
+echo 0 > "$GLASSDECK/armed" || refuse "couldn't arm the boot counter"
 sync
 
 # glassdeck-gpu runs as its own user, in group video for the GPU, display and decoder.
@@ -41,7 +50,8 @@ if ! grep -q "^$RENDERER_USER:" /etc/passwd; then
     grep -q "^$RENDERER_USER:" /etc/passwd || log "couldn't create $RENDERER_USER; canvas backgrounds won't draw"
 fi
 
-cp -p "$OURS" "$LAUNCHER.tmp" && chmod +x "$LAUNCHER.tmp" && mv -f "$LAUNCHER.tmp" "$LAUNCHER"
+cp -p "$OURS" "$LAUNCHER.tmp" && chmod +x "$LAUNCHER.tmp" && mv -f "$LAUNCHER.tmp" "$LAUNCHER" \
+    || refuse "couldn't put Glassdeck's launcher in place"
 sync
 if pgrep -f "$LAUNCH" >/dev/null 2>&1; then
     detach=""
