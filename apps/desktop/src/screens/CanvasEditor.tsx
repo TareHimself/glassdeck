@@ -1,7 +1,8 @@
 import { useApplyTheme } from "../applying";
+import { usePanelLayout } from "../panelLayout";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { commands, PANEL_SIZE, type CanvasCheck, type InputReading, type PanelLayout, type PanelRect, type Value } from "../bindings";
+import { commands, PANEL_SIZE, type CanvasCheck, type InputReading, type PanelRect, type Value } from "../bindings";
 import { useLiveCanvas } from "../previews";
 import { Button, Card, Inline, Stack, Text } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
@@ -12,17 +13,16 @@ import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
-import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
+import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check, CONFIG_SCRIPT, sourceProps } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { useChooseSecret } from "../secrets";
-import { CardSideNote, editorClass } from "../components/EditorParts";
+import { CardSideNote, editorClass, EditorUnopened, EditorActions } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 import { MediaStage, PlayButton, mediaClass } from "../components/MediaParts";
 import { LiveInputs } from "../components/LiveInputs";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 const FILES = ["canvas.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
-const CONFIG_SCRIPT = "config.luau";
 /** How long the button says the preview was set */
 const PREVIEW_SET_SHOWN_MS = 1500;
 
@@ -80,7 +80,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const [playing, setPlaying] = useState(true);
   const [showKeys, setShowKeys] = useState(true);
   const [showArea, setShowArea] = useState(false);
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
+  const layout = usePanelLayout();
   const [chosen, setChosen] = useState<Chosen>({});
   const log = useDebugLog();
   const runLog = useSavedRunErrors(log.add);
@@ -92,16 +92,13 @@ export function CanvasEditor({ id }: { id: string }) {
     check: () => commands.checkCanvas(id),
     saved: () => runLog.saved(runStatus),
   });
-  const { loaded, files, setFiles, check } = editor;
+  const { loaded, files, check } = editor;
   const messageTypes = useMessageTypes(id, files, loaded.state === "ready");
   const definitions = useMemo(() => (check.state === "checking" ? null : { check, messages: messageTypes.version }), [check, messageTypes.version]);
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
   const panel = useOptionsPanel(id, files[CONFIG_SCRIPT], chosen);
   const started = useRef(false);
 
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
 
   const [previewSet, setPreviewSet] = useState(false);
   useEffect(() => {
@@ -162,14 +159,7 @@ export function CanvasEditor({ id }: { id: string }) {
     live.options(next);
   };
 
-  if (loaded.state === "failed")
-    return (
-      <div className={pageStyles.page}>
-        <PageHeader back={back} title="" />
-        <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </div>
-    );
-  if (loaded.state === "loading") return <PageHeader back={back} title="" />;
+  if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
 
   const { summary: background } = loaded;
   const colors = inputs.filter(isColor);
@@ -183,12 +173,7 @@ export function CanvasEditor({ id }: { id: string }) {
         title={background.title}
         id={`${background.id} ${background.version}, canvas background`}
         actions={
-          <>
-            <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button onClick={() => void editor.pack()}>Pack .deck</Button>
-            <Button onClick={() => void (editor.dirty && editor.save())}>{editor.dirty ? "Save" : "Saved"}</Button>
-            <ApplyToKeyboard place="background" id={id} unsaved={editor.dirty} save={editor.save} apply={applying} converting={null} />
-          </>
+          <EditorActions editor={editor} apply={<ApplyToKeyboard place="background" id={id} unsaved={editor.dirty} save={editor.save} apply={applying} converting={null} />} />
         }
       />
 
@@ -202,12 +187,8 @@ export function CanvasEditor({ id }: { id: string }) {
           tabs={FILES}
           tab={tab}
           onTab={setTab}
-          files={files}
-          onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
+          {...sourceProps(editor, log, id, definitions)}
           status={statusOf(check)}
-          log={log.lines}
-          onClearLog={log.clear}
-          language={{ packageId: id, definitions }}
           problems={messageProblems}
           runError={markedError(runStatus)}
         />

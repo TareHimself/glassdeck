@@ -1,17 +1,18 @@
 import { forgetFaces, panelKeySize } from "../keyLayers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey, type WidgetCheck } from "../bindings";
+import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey } from "../bindings";
 import { AddButton } from "../components/AddButton";
 import { ClearTint, KeyRow, KeySetKeyFace, LookPicker, PressStage, keySetClass, lookName } from "../components/KeySetParts";
-import { Button, Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMediaQuery } from "../ui";
+import { Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMediaQuery } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
+import { SourcePanel, useDebugLog } from "../components/SourcePanel";
 import { keyLines, type LineRange } from "../keyLines";
 import { describeLibraryError } from "../library";
-import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
+import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEditor";
 import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
+import { EditorUnopened, EditorActions } from "../components/EditorParts";
 
 const LIBRARY = { to: "/key-sets", label: "Key sets" };
 const CONFIG = "config.luau";
@@ -27,20 +28,6 @@ type KeyKind = "scripted" | "designed";
 type Picked = { kind: KeyKind; id: string };
 /** A scripted key's look as the saved set draws it, up and pressed */
 type Drawn = { up: string; down: string | null };
-
-function checkLine(check: Check<WidgetCheck>): string {
-  switch (check.state) {
-    case "checking":
-      return "luau-check: checking…";
-    case "unavailable":
-      return `luau-check didn't run: ${check.reason}`;
-    case "done": {
-      const { problems, checked } = check.result;
-      if (problems.length > 0) return `luau-check: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}`;
-      return `luau-check: no problems in ${checked} ${checked === 1 ? "file" : "files"}`;
-    }
-  }
-}
 
 /** What `ui:image` and `ui:sprite` can draw: a keyboard PNG, SVG or sprite. */
 const isLook = (file: ResourceFile) => file.half === "keyboard" && (file.sprite?.state === "ready" || /\.(svg|png)$/i.test(file.path));
@@ -160,17 +147,9 @@ export function KeySetEditor() {
     return users.length > 0 ? `Look of ${users.join(", ")}` : null;
   };
 
-  if (loaded.state === "loading") return <PageHeader back={back} title="" />;
-  if (loaded.state === "failed")
-    return (
-      <Stack gap="lg">
-        <PageHeader back={back} title="" />
-        <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </Stack>
-    );
+  if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
 
   const keySet = loaded.summary;
-  const tone: StatusTone = check.state === "done" ? (check.result.problems.length > 0 ? "problem" : "ok") : check.state === "unavailable" ? "problem" : undefined;
   const takenIds = [...scripted.map((k) => k.id), ...designed.map((k) => k.id)];
   const designedKey = picked?.kind === "designed" ? designed.find((k) => k.id === picked.id) : undefined;
   const scriptedKey = picked?.kind === "scripted" ? scripted.find((k) => k.id === picked.id) : undefined;
@@ -249,12 +228,7 @@ export function KeySetEditor() {
         title={keySet.title}
         id={`${keySet.id} ${keySet.version}`}
         actions={
-          <>
-            <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button variant={editor.dirty ? "primary" : "saved"} onClick={() => void (editor.dirty && editor.save())}>
-              {editor.dirty ? "Save" : "Saved"}
-            </Button>
-          </>
+          <EditorActions editor={editor} pack={false} />
         }
       />
 
@@ -312,12 +286,8 @@ export function KeySetEditor() {
               tabs={SCRIPT_ORDER}
               tab={tab}
               onTab={setTab}
-              files={files}
-              onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
-              status={{ tone, line: checkLine(check), details: check.state === "done" ? check.result.problems : [] }}
-              log={log.lines}
-              onClearLog={log.clear}
-              language={{ packageId: id, definitions }}
+              {...sourceProps(editor, log, id, definitions)}
+              status={luauStatus(check)}
               highlighted={highlighted}
               tips={{ [CONFIG]: "Declares the scripted keys and their options", [SCRIPT]: "Runs the scripted keys" }}
             />

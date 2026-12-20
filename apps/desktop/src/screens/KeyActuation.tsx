@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePanelLayout } from "../panelLayout";
 import { commands, type KeyTravel as Key, type PanelLayout, type TravelRead } from "../bindings";
 import { Button, Card, Inline, Input, Range, Stack, Text, Title } from "../ui";
 import { PageHeader } from "../components/PageHeader";
@@ -159,12 +160,9 @@ function firstKey(layout: PanelLayout): number {
 
 export function KeyActuation() {
   const [paused, setPaused] = useState(false);
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
+  const layout = usePanelLayout();
   const [picked, setPicked] = useState<number | null>(null);
   const { read, histories, problem } = useReading(!paused);
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
   const selected = picked ?? (layout ? firstKey(layout) : 0);
   const keys = read?.state === "keys" ? read.keys : [];
   const scale = scaleOf(histories);

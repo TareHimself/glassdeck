@@ -19,26 +19,3 @@
 .converting:disabled {
   opacity: 1;
 }
-
-.spinner {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  border: 2px solid var(--spinner-track);
-  border-top-color: var(--accent-soft);
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
-}

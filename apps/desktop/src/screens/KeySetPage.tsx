@@ -5,6 +5,7 @@ import { KeyFaceTile } from "../components/KeyFaceTile";
 import { Problem } from "../components/Problem";
 import { itemsOf, keysLabel, useFaces, useKeySets, whatKeyDoes } from "../keyLayers";
 import { describeLibraryError } from "../library";
+import { matchesQuery } from "../search";
 
 /** Every key of one key set, with what it shows and what pressing it does. */
 export function KeySetPage() {
@@ -17,8 +18,7 @@ export function KeySetPage() {
   if (listed.state === "failed") return <Problem>{describeLibraryError(listed.error)}</Problem>;
   if (!set) return listed.state === "ready" ? <Problem>{describeLibraryError({ kind: "not_found", id })}</Problem> : null;
 
-  const q = query.trim().toLowerCase();
-  const shown = set.keys.filter((k) => !q || k.title.toLowerCase().includes(q));
+  const shown = set.keys.filter((k) => matchesQuery(query, k.title));
 
   return (
     <Stack gap="lg">
@@ -53,7 +53,7 @@ export function KeySetPage() {
           </Inline>
         ))}
       </div>
-      {q && shown.length === 0 && <Text tone="faint">No keys match “{query}”</Text>}
+      {query.trim() && shown.length === 0 && <Text tone="faint">No keys match “{query}”</Text>}
     </Stack>
   );
 }

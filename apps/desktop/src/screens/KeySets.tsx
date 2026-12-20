@@ -3,10 +3,11 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import type { KeySetSummary } from "../bindings";
 import { Problem } from "../components/Problem";
 import { KeyFaceTile, MoreKeysTile } from "../components/KeyFaceTile";
-import { Button, ButtonLink, Inline, Input, QuietButton, Stack, Surface, Text, Title } from "../ui";
+import { Button, ButtonLink, Inline, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { itemsOf, keysLabel, layerDraftOf, useFaces, useKeySets, withLayerDraft, type Face } from "../keyLayers";
 import { describeLibraryError, describeUnreadable } from "../library";
 import { NewKeySetDialog } from "./NewKeySetDialog";
+import { useHeaderSearch } from "../components/HeaderSearch";
 
 const SHOWN_KEYS = 4;
 
@@ -82,14 +83,7 @@ function KeySetGrid({ children }: { children: ReactNode }) {
   );
 }
 
-function useSearch(sets: KeySetSummary[]) {
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
-  const shown = sets.filter((s) => !q || s.title.toLowerCase().includes(q));
-  const box = <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${sets.length} key sets`} aria-label="Search key sets" />;
-  const none = q && shown.length === 0 ? <Text tone="faint">No key sets match “{query}”</Text> : null;
-  return { shown, box, none };
-}
+const useSearch = (sets: KeySetSummary[]) => useHeaderSearch(sets, (set) => set.title, "key sets");
 
 /** The key sets: the built-in ones, and the library's, each to edit in the code editor. */
 export function KeySets() {

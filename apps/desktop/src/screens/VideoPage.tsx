@@ -1,4 +1,5 @@
 import { CONVERSION_FAILED } from "../previews";
+import { clock } from "../clock";
 import { useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -15,11 +16,6 @@ import { ConvertingOverlay, FactGrid, MediaStage, PathRow, PlayButton, TrackBar,
 import pageStyles from "../components/Page.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
-
-function clock(seconds: number): string {
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
 
 function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const [video, setVideo] = useState<Chosen | null>(null);

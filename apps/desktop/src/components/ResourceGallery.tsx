@@ -8,6 +8,7 @@ import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } 
 import { Button, classes, Input, PlainButton, plainClass, Segments } from "../ui";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
+import { matchesQuery } from "../search";
 
 type Files = Record<string, string>;
 
@@ -215,7 +216,7 @@ export function ResourceGallery({
   const prefix = folder ? `${folder}/` : "";
   const searching = query.trim() !== "";
   const shownFiles = searching
-    ? inHalf.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()))
+    ? inHalf.filter((f) => matchesQuery(query, f.path))
     : inHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
   const shownFolders = searching ? [] : foldersInHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
   const empty = !searching && show === "all" && inHalf.length === 0 && foldersInHalf.length === 0;

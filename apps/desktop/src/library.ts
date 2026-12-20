@@ -75,3 +75,20 @@ export function slug(title: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 }
+
+/** A library list as a page holds it: `L` is what the list command answers with. */
+export type Listed<L> = { state: "loading" } | ({ state: "ready" } & L) | { state: "failed"; error: LibraryError };
+
+/** What `list` answers, read when the page opens and again on `reload`. */
+export function useListed<L>(list: () => Promise<Answer<L>>) {
+  const [library, setLibrary] = useState<Listed<L>>({ state: "loading" });
+  const reload = async () => {
+    const result = await list();
+    setLibrary(result.status === "ok" ? { state: "ready", ...result.data } : { state: "failed", error: result.error });
+  };
+  useEffect(() => {
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { library, reload };
+}
