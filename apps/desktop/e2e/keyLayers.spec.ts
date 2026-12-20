@@ -56,6 +56,14 @@ const applyAfterDrop = async (page: Page) => {
   }).toPass();
 };
 
+/** dnd-kit starts listening for arrow keys a moment after Space picks something up, so an arrow sent at once can be lost. */
+const firstArrowUp = async (page: Page, heard: string) => {
+  await expect(async () => {
+    await page.keyboard.press("ArrowUp");
+    await expect(page.getByRole("status").filter({ hasText: heard })).toBeAttached({ timeout: 1000 });
+  }).toPass();
+};
+
 test("a layer's grip drags it to another priority, by mouse or by keyboard", async ({ page }) => {
   await toKeyLayers(page);
   const grip = page.getByRole("button", { name: "Drag Desk to reorder or change priority" });
@@ -71,9 +79,10 @@ test("a layer's grip drags it to another priority, by mouse or by keyboard", asy
 
   await grip.focus();
   await page.keyboard.press("Space");
+  await firstArrowUp(page, "Desk is over Low priority.");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("status").filter({ hasText: "Desk is over Normal priority." })).toBeAttached();
   await page.keyboard.press("Space");
   await expect(page.getByRole("status").filter({ hasText: "Desk moved to Normal priority." })).toBeAttached();
   await expect(page.getByText("Drag a layer here")).toBeVisible();
