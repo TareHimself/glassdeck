@@ -49,7 +49,7 @@ fn installed(reported: &Reported) -> Option<GlassdeckBuild> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum GlassdeckOffer {
-    Unfinished,
+    Unfinished { on_another_build: bool },
     UpToDate,
     Replug,
     Starting,
@@ -93,7 +93,7 @@ impl TryFrom<UpdateChange> for Change {
 impl GlassdeckOffer {
     fn new(offer: Offer, package: &Build) -> Self {
         match offer {
-            Offer::Unfinished => Self::Unfinished,
+            Offer::Unfinished { on_another_build } => Self::Unfinished { on_another_build },
             Offer::UpToDate => Self::UpToDate,
             Offer::Replug => Self::Replug,
             Offer::Starting => Self::Starting,
@@ -232,6 +232,12 @@ pub fn start(app: AppHandle, running: Running, accepted: UpdateChange, glassdeck
 pub fn check_again(app: AppHandle, running: Running, busy: Busy) -> Result<(), KeyboardError> {
     let store = Store::shared().map_err(failed("opening the keyboard update store"))?;
     run(app, running, busy, move |on_event| update::check_again(&mut UsbKeyboard::default(), &store, Waits::default(), on_event))
+}
+
+/// Installs the last update again, for an upload that never got there.
+pub fn send_again(app: AppHandle, running: Running, busy: Busy) -> Result<(), KeyboardError> {
+    let store = Store::shared().map_err(failed("opening the keyboard update store"))?;
+    run(app, running, busy, move |on_event| update::send_again(&mut UsbKeyboard::default(), &store, Waits::default(), on_event))
 }
 
 fn run(app: AppHandle, running: Running, busy: Busy, update: impl FnOnce(update::Events) -> Result<(), Failure> + Send + 'static) -> Result<(), KeyboardError> {

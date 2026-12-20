@@ -37,7 +37,7 @@ export function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun 
 
 export type SoftwareStep = { title: string; detail: string | null; state: RowState; amount?: string; percent?: number };
 
-export type SoftwareAction = { kind: "update"; change: UpdateChange } | { kind: "update_off" } | { kind: "try_again" } | { kind: "check_again" };
+export type SoftwareAction = { kind: "update"; change: UpdateChange } | { kind: "update_off" } | { kind: "try_again" } | { kind: "check_again" } | { kind: "send_again" };
 
 /** The page's Glassdeck row, or the new update. */
 export type SoftwareView = { name: string; status: string; problem: boolean; step: SoftwareStep | null; action: SoftwareAction | null };
@@ -51,13 +51,13 @@ export function describeBuild({ id, commit }: GlassdeckBuild): string {
   return `${id} (${commit.replace(/^([0-9a-f]{7})[0-9a-f]+/, "$1")})`;
 }
 
-function unconfirmed(stage: UpdateStage, reason: string | null): SoftwareView {
+function unconfirmed(stage: UpdateStage, reason: string | null, onAnotherBuild: boolean): SoftwareView {
   return {
     name: "Glassdeck",
-    status: "Update not confirmed. Check the keyboard.",
+    status: onAnotherBuild ? "Update not installed. The keyboard still has the version from before." : "Update not confirmed. Check the keyboard.",
     problem: true,
     step: { title: STAGES[stage].failed, detail: reason, state: "failed" },
-    action: { kind: "check_again" },
+    action: { kind: onAnotherBuild ? "send_again" : "check_again" },
   };
 }
 
@@ -66,7 +66,8 @@ function offered(offer: GlassdeckOffer | null): SoftwareView {
     case undefined:
       return plain("The keyboard's computer isn't answering");
     case "unfinished":
-      return unconfirmed("starting", null);
+      // Nothing says which step stopped, and with another build running it wasn't confirming the install.
+      return offer.on_another_build ? { ...unconfirmed("starting", null, true), step: null } : unconfirmed("starting", null, false);
     case "up_to_date":
       return plain("Up to date");
     case "replug":
@@ -104,7 +105,7 @@ export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun): Soft
       };
     case "unconfirmed":
       // Once it's confirmed after all, the keyboard's own state is what matters.
-      return offer === null || offer.state === "unfinished" ? unconfirmed(run.stage, run.reason) : offered(offer);
+      return offer === null || offer.state === "unfinished" ? unconfirmed(run.stage, run.reason, offer?.on_another_build ?? false) : offered(offer);
     case "idle":
       return offered(offer);
   }
@@ -149,6 +150,10 @@ export async function startUpdate(change: UpdateChange) {
 
 export async function checkAgain() {
   await start("starting", commands.checkUpdateAgain(), (reason) => ({ state: "unconfirmed", stage: "starting", reason }));
+}
+
+export async function sendAgain() {
+  await start("checking", commands.sendUpdateAgain(), (reason) => ({ state: "unconfirmed", stage: "checking", reason }));
 }
 
 /** Starts the update the user accepted again, unless what's offered has changed. Then they're shown that instead. */

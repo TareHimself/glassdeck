@@ -289,11 +289,11 @@ const keyboard = {
   /** Why the next update or check won't start. */
   refuse: null as KeyboardError | null,
   /** What was asked for, in order. */
-  asked: [] as (UpdateChange | "check again")[],
+  asked: [] as (UpdateChange | "check again" | "send again")[],
   ...library.keyboard,
 };
 
-function startMockUpdate(asked: UpdateChange | "check again") {
+function startMockUpdate(asked: UpdateChange | "check again" | "send again") {
   keyboard.asked.push(asked);
   const refused = keyboard.refuse;
   keyboard.refuse = null;
@@ -1145,6 +1145,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   update_glassdeck: ({ change }) => startMockUpdate(change as UpdateChange),
   check_update_again: () => startMockUpdate("check again"),
+  send_update_again: () => startMockUpdate("send again"),
   restore_flux_software: () => {
     throw { kind: "restore_not_ready" } satisfies KeyboardError;
   },

@@ -139,6 +139,16 @@ async fn check_update_again(app: AppHandle, running: State<'_, keyboard::Running
     in_keyboard("checking the update", move || keyboard_update::check_again(app, running, busy)).await
 }
 
+/// Installs the last update again, when the keyboard still runs another build; progress arrives as
+/// `UpdateProgress`es.
+#[tauri::command]
+#[specta::specta]
+async fn send_update_again(app: AppHandle, running: State<'_, keyboard::Running>) -> Result<(), keyboard::KeyboardError> {
+    let busy = Busy::start(&app, Task::KeyboardUpdate);
+    let running = running.inner().clone();
+    in_keyboard("sending the update again", move || keyboard_update::send_again(app, running, busy)).await
+}
+
 #[tauri::command]
 #[specta::specta]
 fn default_backups_folder() -> Result<String, keyboard::KeyboardError> {
@@ -1619,6 +1629,7 @@ fn bindings() -> Builder<tauri::Wry> {
             install_glassdeck,
             update_glassdeck,
             check_update_again,
+            send_update_again,
             restore_flux_software,
             restart_key_scanner,
             key_travel,

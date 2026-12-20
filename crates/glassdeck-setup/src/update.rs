@@ -494,6 +494,21 @@ fn try_check_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, ru
     finish(keyboard, store, &update.build, history, waits, run)
 }
 
+/// Installs the build being tried again, for an upload that never got there.
+pub fn send_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, on_event: Events) -> Result<(), Failure> {
+    let mut run = Run::start(Stage::Checking, on_event);
+    let result = try_send_again(keyboard, store, waits, &mut run);
+    run.ended(result)
+}
+
+fn try_send_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, run: &mut Run) -> Result<()> {
+    let history = store.history()?;
+    let trying = history.trying.as_ref().context("there's no update to send again")?;
+    let update = store.load(&trying.build)?.with_context(|| format!("build {} isn't saved any more", trying.build))?;
+    check_backup(keyboard)?;
+    install(keyboard, store, &update, history, waits, run)
+}
+
 /// Records the build being tried as working, if the keyboard says it's up.
 pub fn settle(store: &Store, reported: &Reported) -> Result<()> {
     let history = store.history()?;
@@ -938,7 +953,16 @@ mod tests {
         let mut cut_off = Fake { upload_fails: true, ..Fake::saying([says(&before)]) };
         let failure = update_accepted(&mut cut_off, &store, &new, &accepted, None, NOW, &mut |_| {}).unwrap_err();
         assert!(failure.at == Stage::Uploading && !failure.nothing_changed(), "it may still install");
-        assert_eq!(offer(&store, &new.build, &Reported::Running(before), None).unwrap(), Offer::Unfinished);
+        assert_eq!(offer(&store, &new.build, &Reported::Running(before.clone()), None).unwrap(), Offer::Unfinished { on_another_build: true });
+        let tried = store.history().unwrap();
+
+        let mut full = Fake { full: true, ..Fake::saying([says(&before)]) };
+        assert!(send_again(&mut full, &store, NOW, &mut |_| {}).unwrap_err().nothing_changed());
+        let mut arrives = Fake::saying([says(&before), says(&report(&new, "2", RunState::Up))]);
+        send_again(&mut arrives, &store, NOW, &mut |_| {}).unwrap();
+        assert_eq!(arrives.uploads.len(), 1);
+        assert_eq!(store.history().unwrap(), tried.confirm(&new.build.id), "what worked before the first try is still what to go back to");
+        assert!(text(&send_again(&mut arrives, &store, NOW, &mut |_| {}).unwrap_err()).contains("no update to send again"));
     }
 
     #[test]
