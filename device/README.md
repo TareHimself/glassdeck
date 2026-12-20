@@ -24,7 +24,7 @@ The code stops the mistakes that can't be undone:
 | Mistake | What stops it |
 |---|---|
 | Overwriting the sensors' calibration at the end of the key scanner's flash | `glassdeck scanner` refuses any write there that isn't a restore from this keyboard's backup, and the firmware never writes the calibration files |
-| Flashing a `.uf2` that reaches the calibration, or with no backup | `glassdeck scanner flash` refuses |
+| Flashing a `.uf2` that reaches the calibration, that isn't Glassdeck's firmware, or with no backup | `glassdeck scanner flash` refuses |
 | A package that writes to partitions, memory, the GPU's settings or garfield | `build-ipk.py` won't build it ([package_guard.py](package_guard.py)) |
 | Shader code that would hang the GPU | The shader compiler refuses to write it |
 | Running murrine-test as root | It stops before it touches the GPU |

@@ -120,6 +120,16 @@ pub fn cargo_target(program_folder: &Path) -> Option<&Path> {
     program_folder.parent().filter(|target| target.join("CACHEDIR.TAG").is_file())
 }
 
+/// The folder a developer points a program at with the environment variable `variable`. A release build
+/// ignores it, so nothing in the environment makes a shipped program load files from elsewhere.
+pub fn dev_folder(variable: &str) -> Option<PathBuf> {
+    dev_folder_if(cfg!(debug_assertions), std::env::var_os(variable))
+}
+
+fn dev_folder_if(dev_build: bool, set: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    set.filter(|_| dev_build).map(PathBuf::from)
+}
+
 #[cfg(not(windows))]
 fn app_package() -> io::Result<Option<String>> {
     Ok(None)
@@ -156,6 +166,14 @@ fn app_package() -> io::Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_dev_build_takes_a_folder_from_the_environment() {
+        let set = || Some(std::ffi::OsString::from("C:\\elsewhere"));
+        assert_eq!(dev_folder_if(true, set()), Some(PathBuf::from("C:\\elsewhere")));
+        assert_eq!(dev_folder_if(false, set()), None);
+        assert_eq!(dev_folder_if(true, None), None);
+    }
 
     #[test]
     fn a_program_in_an_app_package_gets_no_folder() {

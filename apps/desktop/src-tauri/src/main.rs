@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod awake;
 mod backgrounds;
 mod canvas_preview;
 mod controllers;
@@ -154,17 +155,31 @@ async fn pick_backups_folder(app: AppHandle) -> Result<Option<String>, keyboard:
 
 #[tauri::command]
 #[specta::specta]
-async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>, keyboard::KeyboardError> {
-    in_keyboard("listing the backups", move || keyboard::list(Path::new(&folder))).await
+async fn keyboard_backups(listed: State<'_, keyboard::ListedBackups>, folder: String) -> Result<Vec<keyboard::BackupSummary>, keyboard::KeyboardError> {
+    let backups = in_keyboard("listing the backups", move || keyboard::list(Path::new(&folder))).await?;
+    listed.replace(&backups);
+    Ok(backups)
 }
 
 /// Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s.
 #[tauri::command]
 #[specta::specta]
-async fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>, folder: String) -> Result<(), keyboard::KeyboardError> {
+async fn back_up_keyboard(
+    app: AppHandle,
+    running: State<'_, keyboard::Running>,
+    updates: State<'_, keyboard::BackupUpdates>,
+    folder: String,
+) -> Result<(), keyboard::KeyboardError> {
     let busy = Busy::start(&app, Task::Backup);
-    let running = running.inner().clone();
-    in_keyboard("starting the backup", move || keyboard::start_backup(app, running, PathBuf::from(folder), busy)).await
+    let (running, updates) = (running.inner().clone(), updates.inner().clone());
+    in_keyboard("starting the backup", move || keyboard::start_backup(app, running, updates, PathBuf::from(folder), busy)).await
+}
+
+/// The last backup run's updates so far, for a window that missed some: replayed, they give where it is.
+#[tauri::command]
+#[specta::specta]
+fn backup_updates(updates: State<'_, keyboard::BackupUpdates>) -> Vec<keyboard::SetupUpdate> {
+    updates.so_far()
 }
 
 #[tauri::command]
@@ -220,8 +235,15 @@ async fn pick_backup(app: AppHandle, folder: bool) -> Result<Option<String>, key
 /// if one is: a backup of another keyboard is refused then.
 #[tauri::command]
 #[specta::specta]
-async fn import_backup(folder: String, picked: String, serial: Option<String>) -> Result<keyboard::BackupSummary, keyboard::KeyboardError> {
-    in_keyboard("importing the backup", move || keyboard::import(Path::new(&folder), Path::new(&picked), serial.as_deref())).await
+async fn import_backup(
+    listed: State<'_, keyboard::ListedBackups>,
+    folder: String,
+    picked: String,
+    serial: Option<String>,
+) -> Result<keyboard::BackupSummary, keyboard::KeyboardError> {
+    let imported = in_keyboard("importing the backup", move || keyboard::import(Path::new(&folder), Path::new(&picked), serial.as_deref())).await?;
+    listed.add(&imported);
+    Ok(imported)
 }
 
 /// Saves a copy of a backup where the user picks. `None` when the dialog is cancelled.
@@ -288,8 +310,18 @@ async fn in_keyboard<T: Send + 'static>(doing: &str, call: impl FnOnce() -> Resu
 /// Shows the backup's zip selected in Explorer.
 #[tauri::command]
 #[specta::specta]
-fn reveal_backup(file: String) -> Result<(), keyboard::KeyboardError> {
-    reveal_in_explorer(Path::new(&file)).map_err(|e| logged("showing the backup in Explorer", &e.into(), keyboard::KeyboardError::Failed))
+fn reveal_backup(listed: State<'_, keyboard::ListedBackups>, file: String) -> Result<(), keyboard::KeyboardError> {
+    let backup = listed.find(&file)?;
+    reveal_in_explorer(&backup).map_err(|e| logged("showing the backup in Explorer", &e.into(), keyboard::KeyboardError::Failed))
+}
+
+/// Explorer's argument to select `path`. A `"` would end the quoted path and start another argument; no Windows path has one.
+fn select_argument(path: &Path) -> std::io::Result<String> {
+    let path = path.display().to_string();
+    if path.contains('"') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{path:?} has a quote, so it isn't a path")));
+    }
+    Ok(format!("/select,\"{path}\""))
 }
 
 /// Opens Explorer with `path` selected. Explorer only reads `/select,"path"`, which `Command::arg` can't write: it
@@ -297,7 +329,7 @@ fn reveal_backup(file: String) -> Result<(), keyboard::KeyboardError> {
 #[cfg(windows)]
 fn reveal_in_explorer(path: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map(|_| ())
+    std::process::Command::new("explorer").raw_arg(select_argument(path)?).spawn().map(|_| ())
 }
 
 #[cfg(not(windows))]
@@ -1192,10 +1224,15 @@ async fn save_widget(stills: State<'_, stills::Stills>, id: String, edit: Source
     Ok(saved)
 }
 
-/// Where the native libraries are: `GLASSDECK_NATIVE`, else `target/native` for a dev build, else beside this program.
+/// The native libraries' folder a developer or a test run picks with `GLASSDECK_NATIVE`. A release build ignores it.
+pub(crate) fn chosen_native_libraries() -> Option<PathBuf> {
+    glassdeck_paths::dev_folder("GLASSDECK_NATIVE")
+}
+
+/// Where the native libraries are: `GLASSDECK_NATIVE` in a dev build, else `target/native` for a dev build, else beside this program.
 fn native_libraries() -> Result<PathBuf, LibraryError> {
-    if let Some(dir) = std::env::var_os("GLASSDECK_NATIVE") {
-        return Ok(PathBuf::from(dir));
+    if let Some(dir) = chosen_native_libraries() {
+        return Ok(dir);
     }
     let exe = std::env::current_exe().map_err(|e| library::checker_unavailable(anyhow::Error::from(e).context("finding this program")))?;
     let beside = exe.parent().ok_or_else(|| library::checker_unavailable(anyhow::anyhow!("this program has no folder")))?;
@@ -1328,8 +1365,8 @@ fn preview_options(preview: State<'_, Preview>, values: serde_json::Map<String, 
 
 #[tauri::command]
 #[specta::specta]
-fn stop_preview(preview: State<'_, Preview>) {
-    preview.send(preview::Command::Stop);
+fn stop_preview(preview: State<'_, Preview>, run: preview::PreviewRun) {
+    preview.send(preview::Command::Stop(run));
 }
 
 async fn effect_source(effect: PreviewedEffect) -> Result<EffectSource, LibraryError> {
@@ -1362,8 +1399,8 @@ fn press_effect_key(preview: State<'_, EffectPreview>, key: u16, down: bool) {
 
 #[tauri::command]
 #[specta::specta]
-fn stop_effect_preview(preview: State<'_, EffectPreview>) {
-    preview.send(effect_preview::Command::Stop);
+fn stop_effect_preview(preview: State<'_, EffectPreview>, run: preview::PreviewRun) {
+    preview.send(effect_preview::Command::Stop(run));
 }
 
 /// A press of J, as a library card shows the effect. `None` if it draws nothing there then.
@@ -1577,6 +1614,7 @@ fn bindings() -> Builder<tauri::Wry> {
             default_backups_folder,
             pick_backups_folder,
             keyboard_backups,
+            backup_updates,
             back_up_keyboard,
             install_glassdeck,
             update_glassdeck,
@@ -1662,6 +1700,8 @@ fn main() {
         .manage(tray::Minimized::default())
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
+        .manage(keyboard::BackupUpdates::default())
+        .manage(keyboard::ListedBackups::default())
         .manage(key_actuations::KeyActuations::open(&data.app()))
         .manage(LibraryCopies::default())
         .manage(Arc::clone(&secrets))
@@ -1720,6 +1760,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_with_a_quote_is_never_handed_to_explorer() {
+        assert_eq!(select_argument(Path::new("C:\\my backups\\one.zip")).unwrap(), "/select,\"C:\\my backups\\one.zip\"");
+        assert!(select_argument(Path::new("C:\\backups\\one.zip\" /e,C:\\Windows")).is_err());
+    }
 
     #[test]
     fn committed_bindings_match_the_rust_types() {

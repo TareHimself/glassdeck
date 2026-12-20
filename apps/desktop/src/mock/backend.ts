@@ -274,12 +274,16 @@ type MockScanner = "running" | "crashed" | "stopped" | "waiting" | "driver_missi
 
 const MOCK_CRASH = { id: "4f1c2a9be03d7718", what: "Panicked at src/sweeper.rs:212:17, 38 s after starting, build ea909cb" };
 
+/** The last backup run's updates, as the real app keeps them; a test starts with some in `localStorage["glassdeck.mock.backup-updates"]`, as when the window loads during a backup or after one. */
+const keptBackupUpdates = JSON.parse(localStorage.getItem("glassdeck.mock.backup-updates") ?? "[]") as SetupUpdate[];
+
 const keyboard = {
   software: ((localStorage.getItem("glassdeck.mock.keyboard") as Software | null) ?? "glassdeck") satisfies Software,
   scanner: (localStorage.getItem("glassdeck.mock.scanner") as MockScanner | null) ?? "running",
   driverMissing: localStorage.getItem("glassdeck.mock.driver") !== "ready",
   backups: [] as BackupSummary[],
-  running: false,
+  backupUpdates: keptBackupUpdates,
+  running: keptBackupUpdates.length > 0 && keptBackupUpdates.at(-1)?.state !== "ended",
   build: { id: "9bae0a09583e728d", commit: "d72b5dfb0d82" } as GlassdeckBuild | null,
   offer: { state: "up_to_date" } as GlassdeckOffer,
   /** Why the next update or check won't start. */
@@ -371,10 +375,25 @@ function mockKeyboard(): Keyboard {
   }
 }
 
+/** Keeps a backup update the way the real app does, without the window hearing it: what a window that missed it finds when it asks. */
+function missSetup(update: SetupUpdate) {
+  if (update.state === "note" && !update.progress) return;
+  if (update.state === "note" && keyboard.backupUpdates.at(-1)?.state === "note") keyboard.backupUpdates.pop();
+  keyboard.backupUpdates.push(update);
+  if (update.state === "ended") keyboard.running = false;
+}
+
+/** A backup update, kept and heard. */
+function sendSetup(update: SetupUpdate) {
+  missSetup(update);
+  void emit("setup-update", update);
+}
+
 /** A backup run as glassdeck-setup reports it, a step every few hundred milliseconds. */
 function runBackup(folder: string) {
   keyboard.running = true;
-  const send = (update: SetupUpdate) => void emit("setup-update", update);
+  keyboard.backupUpdates = [];
+  const send = sendSetup;
   const plan: (() => boolean)[] = [];
   const step = (s: SetupStep, notes: string[] = []) => {
     plan.push(() => (send({ state: "started", step: s }), true));
@@ -403,7 +422,6 @@ function runBackup(folder: string) {
   const next = (i: number) => {
     const go = plan[i];
     if (!go || !go()) {
-      keyboard.running = false;
       send({ state: "ended" });
       return;
     }
@@ -534,7 +552,7 @@ function widgetFiles(id: string): SourceFile[] {
 
 /** A sheet's cells, laid out in its one part */
 type MockSprite = { w: number; h: number; columns: number; rows: number; delays: number[] };
-type MockResource = { half: Half; path: string; text: string; bytes?: number[]; sprite?: MockSprite };
+type MockResource = { half: Half; path: string; text: string; bytes?: number[]; /** Where the file is on disk, for a test that serves it itself */ at?: string; sprite?: MockSprite };
 type MockResources = { files: MockResource[]; folders: { half: Half; path: string }[]; deleted: Map<string, MockResources> };
 
 /** Each widget's resources: Now playing has some, the rest none. */
@@ -910,8 +928,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     if (down && state.effectRun !== null) playEffect(state.effectRun, key as number);
     return null;
   },
-  stop_effect_preview: () => {
-    state.effectRun = null;
+  stop_effect_preview: ({ run }) => {
+    if (state.effectRun === run) state.effectRun = null;
     return null;
   },
   effect_still: () => ringAround(PANEL_LAYOUT.labels.indexOf("J"), 0.5),
@@ -1003,6 +1021,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   read_resource: ({ id, half, path }) => resourcesOf(id as string).files.find((f) => f.half === half && f.path === path)?.text ?? "",
   resource_file: ({ id, half, path }) => {
     const file = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
+    if (file?.at) return file.at;
     if (!file?.bytes) throw { kind: "invalid_resource", reason: `${path as string} isn't in the resources` } satisfies LibraryError;
     return pngDataUrl(file.bytes);
   },
@@ -1115,6 +1134,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   default_backups_folder: () => BACKUPS_FOLDER,
   pick_backups_folder: () => null,
   keyboard_backups: () => keyboard.backups,
+  backup_updates: () => keyboard.backupUpdates,
   back_up_keyboard: ({ folder }) => {
     if (keyboard.running) throw { kind: "busy" };
     runBackup(folder as string);
@@ -1324,6 +1344,30 @@ function releaseCheck() {
   heldCheck.release();
 }
 
+/** Each held command's calls that wait for a test to let them answer, oldest first. */
+const heldCalls = new Map<string, (() => void)[]>();
+const commandCalls = new Map<string, number>();
+
+/** Makes every call of `command` from now on answer only once it's released, with what it would have answered when asked. */
+function holdCommand(command: string) {
+  heldCalls.set(command, []);
+}
+
+function releaseCommand(command: string, which: "oldest" | "newest") {
+  const waiting = heldCalls.get(command) ?? [];
+  const release = which === "oldest" ? waiting.shift() : waiting.pop();
+  if (!release) throw new Error(`no ${command} call is being held`);
+  release();
+}
+
+/** Lets every held call of `command` answer, oldest first, and stops holding new ones. */
+function stopHolding(command: string) {
+  const waiting = heldCalls.get(command);
+  if (!waiting) throw new Error(`${command} isn't being held`);
+  heldCalls.delete(command);
+  for (const release of waiting) release();
+}
+
 /** As when glassdeckd has tried to bring the keyboard up to date. */
 function setOnKeyboard(on_keyboard: boolean | null) {
   setApplied(state.status.applied.map((a) => ({ ...a, on_keyboard })));
@@ -1336,7 +1380,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; keySetFiles: (id: string) => SourceFile[] | undefined };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; keySetFiles: (id: string) => SourceFile[] | undefined; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
   }
 }
 
@@ -1363,9 +1407,29 @@ export function installMockBackend() {
       if (cmd in failing) throw failing[cmd];
       const handler = handlers[cmd];
       if (!handler) throw new Error(`mock backend: no handler for ${cmd}`);
-      return handler((payload ?? {}) as Args);
+      commandCalls.set(cmd, (commandCalls.get(cmd) ?? 0) + 1);
+      const waiting = heldCalls.get(cmd);
+      if (!waiting) return handler((payload ?? {}) as Args);
+      let outcome: () => unknown;
+      try {
+        const answer = handler((payload ?? {}) as Args);
+        outcome = () => answer;
+      } catch (refusal) {
+        outcome = () => {
+          throw refusal;
+        };
+      }
+      return new Promise((answered, refused) =>
+        waiting.push(() => {
+          try {
+            answered(outcome());
+          } catch (refusal) {
+            refused(refusal);
+          }
+        }),
+      );
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, keySetFiles: (id) => state.keySetFiles.get(id) };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, keySetFiles: (id) => state.keySetFiles.get(id), holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
 }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_scanner_proto::crash::{
     CRASH_SECTOR, CRASHES_BEFORE_STOPPING, CrashRecord, CrashSector, HEAD_LEN, ParseError,
 };
@@ -61,19 +61,28 @@ fn key_scanners() -> Result<usize> {
         .count())
 }
 
+/// The one device among `found`, or how many there were. With two keyboards plugged in, nothing says
+/// which one a backup or an update is meant for.
+pub(crate) fn only<T>(mut found: Vec<T>) -> Result<T, usize> {
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        count => Err(count),
+    }
+}
+
 impl UsbPipe {
     fn open() -> Result<Self> {
-        let mut found: Vec<_> = nusb::list_devices()
+        let found = nusb::list_devices()
             .wait()
             .context("listing USB devices")?
             .filter(|d| d.vendor_id() == VID && d.product_id() == PID)
             .collect();
-        let info = match found.len() {
-            0 => bail!(
+        let info = match only(found) {
+            Ok(info) => info,
+            Err(0) => bail!(
                 "no key scanner on USB (looked for {VID:04x}:{PID:04x}); is the keyboard plugged in?"
             ),
-            1 => found.remove(0),
-            n => bail!("{n} key scanners are plugged in; unplug all but one"),
+            Err(n) => bail!("{n} key scanners are plugged in; unplug all but one"),
         };
         let serial = info.serial_number().map(str::to_owned);
         let port = Port::of(&info)?;
@@ -629,15 +638,29 @@ pub fn backup(dir: &Path, notes: Notes) -> Result<String> {
     let usb_serial = pipe.serial.as_deref().map(Serial::parse).transpose()?;
     fs::create_dir(dir)
         .with_context(|| format!("creating {} (it must not exist yet)", dir.display()))?;
-    let mut summary = save_settings(
+    let summary = save_settings(
         &mut pipe,
         CommandSet::of(&firmware),
         &dir.join(SETTINGS),
         notes,
     )?;
 
-    let mut rom = reboot_to_boot_rom(pipe, notes)?;
-    let flash = read_flash(&mut rom, 0, FLASH_SIZE, notes)?;
+    let rom = reboot_to_boot_rom(pipe, notes)?;
+    let manifest = read_and_reboot(rom, |rom| save_flash_backup(rom, dir, summary, firmware, usb_serial, notes))?;
+    said(notes, "the key scanner is rebooting into its firmware");
+    Ok(manifest.describe())
+}
+
+/// Reads the whole flash into the backup folder `dir`, finishes the backup and checks it.
+fn save_flash_backup(
+    rom: &mut BootRom,
+    dir: &Path,
+    mut summary: String,
+    firmware: String,
+    usb_serial: Option<Serial>,
+    notes: Notes,
+) -> Result<Manifest> {
+    let flash = read_flash(rom, 0, FLASH_SIZE, notes)?;
     let cal = flash_image::factory_calibration(partition(&flash))
         .context("the flash dump's factory calibration")?;
     write_new(&dir.join(FLASH_DUMP), &flash, notes)?;
@@ -656,9 +679,46 @@ pub fn backup(dir: &Path, notes: Notes) -> Result<String> {
     };
     write_new(&dir.join(MANIFEST), manifest.encode().as_bytes(), notes)?;
     Backup::load(dir).context("checking the backup just written")?;
-    rom.reboot().context("rebooting into the firmware")?;
-    said(notes, "the key scanner is rebooting into its firmware");
-    Ok(manifest.describe())
+    Ok(manifest)
+}
+
+/// A boot ROM connection that can start the firmware in flash.
+trait Reboots: Sized {
+    fn reboot(self) -> Result<()>;
+}
+
+impl Reboots for BootRom {
+    fn reboot(self) -> Result<()> {
+        BootRom::reboot(self)
+    }
+}
+
+/// What a read through the boot ROM gave, once the key scanner was told to start its firmware. A
+/// failed read comes back as it was; if the reboot failed as well, the error says both.
+fn after_reboot<T>(read: Result<T>, reboot: Result<()>) -> Result<T> {
+    match (read, reboot) {
+        (read, Ok(())) => read,
+        (Ok(_), Err(reboot)) => Err(reboot.context("rebooting into the firmware")),
+        (Err(read), Err(reboot)) => Err(reboot.context(format!(
+            "{read:#}. Rebooting into the firmware failed too, so the key scanner is still in its boot ROM \
+             and the keyboard can't type; unplug the keyboard and plug it back in"
+        ))),
+    }
+}
+
+/// Runs `read`, which writes nothing to flash, then starts the firmware whether it failed or not.
+fn read_and_reboot<R: Reboots, T>(mut rom: R, read: impl FnOnce(&mut R) -> Result<T>) -> Result<T> {
+    let read = read(&mut rom);
+    after_reboot(read, rom.reboot())
+}
+
+/// Runs `read`, which writes nothing to flash, and stays in the boot ROM for what comes next. If it
+/// fails there is no next, so the firmware is started.
+fn read_or_reboot<R: Reboots, T>(mut rom: R, read: impl FnOnce(&mut R) -> Result<T>) -> Result<(R, T)> {
+    match read(&mut rom) {
+        Ok(value) => Ok((rom, value)),
+        Err(e) => after_reboot(Err(e), rom.reboot()),
+    }
 }
 
 fn enter_bootloader(pipe: &mut impl Pipe, notes: Notes) -> Result<()> {
@@ -911,27 +971,29 @@ fn read_partition(rom: &mut BootRom, notes: Notes) -> Result<Vec<u8>> {
 /// Reads the keyboard's settings partition and checks its factory calibration is the backup's.
 /// On a mismatch it reboots the keyboard and stops.
 fn check_same_keyboard(
-    mut rom: BootRom,
+    rom: BootRom,
     backup: &Backup,
     notes: Notes,
 ) -> Result<(BootRom, Vec<u8>)> {
-    let live = read_partition(&mut rom, notes)?;
+    let (rom, live) = read_or_reboot(rom, |rom| read_partition(rom, notes))?;
     let refusal = refuse_write(&compare_calibration(&live, &backup.calibration));
     Ok((unless_refused(rom, refusal, NOTHING_WRITTEN)?, live))
 }
 
-/// Flashes a .uf2 firmware that only writes to the firmware's part of flash, and only onto the
-/// keyboard `backup` is of. It's written through the boot ROM connection that was checked, as its
+/// Flashes a .uf2 of Glassdeck's firmware that only writes to the firmware's part of flash, and only
+/// onto the keyboard `backup` is of. It's written through the boot ROM connection that was checked, as its
 /// drive could be another board's.
 pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
     let image = fs::read(uf2).with_context(|| format!("reading {}", uf2.display()))?;
     let image = FirmwareImage::parse(image)
         .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
+    said(notes, format!("flashing {}", image.version()));
     let rom = into_boot_rom(backup, notes)?;
     let (mut rom, _) = check_same_keyboard(rom, backup, notes)?;
-    write_sectors(&mut rom, Area::Firmware, image.sectors(), notes).context(
-        "the firmware is only partly written. Put the backup's back with `glassdeck scanner restore`. If it \
-         can't find the key scanner, plug the keyboard in with its reset button pressed and try again",
+    write_firmware(&mut rom, image.sectors(), notes).context(
+        "the firmware is only partly written, so the key scanner waits in its boot ROM and the keyboard can't \
+         type. Put the backup's back with `glassdeck scanner restore`. If it can't find the key scanner, plug \
+         the keyboard in with its reset button pressed and try again",
     )?;
     rom.reboot().context("the firmware is written, but rebooting into it failed")?;
     said(
@@ -953,30 +1015,110 @@ fn changed_sectors(wanted: &[u8], current: &[u8], base: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Writes each 4 KiB sector at its flash offset, reading it back.
-fn write_sectors<'a>(
-    rom: &mut BootRom,
-    area: Area,
-    sectors: impl ExactSizeIterator<Item = (u32, &'a [u8])>,
+/// What a write does to flash through the boot ROM.
+trait SectorWrites {
+    fn erase_sector(&mut self, area: Area, at: u32) -> Result<()>;
+    fn rewrite_sector(&mut self, area: Area, at: u32, data: &[u8]) -> Result<()>;
+}
+
+impl SectorWrites for BootRom {
+    fn erase_sector(&mut self, area: Area, at: u32) -> Result<()> {
+        BootRom::erase_sector(self, area, at)
+    }
+
+    fn rewrite_sector(&mut self, area: Area, at: u32, data: &[u8]) -> Result<()> {
+        BootRom::rewrite_sector(self, area, at, data)
+    }
+}
+
+/// Where boot2 and its checksum are. The boot ROM starts nothing from flash unless they match.
+const BOOT_SECTOR: u32 = 0;
+
+#[derive(Debug, PartialEq, Eq)]
+enum FirmwareStep<'a> {
+    Erase(u32),
+    Write(u32, &'a [u8]),
+}
+
+/// The boot sector is erased first and written last, so a write that stops partway leaves the key
+/// scanner in its boot ROM instead of starting half a firmware.
+fn firmware_write_order<'a>(sectors: impl Iterator<Item = (u32, &'a [u8])>) -> Result<Vec<FirmwareStep<'a>>> {
+    let mut boot = None;
+    let mut rest = Vec::new();
+    for (at, data) in sectors {
+        if at == BOOT_SECTOR {
+            boot = Some(data);
+        } else {
+            rest.push(FirmwareStep::Write(at, data));
+        }
+    }
+    let Some(boot) = boot else {
+        ensure!(
+            rest.is_empty(),
+            "a firmware write without the first sector of flash can't be stopped safely; {NOTHING_WRITTEN}"
+        );
+        return Ok(rest);
+    };
+    let first = [FirmwareStep::Erase(BOOT_SECTOR)];
+    let last = [FirmwareStep::Write(BOOT_SECTOR, boot)];
+    Ok(first.into_iter().chain(rest).chain(last).collect())
+}
+
+/// Firmware sectors that differ, and the boot sector with them, as [`firmware_write_order`] needs it
+/// even when it's the same.
+fn with_boot_sector(mut changed: Vec<usize>) -> Vec<usize> {
+    if !changed.is_empty() && !changed.contains(&(BOOT_SECTOR as usize)) {
+        changed.insert(0, BOOT_SECTOR as usize);
+    }
+    changed
+}
+
+/// Writes firmware sectors in [`firmware_write_order`], reading each back.
+fn write_firmware<'a>(
+    rom: &mut impl SectorWrites,
+    sectors: impl Iterator<Item = (u32, &'a [u8])>,
     notes: Notes,
 ) -> Result<()> {
-    let count = sectors.len();
-    for (i, (at, data)) in sectors.enumerate() {
-        notes(Note::Progress(format!(
-            "writing sector {} of {count} ({at:#08x})",
-            i + 1
-        )));
-        rom.rewrite_sector(area, at, data)?;
+    let steps = firmware_write_order(sectors)?;
+    let count = steps.len();
+    for (i, step) in steps.into_iter().enumerate() {
+        let step_of = format!("step {} of {count}", i + 1);
+        match step {
+            FirmwareStep::Erase(at) => {
+                notes(Note::Progress(format!("erasing sector {at:#08x} ({step_of})")));
+                rom.erase_sector(Area::Firmware, at)?;
+            }
+            FirmwareStep::Write(at, data) => {
+                notes(Note::Progress(format!("writing sector {at:#08x} ({step_of})")));
+                rom.rewrite_sector(Area::Firmware, at, data)?;
+            }
+        }
     }
     Ok(())
 }
 
-/// Writes these sectors from the backup.
-fn rewrite(rom: &mut BootRom, area: Area, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
-    let from_backup = sectors
+fn sectors_of<'a>(backup: &'a Backup, sectors: &'a [usize]) -> impl ExactSizeIterator<Item = (u32, &'a [u8])> {
+    sectors
         .iter()
-        .map(|&at| (at as u32, &backup.flash[at..at + SECTOR as usize]));
-    write_sectors(rom, area, from_backup, notes)
+        .map(|&at| (at as u32, &backup.flash[at..at + SECTOR as usize]))
+}
+
+/// Writes the backup's firmware where `changed` says it differs.
+fn rewrite_firmware(rom: &mut impl SectorWrites, backup: &Backup, changed: Vec<usize>, notes: Notes) -> Result<()> {
+    write_firmware(rom, sectors_of(backup, &with_boot_sector(changed)), notes)
+}
+
+/// Writes these sectors of the backup's settings partition, reading each back.
+fn rewrite_settings(rom: &mut impl SectorWrites, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
+    let count = sectors.len();
+    for (i, (at, data)) in sectors_of(backup, sectors).enumerate() {
+        notes(Note::Progress(format!(
+            "writing sector {} of {count} ({at:#08x})",
+            i + 1
+        )));
+        rom.rewrite_sector(Area::Settings, at, data)?;
+    }
+    Ok(())
 }
 
 /// Puts the backup's firmware (and with `settings`, its settings partition) back, rewriting
@@ -989,9 +1131,10 @@ pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
     } else {
         refuse_firmware_only(&live_partition)
     };
-    let mut rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
+    let rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
 
-    let firmware = read_flash(&mut rom, 0, PARTITION_OFFSET as u32, notes)?;
+    let (mut rom, firmware) = read_or_reboot(rom, |rom| read_flash(rom, 0, PARTITION_OFFSET as u32, notes))
+        .context(NOTHING_WRITTEN)?;
     let firmware = changed_sectors(&backup.flash[..PARTITION_OFFSET], &firmware, 0);
     let settings_changed = if settings {
         changed_sectors(partition(&backup.flash), &live_partition, PARTITION_OFFSET)
@@ -1001,8 +1144,11 @@ pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
     if firmware.is_empty() && settings_changed.is_empty() {
         said(notes, "flash already matches the backup");
     }
-    rewrite(&mut rom, Area::Firmware, backup, &firmware, notes)?;
-    rewrite(&mut rom, Area::Settings, backup, &settings_changed, notes)?;
+    rewrite_firmware(&mut rom, backup, firmware, notes).context(
+        "the backup's firmware is only partly written, so the key scanner waits in its boot ROM and the \
+         keyboard can't type. Run this again",
+    )?;
+    rewrite_settings(&mut rom, backup, &settings_changed, notes)?;
     rom.reboot()
         .context("rebooting into the restored firmware")?;
     let what = if settings {
@@ -1056,8 +1202,8 @@ pub fn restore_calibration(
         (1, []) => {
             let pipe = UsbPipe::open()?;
             check_serial(pipe.serial.as_deref(), serial).context(NOTHING_WRITTEN)?;
-            let mut rom = reboot_to_boot_rom(pipe, notes)?;
-            let flash = save_flash(&mut rom, save_current, notes)?;
+            let rom = reboot_to_boot_rom(pipe, notes)?;
+            let (rom, flash) = read_or_reboot(rom, |rom| save_flash(rom, save_current, notes)).context(NOTHING_WRITTEN)?;
             (rom, partition(&flash).to_vec(), NOTHING_WRITTEN)
         }
         (0, [port]) if in_boot_rom == InBootRom::PutFirmwareBack => {
@@ -1068,8 +1214,8 @@ pub fn restore_calibration(
             let saved = || format!("the calibration wasn't written, but the firmware may have been; the flash from before is in {}", save_current.display());
             let pipe = start_backup_firmware(rom, port, backup, &flash, notes).with_context(saved)?;
             check_serial(pipe.serial.as_deref(), serial).with_context(saved)?;
-            let mut rom = reboot_to_boot_rom(pipe, notes).with_context(saved)?;
-            let live = read_partition(&mut rom, notes).with_context(saved)?;
+            let rom = reboot_to_boot_rom(pipe, notes).with_context(saved)?;
+            let (rom, live) = read_or_reboot(rom, |rom| read_partition(rom, notes)).with_context(saved)?;
             (rom, live, ONLY_FIRMWARE_WRITTEN)
         }
         (0, [_]) => bail!(
@@ -1084,7 +1230,7 @@ pub fn restore_calibration(
     let mut rom = unless_refused(rom, refusal, written)?;
 
     let sectors = changed_sectors(partition(&backup.flash), &live, PARTITION_OFFSET);
-    rewrite(&mut rom, Area::Settings, backup, &sectors, notes).context(
+    rewrite_settings(&mut rom, backup, &sectors, notes).context(
         "putting the settings partition back. If this says a factory calibration can't be read when you \
          run it again, that's expected: save the flash to another new file. If it says there's nothing to \
          put back, run `glassdeck scanner restore --settings` to finish",
@@ -1124,7 +1270,7 @@ fn start_backup_firmware(
     notes: Notes,
 ) -> Result<UsbPipe> {
     let sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &flash[..PARTITION_OFFSET], 0);
-    rewrite(&mut rom, Area::Firmware, backup, &sectors, notes)?;
+    rewrite_firmware(&mut rom, backup, sectors, notes)?;
     rom.reboot().context("rebooting into the backup's firmware")?;
     let pipe = wait_for_firmware("the backup's firmware")?;
     if pipe.port != *port {
@@ -1291,6 +1437,13 @@ pub mod tests {
     }
 
     #[test]
+    fn only_one_device_is_ever_picked() {
+        assert_eq!(only(vec!["desk"]), Ok("desk"));
+        assert_eq!(only(Vec::<&str>::new()), Err(0));
+        assert_eq!(only(vec!["desk", "spare"]), Err(2));
+    }
+
+    #[test]
     fn a_refusal_is_reported() {
         let mut pipe = Fake::default();
         pipe.answer(Reply::Nak, &[], false);
@@ -1348,6 +1501,105 @@ pub mod tests {
         assert!(changed_sectors(&wanted, &wanted, 0).is_empty());
     }
 
+    const OLD: u8 = 0x11;
+    const NEW: u8 = 0x22;
+
+    /// Flash that stops answering after `steps_left` erases and writes. A write that fails leaves
+    /// its sector erased, as the erase comes first.
+    struct FailingFlash {
+        sectors: Vec<Vec<u8>>,
+        steps_left: usize,
+    }
+
+    impl FailingFlash {
+        fn holding(byte: u8, sectors: usize, steps_left: usize) -> Self {
+            Self { sectors: vec![vec![byte; SECTOR as usize]; sectors], steps_left }
+        }
+
+        fn step(&mut self, area: Area, at: u32) -> Result<&mut Vec<u8>> {
+            assert_eq!(area, Area::Firmware);
+            let sector = &mut self.sectors[(at / SECTOR) as usize];
+            sector.fill(picoboot::ERASED);
+            ensure!(self.steps_left > 0, "unplugged");
+            self.steps_left -= 1;
+            Ok(sector)
+        }
+    }
+
+    impl SectorWrites for FailingFlash {
+        fn erase_sector(&mut self, area: Area, at: u32) -> Result<()> {
+            self.step(area, at).map(drop)
+        }
+
+        fn rewrite_sector(&mut self, area: Area, at: u32, data: &[u8]) -> Result<()> {
+            self.step(area, at)?.copy_from_slice(data);
+            Ok(())
+        }
+    }
+
+    /// The boot ROM's check of boot2: a CRC-32 (polynomial 0x04C11DB7, from all ones, nothing
+    /// reflected) of its first 252 bytes against its last four.
+    fn boot_rom_starts(boot2: &[u8]) -> bool {
+        let crc = boot2[..252].iter().fold(u32::MAX, |crc, &byte| {
+            (0..8).fold(crc ^ (u32::from(byte) << 24), |crc, _| {
+                if crc & 0x8000_0000 == 0 { crc << 1 } else { (crc << 1) ^ 0x04C1_1DB7 }
+            })
+        });
+        crc.to_le_bytes() == boot2[252..256]
+    }
+
+    #[test]
+    fn an_erased_boot_sector_keeps_the_key_scanner_in_its_boot_rom() {
+        assert!(!boot_rom_starts(&[picoboot::ERASED; 256]));
+        let mut boot2 = [0u8; 256];
+        boot2[252..].copy_from_slice(&0x7065_399Au32.to_le_bytes());
+        assert!(boot_rom_starts(&boot2), "the check itself passes a boot2 with its own checksum");
+    }
+
+    #[test]
+    fn the_boot_sector_is_erased_first_and_written_last() {
+        let new = vec![NEW; SECTOR as usize];
+        let sectors = |at: &[u32]| at.iter().map(|&at| (at, new.as_slice())).collect::<Vec<_>>();
+        let order = firmware_write_order(sectors(&[0, 0x1000, 0x3000]).into_iter()).unwrap();
+        assert_eq!(
+            order,
+            [
+                FirmwareStep::Erase(0),
+                FirmwareStep::Write(0x1000, &new),
+                FirmwareStep::Write(0x3000, &new),
+                FirmwareStep::Write(0, &new)
+            ]
+        );
+        assert!(firmware_write_order(std::iter::empty()).unwrap().is_empty());
+        let refusal = firmware_write_order(sectors(&[0x1000]).into_iter()).unwrap_err();
+        assert!(refusal.to_string().contains(NOTHING_WRITTEN));
+    }
+
+    #[test]
+    fn a_restore_always_takes_the_boot_sector_with_it() {
+        assert_eq!(with_boot_sector(vec![0x2000, 0x5000]), [0, 0x2000, 0x5000]);
+        assert_eq!(with_boot_sector(vec![0, 0x2000]), [0, 0x2000]);
+        assert!(with_boot_sector(Vec::new()).is_empty(), "nothing differs, so nothing is written");
+    }
+
+    #[test]
+    fn a_firmware_write_that_stops_never_leaves_a_boot_sector_over_half_a_firmware() {
+        const SECTORS: usize = 5;
+        let new = vec![NEW; SECTOR as usize];
+        let image: Vec<(u32, &[u8])> = (0..SECTORS as u32).map(|i| (i * SECTOR, new.as_slice())).collect();
+        let steps = firmware_write_order(image.iter().copied()).unwrap().len();
+        for steps_left in 0..=steps {
+            let mut flash = FailingFlash::holding(OLD, SECTORS, steps_left);
+            let written = write_firmware(&mut flash, image.iter().copied(), &mut |_| {});
+            let (boot, rest) = flash.sectors.split_first().unwrap();
+            let whole = rest.iter().all(|sector| *sector == new);
+            assert_eq!(written.is_ok(), steps_left == steps, "{steps_left} steps");
+            assert_eq!(*boot == new, written.is_ok(), "{steps_left} steps");
+            assert!(written.is_ok() || boot.iter().all(|&byte| byte == picoboot::ERASED), "{steps_left} steps");
+            assert!(whole || *boot != new, "{steps_left} steps");
+        }
+    }
+
     #[test]
     fn only_a_lost_calibration_is_replaced_and_only_the_same_one_allows_other_writes() {
         let (info, factors) = flash_image::tests::calibration_files();
@@ -1394,6 +1646,53 @@ pub mod tests {
         for (name, live, allowed) in cases {
             assert_eq!(refuse_firmware_only(&live).is_none(), allowed, "{name}");
         }
+    }
+
+    /// A boot ROM connection whose reads and reboot fail as told, and which says whether it was rebooted.
+    struct FakeRom<'a> {
+        rebooted: &'a std::cell::Cell<bool>,
+        reboot: Result<(), &'static str>,
+    }
+
+    impl Reboots for FakeRom<'_> {
+        fn reboot(self) -> Result<()> {
+            self.rebooted.set(true);
+            self.reboot.map_err(|why| anyhow!(why))
+        }
+    }
+
+    #[test]
+    fn a_backup_that_fails_in_the_boot_rom_still_starts_the_firmware_again() {
+        let disk_full = |_: &mut FakeRom| -> Result<()> { Err(anyhow!("disk full").context("writing flash.bin")) };
+        let rebooted = std::cell::Cell::new(false);
+        let failed = read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, disk_full).unwrap_err();
+        assert!(rebooted.get());
+        assert_eq!(format!("{failed:#}"), "writing flash.bin: disk full", "the read's own error");
+
+        let rebooted = std::cell::Cell::new(false);
+        let failed = read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Err("unplugged") }, disk_full).unwrap_err();
+        assert!(rebooted.get());
+        let both = format!("{failed:#}");
+        assert!(both.starts_with("writing flash.bin: disk full. Rebooting into the firmware failed too"), "{both}");
+        assert!(both.ends_with("plug it back in: unplugged"), "{both}");
+
+        let rebooted = std::cell::Cell::new(false);
+        assert_eq!(read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, |_| Ok(7)).unwrap(), 7);
+        assert!(rebooted.get(), "a backup that worked reboots too");
+        let failed = read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Err("unplugged") }, |_| Ok(7)).unwrap_err();
+        assert_eq!(format!("{failed:#}"), "rebooting into the firmware: unplugged");
+    }
+
+    #[test]
+    fn a_read_before_a_write_only_starts_the_firmware_again_when_it_fails() {
+        let rebooted = std::cell::Cell::new(false);
+        let (_rom, read) = read_or_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, |_| Ok(7)).unwrap();
+        assert_eq!(read, 7);
+        assert!(!rebooted.get(), "it stays in the boot ROM for the write");
+
+        let failed = read_or_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, |_| -> Result<()> { bail!("unreadable") });
+        assert_eq!(failed.err().unwrap().to_string(), "unreadable");
+        assert!(rebooted.get());
     }
 
     #[test]

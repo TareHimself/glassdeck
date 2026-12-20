@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { commands, events, type GlassdeckBuild, type GlassdeckOffer, type KeyboardError, type UpdateChange, type UpdateProgress, type UpdateStage } from "./bindings";
-import { describeKeyboardError, installedOf, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
+import { describeKeyboardError, installedOf, keyboardTaken, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
 
 /** An update the user started, until it works. */
 export type UpdateRun =
@@ -128,6 +128,12 @@ export const useKeyboardUpdate = create<Store>(() => ({ run: { state: "idle" }, 
 
 export const useUpdating = () => useKeyboardUpdate((s) => s.run.state === "running");
 
+/** Whether a backup, install, restore or update is under way, so Install and Restore can't start. */
+export function useKeyboardBusy(): boolean {
+  const updating = useUpdating();
+  return useKeyboard(keyboardTaken) || updating;
+}
+
 type Started = { status: "ok" } | { status: "error"; error: KeyboardError };
 
 async function start(stage: UpdateStage, command: Promise<Started>, refused: (reason: string) => UpdateRun) {
@@ -158,7 +164,10 @@ export async function followUpdates(): Promise<() => void> {
   return events.updateProgress.listen(({ payload }) => {
     const apply = () => useKeyboardUpdate.setState(({ run }) => ({ run: nextUpdate(run, payload) }));
     // Once it's over, the page shows what's offered, which has to be up to date first.
-    if (payload.state === "finished" || payload.state === "failed") void refreshKeyboard().then(apply);
-    else apply();
+    if (payload.state === "finished" || payload.state === "failed") {
+      void refreshKeyboard()
+        .catch((e: unknown) => console.error("looking at the keyboard after an update:", e))
+        .then(apply);
+    } else apply();
   });
 }

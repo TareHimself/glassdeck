@@ -21,6 +21,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
+use crate::awake::Awake;
 use crate::key_actuations::{self, KeyActuations};
 use crate::keyboard_update::{self, InstalledGlassdeck};
 use crate::logged::logged;
@@ -330,7 +331,7 @@ impl From<Step> for SetupStep {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SetupUpdate {
     Started { step: SetupStep },
@@ -358,6 +359,46 @@ impl From<Event> for SetupUpdate {
             Event::Failed(step, _) => Self::Failed { step: step.into() },
         }
     }
+}
+
+/// The updates of the last backup run that say where it is, for a window that missed some. Kept
+/// until the next run starts.
+#[derive(Clone, Default)]
+pub struct BackupUpdates(Arc<Mutex<Vec<SetupUpdate>>>);
+
+impl BackupUpdates {
+    pub fn so_far(&self) -> Vec<SetupUpdate> {
+        self.lock().clone()
+    }
+
+    fn start(&self) {
+        self.lock().clear();
+    }
+
+    fn record(&self, update: &SetupUpdate) {
+        let mut updates = self.lock();
+        *updates = recorded(std::mem::take(&mut updates), update);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<SetupUpdate>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// `updates` with `update`. Only the latest progress of a transfer is kept, and no other notes, since
+/// they don't change where the run is.
+fn recorded(mut updates: Vec<SetupUpdate>, update: &SetupUpdate) -> Vec<SetupUpdate> {
+    match update {
+        SetupUpdate::Note { progress: false, .. } => return updates,
+        SetupUpdate::Note { progress: true, .. } => {
+            if matches!(updates.last(), Some(SetupUpdate::Note { .. })) {
+                updates.pop();
+            }
+        }
+        _ => {}
+    }
+    updates.push(update.clone());
+    updates
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -392,18 +433,18 @@ impl Running {
     }
 
     /// Takes the keyboard for a backup or update, until what it returns is dropped. Waits for a look
-    /// to finish.
+    /// to finish. The PC is kept awake for as long.
     pub fn start(&self) -> Result<Using, KeyboardError> {
-        self.start_with(take_turn)
+        self.start_with(take_turn, Awake::hold)
     }
 
-    fn start_with(&self, take_turn: impl FnOnce() -> Result<Turn, KeyboardError>) -> Result<Using, KeyboardError> {
+    fn start_with(&self, take_turn: impl FnOnce() -> Result<Turn, KeyboardError>, keep_awake: impl FnOnce() -> Awake) -> Result<Using, KeyboardError> {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(KeyboardError::Busy);
         }
         let _looking = self.looking.lock().unwrap_or_else(PoisonError::into_inner);
         match take_turn() {
-            Ok(turn) => Ok(Using { busy: Arc::clone(&self.busy), turn: Some(turn) }),
+            Ok(turn) => Ok(Using { busy: Arc::clone(&self.busy), turn: Some(turn), _awake: keep_awake() }),
             Err(e) => {
                 self.busy.store(false, Ordering::SeqCst);
                 Err(e)
@@ -415,6 +456,8 @@ impl Running {
 pub struct Using {
     busy: Arc<AtomicBool>,
     turn: Option<Turn>,
+    /// The PC may sleep again once the keyboard is free.
+    _awake: Awake,
 }
 
 impl Drop for Using {
@@ -433,11 +476,11 @@ pub fn default_backups() -> Result<PathBuf, KeyboardError> {
     backups::default_folder().map_err(failed("finding the default backups folder"))
 }
 
-/// The keyboard packages setup installs: `GLASSDECK_PACKAGES`, else `target/packages` for a dev build, else
-/// `packages` next to this program.
+/// The keyboard packages setup installs: `GLASSDECK_PACKAGES` in a dev build, else `target/packages` for a dev
+/// build, else `packages` next to this program.
 pub fn packages_dir() -> anyhow::Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("GLASSDECK_PACKAGES") {
-        return Ok(PathBuf::from(dir));
+    if let Some(dir) = glassdeck_paths::dev_folder("GLASSDECK_PACKAGES") {
+        return Ok(dir);
     }
     let exe = std::env::current_exe().context("finding this program")?;
     let beside = exe.parent().context("this program has no folder")?;
@@ -453,10 +496,13 @@ fn read_packages() -> Result<Packages, KeyboardError> {
 
 /// Starts the backup on its own thread; its steps arrive as [`SetupUpdate`]s, ending with
 /// [`SetupUpdate::Ended`].
-pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf, busy: Busy) -> Result<(), KeyboardError> {
+pub fn start_backup(app: AppHandle, running: Running, updates: BackupUpdates, folder: PathBuf, busy: Busy) -> Result<(), KeyboardError> {
     let packages = read_packages()?;
     let using = running.start()?;
+    updates.start();
     let emit = move |app: &AppHandle, update: SetupUpdate| {
+        // Recorded first, so a window that asks after hearing it finds it there.
+        updates.record(&update);
         if let Err(e) = update.emit(app) {
             eprintln!("emitting a setup update: {e}");
         }
@@ -525,6 +571,37 @@ impl From<Saved> for BackupSummary {
     }
 }
 
+/// The backups the window was last given, which are the only files it may ask to be shown.
+#[derive(Default)]
+pub struct ListedBackups(Mutex<Vec<String>>);
+
+impl ListedBackups {
+    pub fn replace(&self, listed: &[BackupSummary]) {
+        *self.lock() = listed.iter().map(|backup| backup.file.clone()).collect();
+    }
+
+    pub fn add(&self, backup: &BackupSummary) {
+        self.lock().push(backup.file.clone());
+    }
+
+    /// `file` as a backup the window was given that is still there.
+    pub fn find(&self, file: &str) -> Result<PathBuf, KeyboardError> {
+        let found = listed_backup(&self.lock(), file).map_err(failed("finding the backup to show"))?;
+        if !found.is_file() {
+            return Err(failed("finding the backup to show")(anyhow!("{} is no longer there", found.display())));
+        }
+        Ok(found)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn listed_backup(listed: &[String], file: &str) -> anyhow::Result<PathBuf> {
+    listed.iter().find(|one| *one == file).map(PathBuf::from).ok_or_else(|| anyhow!("{file:?} isn't a backup the window was given"))
+}
+
 /// Every backup in `store`, newest first. One that can't be read is reported, not listed.
 pub fn list(store: &Path) -> Result<Vec<BackupSummary>, KeyboardError> {
     let listing = backups::list(store).map_err(failed("listing the backups"))?;
@@ -550,12 +627,57 @@ mod tests {
     #[test]
     fn only_one_thing_runs_and_a_failed_start_doesnt_leave_it_busy() {
         let running = Running::default();
-        assert!(matches!(running.start_with(|| Err(KeyboardError::InUse)), Err(KeyboardError::InUse)));
+        let never_awake = || -> Awake { panic!("nothing started, so the PC isn't kept awake") };
+        assert!(matches!(running.start_with(|| Err(KeyboardError::InUse), never_awake), Err(KeyboardError::InUse)));
         assert!(!running.is_running());
         running.busy.store(true, Ordering::SeqCst);
-        assert!(matches!(running.start_with(|| panic!("it doesn't take a turn")), Err(KeyboardError::Busy)));
-        drop(Using { busy: Arc::clone(&running.busy), turn: None });
+        assert!(matches!(running.start_with(|| panic!("it doesn't take a turn"), never_awake), Err(KeyboardError::Busy)));
+        drop(Using { busy: Arc::clone(&running.busy), turn: None, _awake: Awake::until(|| {}) });
         assert!(!running.is_running());
+    }
+
+    #[test]
+    fn the_pc_is_kept_awake_exactly_while_the_keyboard_is_taken() {
+        let running = Running::default();
+        let asleep = Arc::new(AtomicBool::new(false));
+        let may_sleep = Arc::clone(&asleep);
+        running.busy.store(true, Ordering::SeqCst);
+        let using = Using { busy: Arc::clone(&running.busy), turn: None, _awake: Awake::until(move || may_sleep.store(true, Ordering::SeqCst)) };
+        assert!(running.is_running() && !asleep.load(Ordering::SeqCst));
+        drop(using);
+        assert!(!running.is_running() && asleep.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_backup_runs_updates_keep_where_it_is_and_only_the_latest_progress() {
+        let step = SetupStep::ScannerBackup;
+        let progress = |text: &str| SetupUpdate::Note { step, text: text.into(), progress: true };
+        let said = SetupUpdate::Note { step, text: "found it".into(), progress: false };
+        let heard = [SetupUpdate::Started { step }, said, progress("1 / 16 MiB"), progress("2 / 16 MiB"), SetupUpdate::Finished { step }, SetupUpdate::Ended];
+        let kept = heard.iter().fold(Vec::new(), recorded);
+        assert_eq!(kept, [SetupUpdate::Started { step }, progress("2 / 16 MiB"), SetupUpdate::Finished { step }, SetupUpdate::Ended]);
+    }
+
+    #[test]
+    fn a_new_backup_run_forgets_the_last_ones_updates() {
+        let updates = BackupUpdates::default();
+        updates.record(&SetupUpdate::Started { step: SetupStep::Probe });
+        updates.record(&SetupUpdate::Ended);
+        assert_eq!(updates.so_far().len(), 2, "kept after the run, for a window that loads later");
+        updates.start();
+        assert!(updates.so_far().is_empty());
+    }
+
+    #[test]
+    fn only_a_backup_the_window_was_given_can_be_shown() {
+        let listed = ["C:\\backups\\E66 2026-11-27 21.04.zip".to_string()];
+        assert_eq!(listed_backup(&listed, &listed[0]).unwrap(), PathBuf::from(&listed[0]));
+        for other in ["C:\\Windows\\notepad.exe", "C:\\backups\\one.zip\" /e,C:\\Windows", "C:\\backups", ""] {
+            assert!(listed_backup(&listed, other).is_err(), "{other}");
+        }
+        let gone = ListedBackups::default();
+        gone.add(&BackupSummary { serial: "E66".into(), file: listed[0].clone(), created: 0, firmware: "1.4.9.D".into(), display: None, bytes: 0 });
+        assert!(gone.find(&listed[0]).is_err(), "the file isn't there");
     }
 
     fn scanned(firmware: &str) -> Scanner {

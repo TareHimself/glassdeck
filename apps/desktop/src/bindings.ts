@@ -121,7 +121,7 @@ export const commands = {
 	previewEffect: (run: PreviewRun, effect: PreviewedEffect, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_effect", { run, effect }, options)),
 	/**  A key of the layout going down or up, by its index, for the previewed effect. */
 	pressEffectKey: (key: number, down: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("press_effect_key", { key, down }, options),
-	stopEffectPreview: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_effect_preview", undefined, options),
+	stopEffectPreview: (run: PreviewRun, options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_effect_preview", { run }, options),
 	/**  A press of J, as a library card shows the effect. `None` if it draws nothing there then. */
 	effectStill: (effect: PreviewedEffect, options?: InvokeOptions) => typedError<EffectPicture | null, StillError>(__TAURI_INVOKE("effect_still", { effect }, options)),
 	/**  The widget's resources, each with its key in `script.resources`. */
@@ -168,7 +168,7 @@ export const commands = {
 	previewWidget: (id: string, files: SourceFile[], size: Dims, values: { [key in string]: Value }, run: PreviewRun, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_widget", { id, files, size, values, run }, options)),
 	previewResize: (size: Dims, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_resize", { size }, options),
 	previewOptions: (values: { [key in string]: Value }, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_options", { values }, options),
-	stopPreview: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_preview", undefined, options),
+	stopPreview: (run: PreviewRun, options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_preview", { run }, options),
 	/**  Starts the language server an editor tab needs, working in the package's library folder. */
 	lspStart: (server: LspServer, id: string, options?: InvokeOptions) => typedError<LspStarted, LspError>(__TAURI_INVOKE("lsp_start", { server, id }, options)),
 	/**  Sends one JSON-RPC message to a running language server. */
@@ -186,6 +186,8 @@ export const commands = {
 	/**  Asks for a folder to keep keyboard backups in. `None` when the dialog is cancelled. */
 	pickBackupsFolder: (options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("pick_backups_folder", undefined, options)),
 	keyboardBackups: (folder: string, options?: InvokeOptions) => typedError<BackupSummary[], KeyboardError>(__TAURI_INVOKE("keyboard_backups", { folder }, options)),
+	/**  The last backup run's updates so far, for a window that missed some: replayed, they give where it is. */
+	backupUpdates: (options?: InvokeOptions) => __TAURI_INVOKE<SetupUpdate[]>("backup_updates", undefined, options),
 	/**  Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s. */
 	backUpKeyboard: (folder: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("back_up_keyboard", { folder }, options)),
 	installGlassdeck: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("install_glassdeck", undefined, options)),

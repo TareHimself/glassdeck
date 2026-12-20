@@ -133,10 +133,16 @@ export function shownTheme(store: Store): Theme | null {
 export async function refreshStreams() {
   const streams = await commands.streams();
   if (streams.status === "ok") useGlassdeckd.setState({ streams: streams.data.streams });
+  else console.error("reading the streams:", describeError(streams.error));
 }
 
+/** Goes up each time the theme is asked for or sent, so an older answer never replaces a newer one. */
+let themeTurn = 0;
+
 async function refreshTheme() {
+  const turn = ++themeTurn;
   const theme = await commands.theme();
+  if (turn !== themeTurn) return;
   useGlassdeckd.setState({ theme: theme.status === "ok" ? { state: "ready", theme: theme.data } : { state: "failed", error: theme.error } });
 }
 
@@ -144,6 +150,7 @@ export async function followGlassdeckd(): Promise<() => void> {
   const unlisten = await events.glassdeckdUpdate.listen(({ payload }) => {
     useGlassdeckd.setState(({ connection }) => ({ connection: nextConnection(connection, payload) }));
     if (payload.state === "message" && payload.event.type === "theme") {
+      themeTurn++;
       useGlassdeckd.setState({ theme: { state: "ready", theme: payload.event.theme } });
     } else if (payload.state === "message" && payload.event.type === "streams") {
       useGlassdeckd.setState({ streams: payload.event.streams.streams });

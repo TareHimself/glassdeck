@@ -220,3 +220,17 @@ test("nothing can be applied or restored during an update", async ({ page }) => 
   await send(page, { state: "finished" }, { state: "up_to_date" });
   await expect(apply).toBeEnabled();
 });
+
+test("an update's end shows even when the keyboard can't be looked at afterwards", async ({ page }) => {
+  await open(page, update());
+  await button(page, "Update").click();
+  await expect(heading(page, "Updating Glassdeck")).toBeVisible();
+  await page.evaluate(() => {
+    const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, ...rest: unknown[]) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    tauri.invoke = (command, ...rest) => (command === "keyboard" ? Promise.reject(new Error("the window can't reach the app")) : invoke(command, ...rest));
+  });
+  await send(page, { state: "failed", stage: "uploading", nothing_changed: true });
+  await expect(status(page)).toHaveText("The update didn't start. Nothing changed.");
+  await expect(button(page, "Try again")).toBeVisible();
+});

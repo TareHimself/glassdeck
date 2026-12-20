@@ -8,6 +8,8 @@ const BOX_HEADER: usize = 8;
 const LARGE_BOX_HEADER: usize = 16;
 /// Moov for a long 1080p wallpaper is a few hundred KB; anything far larger isn't a background video.
 const MAX_MOOV_LEN: u64 = 64 << 20;
+/// Nearly five hours at 60 frames a second. Each sample costs memory for as long as the video plays, however small the file.
+const MAX_SAMPLES: usize = 1 << 20;
 const VISUAL_SAMPLE_ENTRY_LEN: usize = 78;
 const ANNEX_B_START: [u8; 4] = [0, 0, 0, 1];
 
@@ -64,7 +66,7 @@ impl VideoTrack {
                 Err(e) => Some(Err(e)),
             })
             .context("the MP4 has no video track")??;
-        parse_track(video)
+        parse_track(video, source.len())
     }
 
     /// The sample as one Annex-B access unit, with parameter sets in front of keyframes.
@@ -127,7 +129,8 @@ fn find_moov(source: &(impl ReadAt + ?Sized)) -> Result<Vec<u8>> {
         source.read_at(at, &mut header[..available])?;
         let (kind, header_len, len) = box_header(&header[..available])?;
         let len = if len == 0 { source.len() - at } else { len };
-        ensure!(len >= header_len as u64 && at + len <= source.len(), "top-level box has a bad length");
+        let end = at.checked_add(len).filter(|end| *end <= source.len());
+        ensure!(len >= header_len as u64 && end.is_some(), "top-level box has a bad length");
         if kind == *b"moov" {
             ensure!(len <= MAX_MOOV_LEN, "moov of {len} bytes is too large");
             let mut moov = vec![0; (len - header_len as u64) as usize];
@@ -164,13 +167,14 @@ fn is_video(trak: &[u8]) -> Result<bool> {
     Ok(hdlr.get(8..12) == Some(b"vide"))
 }
 
-fn parse_track(trak: &[u8]) -> Result<VideoTrack> {
+/// `file_len` is the whole file's length: every sample has to lie inside it.
+fn parse_track(trak: &[u8], file_len: u64) -> Result<VideoTrack> {
     let mdia = required(trak, &[b"mdia"])?;
     let timescale = timescale(required(mdia, &[b"mdhd"])?)?;
     let stbl = required(mdia, &[b"minf", b"stbl"])?;
     let entry = SampleEntry::parse(required(stbl, &[b"stsd"])?)?;
 
-    let sizes = sample_sizes(required(stbl, &[b"stsz"])?)?;
+    let sizes = sample_sizes(required(stbl, &[b"stsz"])?, file_len)?;
     let deltas = expand_runs(required(stbl, &[b"stts"])?, sizes.len())?;
     let composition = match child(stbl, &[b"ctts"])? {
         Some(ctts) => composition_offsets(ctts, sizes.len())?,
@@ -179,7 +183,7 @@ fn parse_track(trak: &[u8]) -> Result<VideoTrack> {
     let offsets = sample_offsets(stbl, &sizes)?;
     let sync = child(stbl, &[b"stss"])?.map(sync_samples).transpose()?;
 
-    let to_us = |ticks: i128| (ticks * 1_000_000 / timescale as i128).max(0) as u64;
+    let to_us = |ticks: i128| u64::try_from((ticks * 1_000_000 / timescale as i128).max(0)).context("the video's times are too far apart to count");
     let mut decode_time: i128 = 0;
     let mut presented = Vec::with_capacity(sizes.len());
     for i in 0..sizes.len() {
@@ -191,13 +195,13 @@ fn parse_track(trak: &[u8]) -> Result<VideoTrack> {
     let samples: Vec<Sample> = presented
         .iter()
         .enumerate()
-        .map(|(i, &(pts, _))| Sample {
-            offset: offsets[i],
-            size: sizes[i],
-            pts_us: to_us(pts - first),
-            keyframe: sync.as_ref().is_none_or(|sync| sync.binary_search(&(i as u32 + 1)).is_ok()),
+        .map(|(i, &(pts, _))| {
+            let (offset, size) = (offsets[i], sizes[i]);
+            let inside = offset.checked_add(size.into()).is_some_and(|end| end <= file_len);
+            ensure!(inside, "sample {} of the video is {size} bytes at {offset}, past the end of the file", i + 1);
+            Ok(Sample { offset, size, pts_us: to_us(pts - first)?, keyframe: sync.as_ref().is_none_or(|sync| sync.binary_search(&(i as u32 + 1)).is_ok()) })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     ensure!(samples[0].keyframe, "the video track does not start on a keyframe");
 
     Ok(VideoTrack {
@@ -205,7 +209,7 @@ fn parse_track(trak: &[u8]) -> Result<VideoTrack> {
         width: entry.width,
         height: entry.height,
         samples,
-        duration_us: to_us(end - first),
+        duration_us: to_us(end - first)?,
         nal_length_size: entry.nal_length_size,
         parameter_sets: entry.parameter_sets,
     })
@@ -287,13 +291,27 @@ fn copy_nal(data: &[u8], at: usize, out: &mut Vec<u8>) -> Result<usize> {
     Ok(at + 2 + len)
 }
 
-fn sample_sizes(stsz: &[u8]) -> Result<Vec<u32>> {
+fn sample_sizes(stsz: &[u8], file_len: u64) -> Result<Vec<u32>> {
     let fixed = be_u32(stsz, 4)?;
     let count = be_u32(stsz, 8)? as usize;
+    ensure!(count <= MAX_SAMPLES, "the video's sample table says {count} samples, more than the {MAX_SAMPLES} a background can have");
     match fixed {
-        0 => (0..count).map(|i| be_u32(stsz, 12 + 4 * i)).collect(),
-        size => Ok(vec![size; count]),
+        0 => {
+            let listed = stsz.len().saturating_sub(12) / 4;
+            ensure!(count <= listed, "the video's sample table says {count} samples, but lists {listed} sizes");
+            (0..count).map(|i| be_u32(stsz, 12 + 4 * i)).collect()
+        }
+        size => {
+            ensure!(count as u64 <= file_len / u64::from(size), "the video's sample table says {count} samples of {size} bytes, more than the file can hold");
+            Ok(vec![size; count])
+        }
     }
+}
+
+/// Room for `count` more samples in a table that covers `samples`, or why `table` is wrong.
+fn check_run(table: &str, covered: usize, count: u32, samples: usize) -> Result<()> {
+    ensure!(count as usize <= samples - covered, "{table} covers more samples than the {samples} in stsz");
+    Ok(())
 }
 
 /// stts as one delta per sample.
@@ -301,6 +319,7 @@ fn expand_runs(stts: &[u8], samples: usize) -> Result<Vec<u32>> {
     let mut out = Vec::with_capacity(samples);
     for run in 0..be_u32(stts, 4)? as usize {
         let (count, delta) = (be_u32(stts, 8 + 8 * run)?, be_u32(stts, 12 + 8 * run)?);
+        check_run("stts", out.len(), count, samples)?;
         out.extend(std::iter::repeat_n(delta, count as usize));
     }
     ensure!(out.len() == samples, "stts covers {} samples, stsz {samples}", out.len());
@@ -314,6 +333,7 @@ fn composition_offsets(ctts: &[u8], samples: usize) -> Result<Vec<i64>> {
         let count = be_u32(ctts, 8 + 8 * run)?;
         let raw = be_u32(ctts, 12 + 8 * run)?;
         let offset = if signed { raw as i32 as i64 } else { raw as i64 };
+        check_run("ctts", out.len(), count, samples)?;
         out.extend(std::iter::repeat_n(offset, count as usize));
     }
     ensure!(out.len() == samples, "ctts covers {} samples, stsz {samples}", out.len());
@@ -343,7 +363,7 @@ fn sample_offsets(stbl: &[u8], sizes: &[u32]) -> Result<Vec<u64>> {
         for _ in 0..per_chunk {
             let size = *sizes.get(sample).context("stsc lists more samples than stsz")?;
             out.push(at);
-            at += size as u64;
+            at = at.checked_add(size.into()).context("a chunk of the video runs past the end of any file")?;
             sample += 1;
         }
     }
@@ -390,6 +410,20 @@ mod tests {
 
     /// An H.264 track of 4 samples at 90 kHz, 30 fps, IPBB order with a ctts, in two chunks.
     fn sample_mp4(mdat_at: u32) -> Vec<u8> {
+        let file = mp4_with_tables(90_000, &[
+            full_box(b"stts", 0, &words(&[1, 4, 3000])),
+            full_box(b"ctts", 0, &words(&[3, 1, 3000, 1, 9000, 2, 0])),
+            full_box(b"stsz", 0, &words(&[0, 4, 9, 6, 6, 6])),
+            full_box(b"stsc", 0, &words(&[1, 1, 2, 1])),
+            full_box(b"stco", 0, &words(&[2, mdat_at, mdat_at + 15])),
+            full_box(b"stss", 0, &words(&[1, 1])),
+        ]);
+        let samples_end = mdat_at as usize + 27;
+        let missing = samples_end.saturating_sub(file.len() + BOX_HEADER);
+        [file, mp4_box(b"mdat", &vec![0; missing])].concat()
+    }
+
+    fn mp4_with_tables(timescale: u32, tables: &[Vec<u8>]) -> Vec<u8> {
         let avcc = [
             &[1, 0x64, 0, 0x28, 0xff, 0xe1][..],
             &(SPS.len() as u16).to_be_bytes(),
@@ -403,20 +437,8 @@ mod tests {
         visual[24..26].copy_from_slice(&1920u16.to_be_bytes());
         visual[26..28].copy_from_slice(&1080u16.to_be_bytes());
         let avc1 = mp4_box(b"avc1", &[visual, mp4_box(b"avcC", &avcc)].concat());
-        let stbl = mp4_box(
-            b"stbl",
-            &[
-                full_box(b"stsd", 0, &[words(&[1]), avc1].concat()),
-                full_box(b"stts", 0, &words(&[1, 4, 3000])),
-                full_box(b"ctts", 0, &words(&[3, 1, 3000, 1, 9000, 2, 0])),
-                full_box(b"stsz", 0, &words(&[0, 4, 9, 6, 6, 6])),
-                full_box(b"stsc", 0, &words(&[1, 1, 2, 1])),
-                full_box(b"stco", 0, &words(&[2, mdat_at, mdat_at + 15])),
-                full_box(b"stss", 0, &words(&[1, 1])),
-            ]
-            .concat(),
-        );
-        let mdhd = full_box(b"mdhd", 0, &words(&[0, 0, 90_000, 12_000, 0]));
+        let stbl = mp4_box(b"stbl", &[full_box(b"stsd", 0, &[words(&[1]), avc1].concat()), tables.concat()].concat());
+        let mdhd = full_box(b"mdhd", 0, &words(&[0, 0, timescale, 12_000, 0]));
         let hdlr = full_box(b"hdlr", 0, &[words(&[0]), b"vide".to_vec(), vec![0; 13]].concat());
         let mdia = mp4_box(b"mdia", &[mdhd, hdlr, mp4_box(b"minf", &stbl)].concat());
         let moov = mp4_box(b"moov", &mp4_box(b"trak", &mdia));
@@ -472,6 +494,64 @@ mod tests {
         let corrupt = [&stbl[..], &[0, 0, 0, 99], b"ctts"].concat();
         assert!(child(&corrupt, &[b"ctts"]).is_err());
         assert!(required(&stbl, &[b"ctts"]).unwrap_err().to_string().contains("missing ctts box"));
+    }
+
+    fn problem(result: Result<impl std::fmt::Debug>) -> String {
+        format!("{:#}", result.unwrap_err())
+    }
+
+    #[test]
+    fn a_sample_table_cant_say_more_samples_than_there_can_be() {
+        assert_eq!(sample_sizes(&words(&[0, 7, 3]), 21).unwrap(), [7; 3]);
+        assert!(problem(sample_sizes(&words(&[0, 7, 4]), 27)).contains("4 samples of 7 bytes, more than the file can hold"));
+        assert!(problem(sample_sizes(&words(&[0, 1, MAX_SAMPLES as u32 + 1]), u64::MAX)).contains("more than the 1048576 a background can have"));
+        assert!(problem(sample_sizes(&words(&[0, 0, 3, 9, 6]), u64::MAX)).contains("says 3 samples, but lists 2 sizes"));
+    }
+
+    #[test]
+    fn a_run_cant_cover_more_samples_than_the_video_has() {
+        assert_eq!(expand_runs(&words(&[0, 2, 1, 10, 3, 20]), 4).unwrap(), [10, 20, 20, 20]);
+        assert!(problem(expand_runs(&words(&[0, 1, 5, 10]), 4)).contains("stts covers more samples than the 4 in stsz"));
+        assert!(problem(expand_runs(&words(&[0, 2, 3, 10, 2, 20]), 4)).contains("stts covers more samples"));
+        assert!(problem(composition_offsets(&words(&[0, 1, 5, 10]), 4)).contains("ctts covers more samples than the 4 in stsz"));
+        assert!(problem(expand_runs(&words(&[0, 1, 3, 10]), 4)).contains("stts covers 3 samples, stsz 4"));
+    }
+
+    #[test]
+    fn every_sample_has_to_lie_inside_the_file() {
+        let whole = sample_mp4(1000);
+        assert!(VideoTrack::read(whole.as_slice()).is_ok());
+        let cut = &whole[..whole.len() - 1];
+        assert!(problem(VideoTrack::read(cut)).contains("sample 4 of the video is 6 bytes at 1021, past the end of the file"));
+
+        let chunk_at_the_end_of_all_offsets = mp4_with_tables(90_000, &[
+            full_box(b"stts", 0, &words(&[1, 2, 3000])),
+            full_box(b"stsz", 0, &words(&[0, 2, 9, 6])),
+            full_box(b"stsc", 0, &words(&[1, 1, 2, 1])),
+            full_box(b"co64", 0, &[words(&[1]), (u64::MAX - 8).to_be_bytes().to_vec()].concat()),
+        ]);
+        assert!(problem(VideoTrack::read(chunk_at_the_end_of_all_offsets.as_slice())).contains("a chunk of the video runs past the end of any file"));
+    }
+
+    #[test]
+    fn a_box_length_that_would_wrap_is_a_bad_length() {
+        let wraps = [&mp4_box(b"ftyp", b"isom")[..], &words(&[1]), b"free", &(u64::MAX - 4).to_be_bytes()].concat();
+        assert!(problem(VideoTrack::read(wraps.as_slice())).contains("top-level box has a bad length"));
+    }
+
+    #[test]
+    fn times_too_far_apart_to_count_are_refused() {
+        let one_tick_a_second = |frames: u32| {
+            let tables = mp4_with_tables(1, &[
+                full_box(b"stts", 0, &words(&[1, frames, u32::MAX])),
+                full_box(b"stsz", 0, &words(&[1, frames])),
+                full_box(b"stsc", 0, &words(&[1, 1, frames, 1])),
+                full_box(b"stco", 0, &words(&[1, 0])),
+            ]);
+            [tables, mp4_box(b"mdat", &vec![0; frames as usize])].concat()
+        };
+        assert!(VideoTrack::read(one_tick_a_second(4000).as_slice()).is_ok());
+        assert!(problem(VideoTrack::read(one_tick_a_second(5000).as_slice())).contains("the video's times are too far apart to count"));
     }
 
     #[test]

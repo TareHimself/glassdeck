@@ -71,3 +71,49 @@ test("an editor shows its own package's files after another package's editor", a
   await expect(code).toContainText("nil.label");
   await expect(code).not.toContainText("Draws the time");
 });
+
+test("text typed while a save is formatting stays, and a second Ctrl+S doesn't start another save", async ({ page }) => {
+  const code = page.locator(".view-lines");
+  const heldFormats = () => page.evaluate(() => window.glassdeckMock?.heldCalls("format_luau"));
+  await page.goto("/widgets/widget.local.user.clock");
+  await expect(code).toContainText("Draws the time");
+  await code.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("--early");
+  await expect(code).toContainText("--early");
+  await page.evaluate(() => window.glassdeckMock?.holdCommand("format_luau"));
+  await page.keyboard.press("Control+s");
+  await expect.poll(heldFormats).toBeGreaterThan(0);
+  const oneSave = await heldFormats();
+
+  await page.keyboard.press("Control+s");
+  await page.keyboard.insertText("later");
+  await expect(code).toContainText("--earlylater");
+  expect(await heldFormats()).toBe(oneSave);
+
+  await page.evaluate(() => window.glassdeckMock?.stopHolding("format_luau"));
+  await expect.poll(() => page.evaluate(() => window.glassdeckMock?.commandCalls("save_widget"))).toBe(1);
+  await expect(code).toContainText("--earlylater");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+});
+
+test("the options an older config.luau makes don't replace the newer one's when they answer late", async ({ page }) => {
+  const heldOptions = () => page.evaluate(() => window.glassdeckMock?.heldCalls("widget_options"));
+  const options = page.getByRole("region", { name: "Options" });
+  await page.goto("/backgrounds/background.local.user.aurora");
+  await expect(options).toBeVisible();
+  await page.getByRole("tab", { name: "config.luau" }).click();
+  await page.locator(".view-lines").click();
+  await page.evaluate(() => window.glassdeckMock?.holdCommand("widget_options"));
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await expect.poll(heldOptions).toBe(1);
+  await page.keyboard.press("Control+z");
+  await expect.poll(heldOptions).toBe(2);
+
+  await page.evaluate(() => window.glassdeckMock?.releaseCommand("widget_options", "newest"));
+  await page.evaluate(() => window.glassdeckMock?.releaseCommand("widget_options", "oldest"));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(options).toBeVisible();
+});

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router";
 import { applyIn, applyState, packageIn, useNeedsApplying, type ThemePlace } from "../applying";
 import { convertedPercent, type Converting } from "../conversions";
@@ -29,7 +30,17 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
     return !!shown && packageIn(shown, place) === id;
   });
   const changed = useNeedsApplying([id]);
-  const state = applyState({ converting: converting !== null, needsSetup, onKeyboard, unsaved, changed, applying: apply.applying });
+  const [sending, setSending] = useState(false);
+  const state = applyState({ converting: converting !== null, needsSetup, onKeyboard, unsaved, changed, applying: sending || apply.applying });
+
+  const send = async () => {
+    setSending(true);
+    try {
+      if (!unsaved || (await save())) await applyIn(place, id, apply.apply);
+    } finally {
+      setSending(false);
+    }
+  };
 
   switch (state) {
     case "converting":
@@ -68,7 +79,7 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
           variant="primary"
           className={styles.apply}
           disabled={updating}
-          onClick={() => void (async () => (!unsaved || (await save())) && (await applyIn(place, id, apply.apply)))()}
+          onClick={() => void send()}
         >
           Apply to keyboard
         </Button>

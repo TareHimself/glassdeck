@@ -12,7 +12,7 @@ The firmware never writes the calibration files. `memory.x` ends the image below
 
 The RP2040's boot ROM writes each block of a `.uf2` wherever the block points, so a bad file can overwrite the calibration or run from RAM and erase the whole flash. Never copy a `.uf2` onto the RPI-RP2 drive yourself, and never flash one you don't know, such as `flash_nuke.uf2`.
 
-Use `glassdeck scanner flash`, which only runs with a complete backup of the same keyboard. Before it writes anything, it reads the keyboard's calibration and stops if it doesn't match the backup. It also rejects a `.uf2` that isn't ordinary RP2040 firmware or has a block outside the first 15 MiB, and it writes through the USB connection it checked, reading each sector back. It can't check what a firmware does once it runs, so only flash firmware you built or trust.
+Use `glassdeck scanner flash`, which only runs with a complete backup of the same keyboard. Before it writes anything, it reads the keyboard's calibration and stops if it doesn't match the backup. It also rejects a `.uf2` that isn't Glassdeck's own key scanner firmware or has a block outside the first 15 MiB, because other firmware can erase the calibration the first time it starts. It writes through the USB connection it checked, reading each sector back, and it writes the first sector last, so a write that stops partway leaves the key scanner in its boot ROM.
 
 Keep a copy of every backup somewhere other than this PC.
 

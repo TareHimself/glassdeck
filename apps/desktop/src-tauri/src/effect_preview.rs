@@ -34,7 +34,7 @@ use tauri_specta::Event as _;
 
 use crate::effects::{EffectEdit, NewEffect, Program, create_effect, write_effect};
 use crate::library::LibraryError;
-use crate::preview::{PreviewRun, copy_folder};
+use crate::preview::{PreviewRun, ShownRun, copy_folder};
 use crate::script_errors::{ScriptError, located};
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -103,7 +103,7 @@ pub enum StillError {
 pub enum Command {
     Show { run: PreviewRun, source: EffectSource },
     Key { key: u16, down: bool },
-    Stop,
+    Stop(PreviewRun),
     Still { source: EffectSource, reply: SyncSender<Result<Option<EffectPicture>, ScriptError>> },
     /// A `net` answer arrived for host.luau
     Answered,
@@ -453,6 +453,7 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: W
     let layout = Layout::new(LAYOUT);
     let mut canvas: Option<Canvas> = None;
     let mut running: Option<Running> = None;
+    let mut shown = ShownRun::default();
     let mut due = Instant::now();
     let send = |run: PreviewRun, change: EffectPreviewChange| emit(app, run, change);
     loop {
@@ -467,6 +468,9 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: W
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {}
             Ok(Command::Show { run, source }) => {
+                if !shown.show(run) {
+                    continue;
+                }
                 stop(&mut running, canvas.as_ref());
                 let printer = app.clone();
                 let print: Print = Rc::new(move |text| emit(&printer, run, EffectPreviewChange::Log { text }));
@@ -502,8 +506,10 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: W
                 r.presses.up(key, Instant::now());
                 continue;
             }
-            Ok(Command::Stop) => {
-                stop(&mut running, canvas.as_ref());
+            Ok(Command::Stop(run)) => {
+                if shown.stop(run) {
+                    stop(&mut running, canvas.as_ref());
+                }
                 continue;
             }
             Ok(Command::Still { source, reply }) => {
@@ -573,7 +579,7 @@ mod tests {
 
     /// Slang's native libraries, as `glassdeck_slang`'s tests find them.
     fn native() -> PathBuf {
-        std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"), PathBuf::from)
+        crate::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"))
     }
 
     /// A still of `source`, drawn as the app draws one.

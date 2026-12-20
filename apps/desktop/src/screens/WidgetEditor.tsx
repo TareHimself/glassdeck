@@ -13,7 +13,7 @@ import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "..
 import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
-import { chooseSecret } from "../secrets";
+import { useChooseSecret } from "../secrets";
 import { ResourceGallery } from "../components/ResourceGallery";
 import { CardNote, ChoiceGrid, PackageDetails, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
@@ -88,6 +88,7 @@ export function WidgetEditor() {
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
   const [chosen, setChosen] = useState<Chosen>({});
   const panel = useOptionsPanel(id, files[CONFIG_SCRIPT], chosen);
+  const secret = useChooseSecret(id);
   const started = useRef(false);
 
   const run = useRef<PreviewRun | null>(null);
@@ -111,7 +112,7 @@ export function WidgetEditor() {
     });
     return () => {
       void listening.then((unlisten) => unlisten());
-      void commands.stopPreview();
+      if (run.current !== null) void commands.stopPreview(run.current);
     };
   }, []);
 
@@ -236,8 +237,9 @@ export function WidgetEditor() {
 
           {panel && !(panel.state === "ready" && panel.items.length === 0) && (
             <Card label="Options" title="Options" side={<CardNote>from config.luau</CardNote>}>
+              {secret.problem && <div className={classes(editorClass.failed, "p-md")}>{secret.problem}</div>}
               {panel.state === "ready" ? (
-                <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
+                <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={secret.choose} />
               ) : (
                 <div className={classes(editorClass.failed, "p-md")}>
                   {panel.reason}

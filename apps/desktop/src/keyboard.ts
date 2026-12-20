@@ -43,8 +43,12 @@ export const RUN_MOVES: Record<RunEvent["state"], readonly Run["state"][]> = {
   refused: ["idle", "needs_you", "failed", "backed_up"],
 };
 
+export function canTake(run: Run, event: RunEvent): boolean {
+  return RUN_MOVES[event.state].includes(run.state);
+}
+
 export function nextRun(run: Run, event: RunEvent): Run {
-  if (!RUN_MOVES[event.state].includes(run.state)) throw new Error(`a backup that's ${run.state} can't take ${event.state}`);
+  if (!canTake(run, event)) throw new Error(`a backup that's ${run.state} can't take ${event.state}`);
   const finished = run.state === "running" ? run.finished : [];
   switch (event.state) {
     case "started":
@@ -100,6 +104,34 @@ export function transfer(progress: string | null): { percent: number; amount: st
   return { percent: Math.min(100, Math.round((done / total) * 100)), amount: `${done.toFixed(1)} / ${Number(total.toFixed(1))} ${m[3]}` };
 }
 
+/** Something the page asked the app to do to the keyboard and waits for: Install, or Restore. */
+export type Request = { state: "idle" } | { state: "running" } | { state: "refused"; reason: string };
+
+export type RequestEvent = { state: "started" } | { state: "done" } | { state: "refused"; reason: string };
+
+/** The request states each event may arrive in. */
+export const REQUEST_MOVES: Record<RequestEvent["state"], readonly Request["state"][]> = {
+  started: ["idle", "refused"],
+  done: ["running"],
+  refused: ["running"],
+};
+
+export function canRequest(request: Request, event: RequestEvent): boolean {
+  return REQUEST_MOVES[event.state].includes(request.state);
+}
+
+export function nextRequest(request: Request, event: RequestEvent): Request {
+  if (!canRequest(request, event)) throw new Error(`a request that's ${request.state} can't take ${event.state}`);
+  switch (event.state) {
+    case "started":
+      return { state: "running" };
+    case "done":
+      return { state: "idle" };
+    case "refused":
+      return { state: "refused", reason: event.reason };
+  }
+}
+
 /** Tauri itself rejects with a plain string (a command it won't run), not one of our errors. */
 export function describeKeyboardError(error: KeyboardError | string): string {
   if (typeof error === "string") return error;
@@ -123,6 +155,7 @@ export function describeKeyboardError(error: KeyboardError | string): string {
 
 const FOLDER_KEY = "glassdeck.backupsFolder";
 const DISMISSED_KEY = "glassdeck.dismissedCrashes";
+const SERIAL_KEY = "glassdeck.keyboardSerial";
 
 type Store = {
   /** null until the first look. */
@@ -136,14 +169,48 @@ type Store = {
   run: Run;
   /** The ids of the key scanner crashes dismissed on this PC. */
   dismissed: string[];
+  /** The serial the key scanner last reported on this PC, for while it can't say. */
+  rememberedSerial: string | null;
+  install: Request;
+  restore: Request;
 };
 
-export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE, dismissed: [] }));
+export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE, dismissed: [], rememberedSerial: null, install: { state: "idle" }, restore: { state: "idle" } }));
+
+type Answered = { status: "ok" } | { status: "error"; error: KeyboardError };
+
+/** Sends `command` unless this request is already running, and keeps how it went. */
+async function request(which: "install" | "restore", command: () => Promise<Answered>) {
+  const move = (event: RequestEvent) => useKeyboard.setState((s) => ({ [which]: nextRequest(s[which], event) }));
+  if (!canRequest(useKeyboard.getState()[which], { state: "started" })) return;
+  move({ state: "started" });
+  try {
+    const answered = await command();
+    move(answered.status === "error" ? { state: "refused", reason: describeKeyboardError(answered.error) } : { state: "done" });
+  } catch (e) {
+    console.error(`asking the app to ${which}:`, e);
+    move({ state: "refused", reason: String(e) });
+  }
+}
+
+export const installGlassdeck = () => request("install", () => commands.installGlassdeck());
+
+export const restoreFluxSoftware = (backup: BackupSummary) => request("restore", () => commands.restoreFluxSoftware(backup.file));
+
+/** Whether a backup, an install or a restore is running. A backup waiting on the user has stopped, so it doesn't count. */
+export function keyboardTaken({ run, install, restore }: Pick<Store, "run" | "install" | "restore">): boolean {
+  return run.state === "running" || install.state === "running" || restore.state === "running";
+}
 
 export async function refreshKeyboard() {
   const looked = await commands.keyboard();
-  if (looked.status === "ok") useKeyboard.setState({ keyboard: looked.data, lookError: null });
-  else useKeyboard.setState({ lookError: describeKeyboardError(looked.error) });
+  if (looked.status === "error") {
+    useKeyboard.setState({ lookError: describeKeyboardError(looked.error) });
+    return;
+  }
+  const rememberedSerial = serialToRemember(useKeyboard.getState().rememberedSerial, looked.data);
+  if (rememberedSerial !== null) localStorage.setItem(SERIAL_KEY, rememberedSerial);
+  useKeyboard.setState({ keyboard: looked.data, lookError: null, rememberedSerial });
 }
 
 export async function refreshBackups() {
@@ -175,18 +242,67 @@ function lookIfShown() {
   if (!document.hidden && useKeyboard.getState().run.state !== "running") void refreshKeyboard();
 }
 
+/** The run after the back end's updates of its last run, in order. */
+export function replayedRun(updates: SetupUpdate[]): Run {
+  return updates.reduce<Run>(nextRun, IDLE);
+}
+
+/** Whether the run is being read from the back end, and whether an update arrived that the read may lack. */
+const catchingUp = { reading: false, stale: false };
+
+/** Sets the run to what the back end's updates say, reading them again if one arrived meanwhile. */
+async function catchUpWithBackup() {
+  if (catchingUp.reading) {
+    catchingUp.stale = true;
+    return;
+  }
+  catchingUp.reading = true;
+  try {
+    do {
+      catchingUp.stale = false;
+      const run = replayedRun(await commands.backupUpdates());
+      if (!catchingUp.stale) useKeyboard.setState({ run });
+    } while (catchingUp.stale);
+  } finally {
+    catchingUp.reading = false;
+  }
+}
+
+function catchUp() {
+  void catchUpWithBackup().catch((e: unknown) => console.error("catching up with the backup:", e));
+}
+
+/** An update that isn't a move from where this window thinks the run is means it missed some, so it catches up. */
+function hearSetupUpdate(update: SetupUpdate) {
+  const { run } = useKeyboard.getState();
+  if (catchingUp.reading || !canTake(run, update)) catchUp();
+  else useKeyboard.setState({ run: nextRun(run, update) });
+  if (update.state === "ended") {
+    void refreshBackups();
+    void refreshKeyboard();
+  }
+}
+
+function storedDismissed(): string[] {
+  const stored = localStorage.getItem(DISMISSED_KEY);
+  if (stored === null) return [];
+  try {
+    const ids: unknown = JSON.parse(stored);
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw new Error("it isn't a list of crash ids");
+    return ids;
+  } catch (e) {
+    console.error(`reading the dismissed crashes (${DISMISSED_KEY}):`, e);
+    return [];
+  }
+}
+
 /** Looks at the keyboard now, every few seconds while the window shows, and when it's shown again; follows backup runs. */
 export async function followKeyboard(): Promise<() => void> {
-  const unlisten = await events.setupUpdate.listen(({ payload }) => {
-    useKeyboard.setState(({ run }) => ({ run: nextRun(run, payload) }));
-    if (payload.state === "ended") {
-      void refreshBackups();
-      void refreshKeyboard();
-    }
-  });
+  const unlisten = await events.setupUpdate.listen(({ payload }) => hearSetupUpdate(payload));
+  catchUp();
   const saved = localStorage.getItem(FOLDER_KEY);
   const folder = saved ?? (await commands.defaultBackupsFolder().then((r) => (r.status === "ok" ? r.data : null)));
-  useKeyboard.setState({ folder, dismissed: JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as string[] });
+  useKeyboard.setState({ folder, dismissed: storedDismissed(), rememberedSerial: localStorage.getItem(SERIAL_KEY) });
   void refreshBackups();
   void refreshKeyboard();
   const timer = window.setInterval(lookIfShown, LOOK_EVERY_MS);
@@ -203,9 +319,24 @@ export function scannerSerial(scanner: Scanner): string | null {
   return scanner.state === "running" ? scanner.serial : null;
 }
 
-function serialOf(keyboard: Keyboard | null): string | null {
+function reportedSerial(keyboard: Keyboard | null): string | null {
   if (!keyboard || keyboard.software === "absent") return null;
   return keyboard.software === "unknown" ? keyboard.serial : scannerSerial(keyboard.scanner);
+}
+
+/** The serial to remember after a look: what the keyboard reports now, else what was remembered. */
+export function serialToRemember(remembered: string | null, keyboard: Keyboard | null): string | null {
+  return reportedSerial(keyboard) ?? remembered;
+}
+
+/** Whether a keyboard is there whose key scanner isn't running its firmware, which alone says the serial. */
+function scannerCantSay(keyboard: Keyboard | null): boolean {
+  return (keyboard?.software === "flux" || keyboard?.software === "glassdeck") && keyboard.scanner.state !== "running";
+}
+
+/** This keyboard's serial: the one it reports, or the remembered one while its key scanner can't say. */
+export function serialOf({ keyboard, rememberedSerial }: Pick<Store, "keyboard" | "rememberedSerial">): string | null {
+  return reportedSerial(keyboard) ?? (scannerCantSay(keyboard) ? rememberedSerial : null);
 }
 
 /** `crash`, unless it was dismissed on this PC. */
@@ -234,7 +365,7 @@ export function installedOf(keyboard: Keyboard | null): InstalledGlassdeck | nul
 
 /** This keyboard's saved backups, newest first. */
 export function mine(store: Store): BackupSummary[] {
-  const serial = serialOf(store.keyboard);
+  const serial = serialOf(store);
   return serial ? store.backups.filter((b) => b.serial === serial) : [];
 }
 
@@ -245,12 +376,12 @@ export function backedUp(store: Store): boolean {
 
 /** Adds a backup made elsewhere (a zip, or with `folder` a backup folder); why it was refused, or null. */
 export async function importBackup(folder: boolean): Promise<string | null> {
-  const { folder: store, keyboard } = useKeyboard.getState();
-  if (!store) return "Pick where backups go first";
+  const store = useKeyboard.getState();
+  if (!store.folder) return "Pick where backups go first";
   const picked = await commands.pickBackup(folder);
   if (picked.status === "error") return describeKeyboardError(picked.error);
   if (!picked.data) return null;
-  const result = await commands.importBackup(store, picked.data, serialOf(keyboard));
+  const result = await commands.importBackup(store.folder, picked.data, serialOf(store));
   if (result.status === "error") return describeKeyboardError(result.error);
   await refreshBackups();
   return null;

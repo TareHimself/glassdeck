@@ -225,11 +225,11 @@ fn canvas_files(folder: &Path) -> Result<std::collections::BTreeMap<PathBuf, std
     Ok(files)
 }
 
-/// Where the native libraries are (Slang, Luau's checker; native/build.py collects them): GLASSDECK_NATIVE,
+/// Where the native libraries are (Slang, Luau's checker; native/build.py collects them): GLASSDECK_NATIVE in a dev build,
 /// else `target/native` for a dev build, else beside this program.
 fn native_libraries() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("GLASSDECK_NATIVE") {
-        return Ok(PathBuf::from(dir));
+    if let Some(dir) = glassdeck_paths::dev_folder("GLASSDECK_NATIVE") {
+        return Ok(dir);
     }
     let exe = std::env::current_exe().context("finding this program")?;
     let beside = exe.parent().context("this program has no folder")?;
@@ -237,7 +237,8 @@ fn native_libraries() -> Result<PathBuf> {
 }
 
 fn native_missing(looked_in: &Path) -> String {
-    format!("the native libraries aren't in {}: build them with native/build.py, or set GLASSDECK_NATIVE to their folder", looked_in.display())
+    let fix = if cfg!(debug_assertions) { "build them with native/build.py, or set GLASSDECK_NATIVE to their folder" } else { "reinstall Glassdeck" };
+    format!("the native libraries aren't in {}: {fix}", looked_in.display())
 }
 
 fn convert(input: &Path, out: Option<PathBuf>, mbps: u32) -> Result<()> {

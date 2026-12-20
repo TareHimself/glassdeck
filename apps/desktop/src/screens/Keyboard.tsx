@@ -3,8 +3,8 @@ import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo
 import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Surface, Text } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
-import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
+import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, installGlassdeck, mine, nextRun, refreshKeyboard, restartKeyScanner, restoreFluxSoftware, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
+import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardBusy, useKeyboardUpdate } from "../keyboardUpdate";
 import { FactList, NewIcon, Notice, Row, RowGroup, RowHint, Step } from "../components/RowGroup";
 
 const ZADIG_URL = "https://zadig.akeo.ie";
@@ -228,20 +228,16 @@ function Backups({ children }: { children?: ReactNode }) {
 
 function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
   const store = useKeyboard();
-  const { folder, run } = store;
-  const [installProblem, setInstallProblem] = useState<string | null>(null);
+  const { folder, run, install } = store;
+  const busy = useKeyboardBusy();
   const [folderProblem, setFolderProblem] = useState<string | null>(null);
   const done = backedUp(store);
   const change = async () => setFolderProblem(await changeFolder());
-  const install = async () => {
-    const result = await commands.installGlassdeck();
-    setInstallProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
-  };
   return (
     <>
-      <RowGroup name="Software" after={installProblem && <Problem>{installProblem}</Problem>}>
+      <RowGroup name="Software" after={install.state === "refused" && <Problem>{install.reason}</Problem>}>
         <Row name="Glassdeck" detail={done ? "Ready to install" : "Back up first"}>
-          <Button variant="primary" size="compact" disabled={!done || run.state === "running"} onClick={() => void install()}>
+          <Button variant="primary" size="compact" disabled={!done || busy} onClick={() => void installGlassdeck()}>
             Install Glassdeck
           </Button>
         </Row>
@@ -331,29 +327,28 @@ function Software({ keyboard }: { keyboard: GlassdeckKeyboard }) {
 }
 
 function Restore() {
-  const newest = mine(useKeyboard())[0];
-  const updating = useUpdating();
+  const store = useKeyboard();
+  const newest = mine(store)[0];
+  const busy = useKeyboardBusy();
   const [confirming, setConfirming] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const restore = async (backup: BackupSummary) => {
+  const restore = (backup: BackupSummary) => {
     setConfirming(false);
-    const result = await commands.restoreFluxSoftware(backup.file);
-    setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
+    void restoreFluxSoftware(backup);
   };
   return (
-    <RowGroup name="Restore Flux software" label={false} after={problem && <Problem>{problem}</Problem>}>
+    <RowGroup name="Restore Flux software" label={false} after={store.restore.state === "refused" && <Problem>{store.restore.reason}</Problem>}>
         <Row name="Restore Flux software" detail={newest ? `From the backup of ${backupDate(newest)}` : "Back up first"}>
-          {newest && confirming && !updating ? (
+          {newest && confirming && !busy ? (
             <>
               <Button size="compact" onClick={() => setConfirming(false)}>
                 Cancel
               </Button>
-              <Button size="compact" variant="dangerSolid" onClick={() => void restore(newest)}>
+              <Button size="compact" variant="dangerSolid" onClick={() => restore(newest)}>
                 Restore now
               </Button>
             </>
           ) : (
-            <Button size="compact" variant={!newest || updating ? "secondary" : "danger"} disabled={!newest || updating} onClick={() => setConfirming(true)}>
+            <Button size="compact" variant={!newest || busy ? "secondary" : "danger"} disabled={!newest || busy} onClick={() => setConfirming(true)}>
               Restore
             </Button>
           )}

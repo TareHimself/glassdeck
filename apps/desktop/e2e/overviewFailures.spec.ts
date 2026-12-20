@@ -42,3 +42,16 @@ test("widget previews that can't start say so", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Select Clock" })).toContainText("Clock");
 });
+
+test("a secret that can't be kept says so by its options", async ({ page }) => {
+  await failing(page, { choose_secret: { kind: "io" } });
+  await page.goto("/");
+  await page.locator("section", { has: page.getByRole("heading", { name: "Widgets", exact: true }) }).getByRole("link", { name: "Add widget" }).click();
+  await page.getByRole("button", { name: /Weather/ }).click();
+  const token = page.getByLabel("API token");
+  await token.fill("sk-live-4417");
+  await token.press("Enter");
+  await expect(page.getByText("Something went wrong. The app log has the details.")).toBeVisible();
+  await expect(token).toHaveAttribute("placeholder", "Not set");
+  await expect(page.getByLabel("City")).toBeVisible();
+});

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { commands, type LibraryError, type OptionsPanel, type SourceEdit, type SourceFile } from "./bindings";
 import { checkLibrary } from "./applying";
+import { askLater } from "./askLater";
 import { useSaveShortcut } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { describeLibraryError, type Answer } from "./library";
@@ -83,14 +84,14 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   const dirty =
     loaded.state === "ready" && (title !== loaded.summary.title || version !== loaded.summary.version || !filesSaved || (parts.edited?.(loaded.summary) ?? false));
 
-  const save = async (): Promise<boolean> => {
+  const saveOnce = async (): Promise<boolean> => {
     const refused = parts.refuse?.() ?? null;
     if (refused) {
       setProblem(refused);
       return false;
     }
     const formatted = await formatScripts(files);
-    setFiles(formatted);
+    setFiles((now) => (sameFiles(now, files) ? formatted : now));
     const result = await parts.save({ title, version, files: listOf(formatted, parts.order) });
     if (result.status === "error") {
       setProblem(result.error);
@@ -103,6 +104,15 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
     parts.saved?.(result.data);
     await runCheck();
     return true;
+  };
+
+  const saving = useRef<Promise<boolean> | null>(null);
+  /** One save at a time: asking again while one runs gets that one's answer. */
+  const save = (): Promise<boolean> => {
+    saving.current ??= saveOnce().finally(() => {
+      saving.current = null;
+    });
+    return saving.current;
   };
 
   useSaveShortcut(() => void (dirty && save()));
@@ -125,8 +135,7 @@ export function useOptionsPanel(id: string, source: string | undefined, chosen: 
   useEffect(() => {
     const edited = lastSource.current !== source;
     lastSource.current = source;
-    const timer = setTimeout(() => void commands.widgetOptions(id, source ?? "", chosen).then(setPanel), edited ? EDIT_SETTLE_MS : 0);
-    return () => clearTimeout(timer);
+    return askLater(edited ? EDIT_SETTLE_MS : 0, () => commands.widgetOptions(id, source ?? "", chosen), setPanel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, source, chosenKey, secretsChosen]);
   return panel;

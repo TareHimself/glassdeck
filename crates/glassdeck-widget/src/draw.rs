@@ -396,13 +396,24 @@ enum Image {
 /// The start of a zstd frame, which a board's pictures are in
 const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
-/// A board's picture, unpacked.
+const ASTC_BLOCK_BYTES: usize = 16;
+
+/// A board's picture, unpacked. Its header is checked before its blocks are unpacked, since a few bytes of zstd can unpack to gigabytes.
 fn astc(bytes: &[u8], resource: &ResourceRef) -> Result<Image> {
-    let file = zstd::stream::decode_all(bytes).with_context(|| format!("unpacking {resource}"))?;
-    let image = glassdeck_astc::AstcImage::parse(&file).with_context(|| format!("reading {resource}"))?;
-    ensure!(image.block() == glassdeck_astc::Block::FOUR, "{resource} isn't in 4x4 ASTC blocks");
-    let (width, height) = image.size();
+    use std::io::Read;
+    let mut unpacked = zstd::stream::Decoder::new(bytes).with_context(|| format!("unpacking {resource}"))?;
+    let mut header = [0u8; glassdeck_astc::HEADER_BYTES];
+    unpacked.read_exact(&mut header).with_context(|| format!("unpacking {resource}"))?;
+    let header = glassdeck_astc::AstcHeader::parse(&header).with_context(|| format!("reading {resource}"))?;
+    ensure!(header.block == glassdeck_astc::Block::FOUR, "{resource} isn't in 4x4 ASTC blocks");
+    let (width, height) = (header.width, header.height);
     check_picture_size(width, height).with_context(|| format!("reading {resource}"))?;
+    let (across, down) = header.block.count(width, height);
+    let expected = across as usize * down as usize * ASTC_BLOCK_BYTES;
+    let mut blocks = Vec::new();
+    unpacked.take(expected as u64 + 1).read_to_end(&mut blocks).with_context(|| format!("unpacking {resource}"))?;
+    ensure!(blocks.len() <= expected, "{resource} has more after its {width}x{height} picture");
+    let image = glassdeck_astc::AstcImage::new(header.block, width, height, blocks).with_context(|| format!("reading {resource}"))?;
     Ok(Image::Astc { width, height, blocks: image.blocks().to_vec() })
 }
 
@@ -932,6 +943,36 @@ mod tests {
         assert!(format!("{:#}", picture_size(&not_astc).unwrap_err()).contains("not an .astc file"));
         assert!(format!("{:#}", picture_size(&ZSTD_MAGIC).unwrap_err()).contains("unpacking its header"));
         assert!(format!("{:#}", picture_size(b"GIF89a").unwrap_err()).contains("isn't a PNG"));
+    }
+
+    fn packed_astc(width: u32, height: u32, blocks_len: usize) -> Vec<u8> {
+        let mut file = glassdeck_astc::AstcImage::new(glassdeck_astc::Block::FOUR, 4, 4, vec![0; ASTC_BLOCK_BYTES]).unwrap().to_file();
+        file.truncate(glassdeck_astc::HEADER_BYTES);
+        file[7..10].copy_from_slice(&width.to_le_bytes()[..3]);
+        file[10..13].copy_from_slice(&height.to_le_bytes()[..3]);
+        file.resize(glassdeck_astc::HEADER_BYTES + blocks_len, 0);
+        zstd::bulk::compress(&file, 3).unwrap()
+    }
+
+    fn astc_problem(bytes: &[u8]) -> String {
+        let cover = ResourceRef::Live(glassdeck_luau::LiveName::parse("cover").unwrap());
+        match astc(bytes, &cover) {
+            Ok(_) => "it was read".into(),
+            Err(e) => format!("{e:#}"),
+        }
+    }
+
+    #[test]
+    fn a_boards_picture_is_checked_before_its_blocks_are_unpacked() {
+        assert_eq!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES)), "it was read");
+
+        let mut huge_then_damaged = packed_astc(60_000, 60_000, 0);
+        huge_then_damaged.extend_from_slice(&[0xff; 8]);
+        assert!(astc_problem(&huge_then_damaged).contains("60000x60000 is too big to draw"), "{}", astc_problem(&huge_then_damaged));
+
+        assert!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES + 1)).contains("has more after its 12x6 picture"));
+        assert!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES - 1)).contains("bytes, not 95"));
+        assert!(astc_problem(&packed_astc(12, 6, 0)).contains("bytes, not 0"));
     }
 
     #[test]

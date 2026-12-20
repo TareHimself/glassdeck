@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
 import { describeLibraryError } from "../library";
-import { chooseSecret, useSecrets } from "../secrets";
+import { useChooseSecret, useSecrets } from "../secrets";
 import { OptionControls } from "../components/OptionControls";
 import { Button, ButtonLink, Card, Inline, Text, Title } from "../ui";
 import { editorClass } from "../components/EditorParts";
@@ -32,6 +32,7 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const chosenKey = JSON.stringify(chosen);
   const secretsChosen = useSecrets((s) => s.chosen);
+  const secret = useChooseSecret(id);
   useEffect(() => {
     if (source.state !== "ready") return;
     let current = true;
@@ -47,12 +48,10 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
   if (panel.state === "failed") return <Text className={editorClass.failed}>{panel.reason}</Text>;
   if (panel.items.length === 0) return <NoOptions />;
   return (
-    <OptionControls
-      items={panel.items}
-      chosen={chosen}
-      onChange={(path, value) => onChange({ ...chosen, [path]: value })}
-      onSecret={(path, value) => void chooseSecret(id, path, value)}
-    />
+    <>
+      {secret.problem && <Text className={editorClass.failed}>{secret.problem}</Text>}
+      <OptionControls items={panel.items} chosen={chosen} onChange={(path, value) => onChange({ ...chosen, [path]: value })} onSecret={secret.choose} />
+    </>
   );
 }
 

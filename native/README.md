@@ -22,7 +22,7 @@ Recipes for the dependencies are in `recipes/`. Slang, luau-lsp and llvm-mingw c
 
 ## Where programs find them
 
-The `glassdeck` CLI and the desktop app use `GLASSDECK_NATIVE` when it's set. Otherwise they use `../native` from their own folder if that exists, which is how a dev build in `target/debug` finds `target/native`, or else their own folder.
+Dev builds of the `glassdeck` CLI and the desktop app use `GLASSDECK_NATIVE` when it's set. Release builds ignore it. Otherwise they use `../native` from their own folder if that exists, which is how a dev build in `target/debug` finds `target/native`, or else their own folder.
 
 ## Changing a wrapper
 
