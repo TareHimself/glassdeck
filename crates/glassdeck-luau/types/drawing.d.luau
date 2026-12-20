@@ -7,61 +7,61 @@ export type Length = number | string
 -- Where a box goes at the top level. The box's `pivot` point is put at `offset`, and both are (0, 0) by
 -- default. A pivot of 0 is the box's top-left, 1 its bottom-right and 0.5 its centre. Give one number for
 -- both directions, or a vector.
-export type Pinned = { offset: vector?, pivot: (number | vector)? }
+export type Pinned = { read offset: vector?, read pivot: (number | vector)? }
 
 -- A box's size at the top level, as a width and height, or one number for both. By default it's the
 -- whole widget or drawing area.
-export type Boxed = Pinned & { size: (number | vector)? }
+export type Boxed = Pinned & { read size: (number | vector)? }
 
 -- How an element is placed inside a row, column or stack.
 export type Placement = {
     -- The width, `"fit"` by default.
-    w: Length?,
+    read w: Length?,
     -- The height, `"fit"` by default.
-    h: Length?,
+    read h: Length?,
     -- Its share of the spare room along its row or column. It's 0 by default, so it keeps its size.
-    grow: number?,
+    read grow: number?,
     -- Set to `"absolute"` to take it out of the row or column and pin it by `left`, `top`, `right` and
     -- `bottom`.
-    position: "absolute"?,
+    read position: "absolute"?,
     -- Pixels from the container's left edge.
-    left: number?,
+    read left: number?,
     -- Pixels from the container's top edge.
-    top: number?,
+    read top: number?,
     -- Pixels from the container's right edge.
-    right: number?,
+    read right: number?,
     -- Pixels from the container's bottom edge.
-    bottom: number?,
+    read bottom: number?,
 }
 
 -- Options for `ui:text`. At the top level, text without a `size` takes the space it needs, with its pivot at
 -- `offset`. With a `size`, it fits in that box, placed by `align` and `overflow`.
 export type TextOptions = Placement & Pinned & {
     -- The box the text fits in, which `align` and `overflow` need. One number makes a square.
-    size: (number | vector)?,
+    read size: (number | vector)?,
     -- The text's size in pixels, 16 by default, or `"fill"` for the largest that fits the text's box.
-    font_size: (number | "fill")?,
+    read font_size: (number | "fill")?,
     -- The text's colour, white by default.
-    color: Color?,
+    read color: Color?,
     -- Where the text sits in its box, `"left"`, `"center"` or `"right"`.
-    align: ("left" | "center" | "right")?,
+    read align: ("left" | "center" | "right")?,
     -- What happens when the text doesn't fit. `"ellipsis"` (the default) cuts it with "…". `"shrink"`
     -- scales it down, as far as `min_font_size`. `"wrap"` breaks it onto more lines, at most `lines` or
     -- as many as fit. `"scroll"` pans it back and forth. `"clip"` cuts it off.
-    overflow: ("ellipsis" | "shrink" | "wrap" | "scroll" | "clip")?,
+    read overflow: ("ellipsis" | "shrink" | "wrap" | "scroll" | "clip")?,
     -- With `"shrink"`, the smallest the text gets. Below that, it's cut with "…". There's no limit by
     -- default.
-    min_font_size: number?,
+    read min_font_size: number?,
     -- With `"wrap"`, the most lines it takes. By default, as many as fit.
-    lines: number?,
+    read lines: number?,
     -- The line height, as a multiple of `font_size`, 1.2 by default.
-    line_height: number?,
+    read line_height: number?,
     -- With `"scroll"`, how fast it pans in pixels per second, 30 by default.
-    speed: number?,
+    read speed: number?,
     -- With `"scroll"`, how many seconds it waits at each end, 1.5 by default.
-    pause: number?,
+    read pause: number?,
     -- A `.ttf` or `.otf` font from `script.resources`. Without one, the text uses the built-in font.
-    font: Resource?,
+    read font: Resource?,
 }
 
 -- A colour or a gradient, to fill a shape with.
@@ -69,20 +69,20 @@ export type Paint = Color | Gradient
 
 -- A soft shadow under the box. By default it's half-transparent black, with 8 pixels of blur and no
 -- offset.
-export type Shadow = { color: Color?, blur: number?, offset: vector? }
+export type Shadow = { read color: Color?, read blur: number?, read offset: vector? }
 
 -- Options for `ui:rect`. With no `fill`, `stroke` or `shadow`, the box is filled white.
 export type RectOptions = Placement & Boxed & {
     -- What fills the box.
-    fill: Paint?,
+    read fill: Paint?,
     -- A soft shadow under the box.
-    shadow: Shadow?,
+    read shadow: Shadow?,
     -- The outline's colour, none by default.
-    stroke: Color?,
+    read stroke: Color?,
     -- The outline's width in pixels, 2 by default.
-    stroke_width: number?,
+    read stroke_width: number?,
     -- Rounds the corners by this many pixels, 0 by default.
-    radius: number?,
+    read radius: number?,
 }
 
 -- How a picture is scaled. `"linear"`, the default, blends pixels, and `"nearest"` keeps them hard. `"pixel"`
@@ -91,59 +91,59 @@ export type Filter = "linear" | "nearest" | "pixel"
 
 -- Options for `ui:image`. `filter` is for PNGs and sprites. `tint` multiplies each pixel's colour, so a
 -- white icon comes out in the tint's colour and a translucent tint fades the picture.
-export type ImageOptions = Placement & Boxed & { radius: number?, filter: Filter?, tint: Color? }
+export type ImageOptions = Placement & Boxed & { read radius: number?, read filter: Filter?, read tint: Color? }
 
 -- Options for `ui:sprite`. For a sprite from `sprite.auto`, `time` is how many seconds into the
 -- animation it is, and the animation loops. `ui:sprite` redraws when that frame ends. For one from
 -- `sprite.manual`, `frame` is which frame to draw, counting from 1. It wraps, so a counter that keeps
 -- going up loops.
-export type SpriteOptions = ImageOptions & { time: number?, frame: number? }
+export type SpriteOptions = ImageOptions & { read time: number?, read frame: number? }
 
 -- Options for `ui:bar`. `color` is the filled part's colour, white by default. The track behind it is
 -- a faint copy of that colour.
-export type BarOptions = Placement & Boxed & { color: Color? }
+export type BarOptions = Placement & Boxed & { read color: Color? }
 
 -- Options for `ui:graph`. `color` is the line's colour, white by default, and `fill` colours the area
 -- under it. `min` and `max` are the values at the bottom and top, and default to the lowest and highest
 -- values.
-export type GraphOptions = Placement & Boxed & { color: Color?, fill: Color?, min: number?, max: number? }
+export type GraphOptions = Placement & Boxed & { read color: Color?, read fill: Color?, read min: number?, read max: number? }
 
 -- The options of `ui:row`, `ui:column` and `ui:stack`. `ui:group` takes them too, along with its own.
 export type ContainerOptions = Placement & Pinned & {
     -- At the top level, `"fit"` makes it as big as its contents. By default it's the whole widget or
     -- drawing area.
-    size: (number | vector | "fit")?,
+    read size: (number | vector | "fit")?,
     -- Pixels between children, 0 by default.
-    gap: number?,
+    read gap: number?,
     -- Space inside the container's edges, as one number for every side, or each side on its own.
-    padding: (number | { top: number?, right: number?, bottom: number?, left: number? })?,
+    read padding: (number | { read top: number?, read right: number?, read bottom: number?, read left: number? })?,
     -- How children line up across the container.
-    align: ("start" | "center" | "end" | "stretch")?,
+    read align: ("start" | "center" | "end" | "stretch")?,
     -- How children spread out along the container.
-    justify: ("start" | "center" | "end" | "between" | "around" | "evenly")?,
+    read justify: ("start" | "center" | "end" | "between" | "around" | "evenly")?,
     -- A background behind the children, none by default.
-    fill: Paint?,
+    read fill: Paint?,
     -- A soft shadow under the container.
-    shadow: Shadow?,
+    read shadow: Shadow?,
     -- The outline's colour, none by default.
-    stroke: Color?,
+    read stroke: Color?,
     -- The outline's width in pixels, 2 by default.
-    stroke_width: number?,
+    read stroke_width: number?,
     -- Rounds the corners by this many pixels, 0 by default.
-    radius: number?,
+    read radius: number?,
 }
 
 -- Options for `ui:group`, which apply to everything drawn in the group as one layer. `alpha` goes from 0 to
 -- 1. `rotate`, in degrees clockwise, and `scale` both work around the group's centre. `clip` keeps only
 -- what's inside its box.
-export type GroupOptions = ContainerOptions & { alpha: number?, rotate: number?, scale: number?, clip: boolean? }
+export type GroupOptions = ContainerOptions & { read alpha: number?, read rotate: number?, read scale: number?, read clip: boolean? }
 
 -- What `ui:box` passes to its `draw` function.
-export type Box = { size: vector }
+export type Box = { read size: vector }
 
 -- Options for `ui:arc`. `width` is the arc's thickness in pixels, 6 by default. `color` is white by
 -- default.
-export type ArcOptions = { width: number?, color: Color? }
+export type ArcOptions = { read width: number?, read color: Color? }
 
 -- A shape to draw with `ui:path`, built once. Each call adds to it and returns it, so calls chain.
 -- Points are vectors. Angles are degrees clockwise from 12 o'clock, as `ui:arc` takes them.
@@ -214,14 +214,14 @@ declare sprite: {
 -- Options for `ui:path`, which can have a fill, a stroke or both. Strokes have round joins and caps.
 export type PathOptions = Placement & Boxed & {
     -- What fills the shape, by the nonzero rule.
-    fill: Paint?,
+    read fill: Paint?,
     -- The outline's colour.
-    stroke: Color?,
+    read stroke: Color?,
     -- The outline's width in pixels, 1 by default.
-    stroke_width: number?,
+    read stroke_width: number?,
     -- The part of the path's own coordinates that's fitted to its box. Without one, the path's
     -- coordinates are the box's own pixels.
-    viewbox: { offset: vector?, size: number | vector }?,
+    read viewbox: { read offset: vector?, read size: number | vector }?,
 }
 
 -- What widgets and key effects draw with. It's the `ui` passed to the `script.on_draw` and

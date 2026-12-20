@@ -521,7 +521,7 @@ mod tests {
             definitions::COLOR,
             definitions::SHARED,
             definitions::COMMON,
-            definitions::DRAWING,
+            &definitions::without_read(definitions::DRAWING),
             definitions::KEYBOARD,
             definitions::KEYS,
             definitions::WIDGET,
