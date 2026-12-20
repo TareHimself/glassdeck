@@ -1,4 +1,4 @@
-import { BUILT_IN_BACKGROUND, type BackgroundSummary, type EffectSummary, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
+import { BUILT_IN_BACKGROUND, type BackgroundSummary, type EffectSummary, type KeySetSummary, type LayerItem, type Placed, type SetKey, type Value, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
 
 export const WIDGETS: WidgetSummary[] = [
   { id: "widget.local.user.clock", title: "Clock", version: "1.0.0", sizing: { kind: "range", size: { w: 320, h: 160 }, min: { w: 160, h: 80 }, max: { w: 640, h: 248 } }, has_options: true, runs_on_host: false, preview: null, older_api: null },
@@ -47,6 +47,7 @@ export const THEME: Theme = {
   stream: null,
   widgets: [{ package: "widget.local.user.clock", x: 8, y: 21, w: 320, h: 160, options: {} }],
   effect: { package: "effect.local.user.sparkle", options: {} },
+  stacks: { base: [{ layer: "music", priority: "high", controlled: false }, { layer: "desk", priority: "normal", controlled: false }], fn: [{ layer: "fn-tools", priority: "normal", controlled: false }] },
 };
 
 export const STATUS: Status = {
@@ -99,6 +100,16 @@ export const NOW_PLAYING_RESOURCES: { half: "keyboard" | "host"; path: string; t
   { half: "host", path: "codes.json", text: "{}" },
 ];
 
+const icon = (path: string) => svg(`<path d="${path}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`);
+
+/** The OBS key set's pictures, white so a tint shows. */
+export const OBS_RESOURCES: { half: "keyboard" | "host"; path: string; text: string }[] = [
+  { half: "keyboard", path: "icons/replay.svg", text: icon("M14 32a18 18 0 1 0 6-13.4M14 10v10h10") },
+  { half: "keyboard", path: "icons/camera.svg", text: icon("M10 22h10l4-6h16l4 6h10v26H10zM32 42a8 8 0 1 0 0-16 8 8 0 0 0 0 16") },
+  { half: "keyboard", path: "icons/star.svg", text: icon("M32 10l6.5 13.5 14.5 2-10.5 10 2.5 14.5L32 43l-13 7 2.5-14.5-10.5-10 14.5-2z") },
+  { half: "keyboard", path: "icons/mic.svg", text: icon("M24 14a8 8 0 0 1 16 0v14a8 8 0 0 1-16 0zM16 28a16 16 0 0 0 32 0M32 44v10") },
+];
+
 /** Pomodoro is broken in the mock: it fails as soon as it draws. */
 export const POMODORO_KEYBOARD = `script.on_draw(function(ui: Ui)
     ui:text(nil.label)
@@ -141,7 +152,7 @@ option("speed", "Speed", field.range(1, 0.25, 2))
 export const CANVAS_FILES: SourceFile[] = [
   { name: "canvas.slang", text: CANVAS_SLANG },
   { name: "keyboard.luau", text: "" },
-  { name: "options.luau", text: "" },
+  { name: "config.luau", text: "" },
   { name: "host.luau", text: "" },
   { name: "bridge.luau", text: "" },
 ];
@@ -185,4 +196,157 @@ const KEYS = ansiKeys();
 const WIDGET_AREA_GAP_ABOVE_KEYS = 80;
 
 /** As glassdeck-layout gives it: the widget area spans the panel from its top to Keyglass's divide above the keys. */
-export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, widget_area: { x: 0, y: 0, w: 1920, h: (KEYS[0]?.y ?? 0) - WIDGET_AREA_GAP_ABOVE_KEYS } };
+/** Each key's slot name, as `key_layers::slot_names` gives them for the default keymap: the Fn keys have none. */
+const SLOTS: (string | null)[] = ["KC_ESCAPE", "KC_F1", "KC_F2", "KC_F3", "KC_F4", "KC_F5", "KC_F6", "KC_F7", "KC_F8", "KC_F9", "KC_F10", "KC_F11", "KC_F12", "KC_PRINT_SCREEN", "KC_INSERT", "KC_DELETE", "KC_GRAVE", "KC_1", "KC_2", "KC_3", "KC_4", "KC_5", "KC_6", "KC_7", "KC_8", "KC_9", "KC_0", "KC_MINUS", "KC_EQUAL", "KC_BACKSPACE", "KC_HOME", "KC_TAB", "KC_Q", "KC_W", "KC_E", "KC_R", "KC_T", "KC_Y", "KC_U", "KC_I", "KC_O", "KC_P", "KC_LEFT_BRACKET", "KC_RIGHT_BRACKET", "KC_BACKSLASH", "KC_END", "KC_CAPS_LOCK", "KC_A", "KC_S", "KC_D", "KC_F", "KC_G", "KC_H", "KC_J", "KC_K", "KC_L", "KC_SEMICOLON", "KC_QUOTE", "KC_ENTER", "KC_PAGE_UP", "KC_LEFT_SHIFT", "KC_Z", "KC_X", "KC_C", "KC_V", "KC_B", "KC_N", "KC_M", "KC_COMMA", "KC_DOT", "KC_SLASH", "KC_RIGHT_SHIFT", "KC_UP", "KC_PAGE_DOWN", "KC_LEFT_CTRL", null, "KC_LEFT_GUI", "KC_LEFT_ALT", "KC_SPACE", "KC_RIGHT_ALT", null, "KC_RIGHT_CTRL", "KC_LEFT", "KC_DOWN", "KC_RIGHT"];
+
+export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, slots: SLOTS, widget_area: { x: 0, y: 0, w: 1920, h: (KEYS[0]?.y ?? 0) - WIDGET_AREA_GAP_ABOVE_KEYS } };
+
+const SET_KEYS = (keys: [string, string, boolean][]): SetKey[] => keys.map(([id, title, prevents_default]) => ({ id, title, prevents_default, design: null }));
+const DESIGNED = (id: string, title: string, look: string, tint: string | null = null): SetKey => ({ id, title, prevents_default: false, design: { look, tint } });
+
+const SAMPLE_SET = (name: string, title: string, keys: [string, string][]): KeySetSummary => ({ id: `key_set.local.user.${name}`, title, version: "1.0.0", problem: null, keys: SET_KEYS(keys.map(([id, title]) => [id, title, true])) });
+
+/** The library's sets, as `list_key_sets` sends them. Media and Shortcuts are the samples in content/key-sets. */
+export const KEY_SETS: KeySetSummary[] = [
+  SAMPLE_SET("media", "Media", [["mute", "Mute"], ["next", "Next"], ["play", "Play"], ["prev", "Previous"], ["vol_down", "Volume down"], ["vol_up", "Volume up"]]),
+  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", problem: null, keys: [...SET_KEYS([["record", "Record", true], ["live", "Go live", true], ["mute", "Mute mic", false], ["scene", "Scene", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
+  SAMPLE_SET("shortcuts", "Shortcuts", [["blank", "Blank"], ["bright", "Bright"], ["dim", "Dim"], ["lock", "Lock"], ["sleep", "Sleep"]]),
+  { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
+];
+
+const MEDIA = "key_set.local.user.media";
+const SHORTCUTS = "key_set.local.user.shortcuts";
+
+const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });
+
+export const LAYERS: LayerItem[] = [
+  { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { KC_F5: placed(MEDIA, "prev"), KC_F6: placed(MEDIA, "play"), KC_F7: placed(SHORTCUTS, "lock"), KC_F11: placed(MEDIA, "vol_down"), KC_F12: placed(MEDIA, "vol_up") } } },
+  { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { KC_F7: placed("key_set.local.user.spotify", "prev"), KC_F8: placed("key_set.local.user.spotify", "play"), KC_F9: placed("key_set.local.user.spotify", "next") } } },
+  { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": { accent: "#6aa8ffff" } }, slots: { KC_F1: placed("key_set.local.user.obs", "record"), KC_F2: placed("key_set.local.user.obs", "scene", { number: 1 }), KC_F3: placed("key_set.local.user.obs", "scene", { number: 2, picture: false }), KC_F4: placed("key_set.local.user.obs", "replay") } } },
+  { id: "fn-tools", layer: { name: "Fn tools", sets: { [SHORTCUTS]: {} }, slots: { KC_F1: placed(SHORTCUTS, "dim"), KC_F2: placed(SHORTCUTS, "bright"), KC_DELETE: placed(SHORTCUTS, "sleep") } } },
+];
+
+export const KEY_SET_FILES: SourceFile[] = [
+  {
+    name: "config.luau",
+    text: `-- The scripted keys this set has, and the options a layer sets for them.
+
+-- The set's options, read with script.on_options.
+option("accent", "Current scene outline", field.color(color.hex("#6aa8ff")))
+
+key("record", "Record", { prevents_default = true })
+
+key("live", "Go live", { prevents_default = true })
+
+key("mute", "Mute mic")
+
+key("scene", "Scene", { prevents_default = true }, function()
+    -- Options for one placed Scene key.
+    option("number", "Scene", field.number(1):min(1):max(12))
+    option("picture", "Show the scene's picture", field.toggle(true))
+end)
+`,
+  },
+  {
+    name: "keyboard.luau",
+    text: `-- OBS hotkeys: Record is F13, Go live F14, scenes Ctrl+F1 to Ctrl+F12.
+local recording_since: number? = nil
+local live = false
+local muted = false
+local scene = 1
+local accent = color.hex("#6aa8ff")
+
+script.on_options(function(options: Current)
+    accent = options.accent
+    script.redraw()
+end)
+
+script.every(1, script.redraw)
+
+local record_key = script.keys.record
+local live_key = script.keys.live
+local mute_key = script.keys.mute
+local scene_key = script.keys.scene
+
+record_key.on_pressed(function(key: Key)
+    recording_since = if recording_since then nil else os.time()
+    script.send("KC_F13")
+    script.redraw()
+end)
+
+record_key.on_draw(function(key: Key, ui: Ui)
+    local since = recording_since
+    local dot = if since then color.hex("#ff4d4d") else color.hex("#4a5160")
+    ui:path(path.circle(ui.size * vector.create(0.5, 0.38), ui.size.y * 0.16), { fill = dot })
+    local label = if since then os.date("!%M:%S", os.time() - since) else "REC"
+    ui:text(label, { offset = ui.size * vector.create(0, 0.62), size = ui.size * vector.create(1, 0.25), font_size = ui.size.y * 0.2, align = "center" })
+end)
+
+live_key.on_pressed(function(key: Key)
+    live = not live
+    script.send("KC_F14")
+    script.redraw()
+end)
+
+live_key.on_draw(function(key: Key, ui: Ui)
+    if live then ui:rect({ fill = color.hex("#c4283a") }) end
+    local ink = if live then color.hex("#ffffff") else color.hex("#5b6270")
+    ui:text("LIVE", { size = ui.size, font_size = ui.size.y * 0.34, align = "center", color = ink })
+end)
+
+mute_key.on_pressed(function(key: Key)
+    muted = not muted
+    script.redraw()
+end)
+
+mute_key.on_draw(function(key: Key, ui: Ui)
+    local icon = if muted then script.resources.icons.mic_off else script.resources.icons.mic
+    ui:image(icon, { size = ui.size * 0.46 })
+end)
+
+scene_key.on_pressed(function(key: SceneKey)
+    scene = key.options.number
+    script.hold("KC_LEFT_CTRL")
+    script.send(\`KC_F{scene}\`)
+    script.release("KC_LEFT_CTRL")
+    script.redraw()
+end)
+
+scene_key.on_draw(function(key: SceneKey, ui: Ui)
+    local n = key.options.number
+    if key.options.picture then
+        ui:image((script.resources.scenes :: any)[\`scene_{n}\`], { size = ui.size })
+    end
+    ui:text(\`{n}\`, { size = ui.size, font_size = ui.size.y * 0.34, align = "center" })
+    if scene == n then
+        ui:rect({ stroke = accent, stroke_width = 2, radius = 6 })
+    end
+end)
+`,
+  },
+];
+
+export const CONTROLLER_FILES: SourceFile[] = [
+  {
+    name: "keyboard.luau",
+    text: `-- The app each Controlled layer is for, by the layer's name, such as { Music = "Spotify" }.
+local apps: { [string]: string } = {}
+
+bridge.on_focus(function(app: string?)
+    for layer, wanted in apps do
+        layers.controlled[layer]:set_active(app == wanted)
+    end
+end)
+`,
+  },
+  {
+    name: "host.luau",
+    text: `keyboard.bridge.focus(system.focused_app())
+
+script.on_focused_app(function(app: string?)
+    keyboard.bridge.focus(app)
+end)
+`,
+  },
+  { name: "bridge.luau", text: "export type focus = KeyboardState<string?>\n" },
+];

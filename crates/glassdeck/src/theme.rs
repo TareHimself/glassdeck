@@ -1,5 +1,5 @@
 //! The CLI's edits to the active theme: read it from glassdeckd, change one thing, and put it back.
-//! Options run the package's own `options.luau` here, as the app does.
+//! Options run the package's own `config.luau` here, as the app does.
 
 use std::path::{Path, PathBuf};
 
@@ -69,7 +69,7 @@ pub fn set_background(choice: &str) -> Result<()> {
             theme.background = glassdeck_api::ThemeBackground { package: package.to_string(), options: Map::new(), runs_on: glassdeck_api::RunsOn::Keyboard };
         }
     }
-    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone() })?;
+    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone(), layers: BTreeMap::new() })?;
     let state = match applied.stream {
         None => "",
         Some(ShowState::Shown) => " (covering the background)",
@@ -105,7 +105,7 @@ pub fn set_effect(choice: &str) -> Result<()> {
         }
     };
     theme.effect = package.map(|package| glassdeck_api::ThemeEffect { package: package.to_string(), options: Map::new() });
-    let _: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone() })?;
+    let _: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone(), layers: BTreeMap::new() })?;
     println!("Key effect: {}", theme.effect.as_ref().map_or(NO_EFFECT, |effect| effect.package.as_str()));
     Ok(())
 }
@@ -227,7 +227,7 @@ pub fn set_option(widget: Option<usize>, path: &str, typed: Option<&str>) -> Res
         None => theme.background.options = stored,
         Some(index) => theme.widgets[index].options = stored,
     }
-    client::put::<ThemeApplied>("/theme", &ThemePush { theme, packages: BTreeMap::new() })?;
+    client::put::<ThemeApplied>("/theme", &ThemePush { theme, packages: BTreeMap::new(), layers: BTreeMap::new() })?;
     let shown = value.unwrap_or_else(|| option.kind.default_value()).to_json();
     println!("{} {path} = {shown}", owner.label);
     Ok(())
@@ -290,7 +290,9 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
     let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let theme: Theme = serde_json::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
     let effect = theme.effect.as_ref().map(|effect| &effect.package);
-    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package)).chain(effect);
+    let layers = library_layers(&theme, library)?;
+    let key_sets = layer_key_sets(&layers)?;
+    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package)).chain(effect).chain(&key_sets).chain(&theme.stacks.controller);
     let mut boards = Boards::new()?;
     for id in ids {
         let id = QualifiedId::parse(id)?;
@@ -300,9 +302,33 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
             anyhow::ensure!(holds == id, "{} holds {holds}, not {id}", path.display());
         }
     }
-    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme, packages: boards.packages.clone() })?;
+    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme, packages: boards.packages.clone(), layers })?;
     println!("Pushed {}{}", file.display(), if applied.stream.is_some() { ", with its stream" } else { "" });
     Ok(())
+}
+
+/// The `.layer.json` of each layer the stacks use that `library` has; glassdeckd keeps the rest.
+fn library_layers(theme: &Theme, library: &Path) -> Result<BTreeMap<String, String>> {
+    let folder = library.join(glassdeck_key_layers::doc::LAYERS_FOLDER);
+    let mut layers = BTreeMap::new();
+    for entry in theme.stacks.base.iter().chain(&theme.stacks.fn_) {
+        let path = folder.join(glassdeck_key_layers::doc::layer_file_name(&entry.layer)?);
+        if path.is_file() {
+            layers.insert(entry.layer.clone(), absolute(&path)?);
+        }
+    }
+    Ok(layers)
+}
+
+/// The key set packages the layers use.
+fn layer_key_sets(layers: &BTreeMap<String, String>) -> Result<Vec<String>> {
+    let mut sets = std::collections::BTreeSet::new();
+    for path in layers.values() {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+        let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).with_context(|| format!("parsing {path}"))?;
+        sets.extend(layer.sets.into_keys());
+    }
+    Ok(sets.into_iter().collect())
 }
 
 fn absolute(path: &Path) -> Result<String> {

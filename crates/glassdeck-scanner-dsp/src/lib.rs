@@ -30,6 +30,7 @@ pub mod rest;
 pub mod rest_session;
 mod row_condition;
 pub mod scanner;
+pub mod sent;
 pub mod thermal;
 
 pub use row_condition::condition_row_q4;

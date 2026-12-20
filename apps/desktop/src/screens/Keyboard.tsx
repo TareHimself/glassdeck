@@ -1,111 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Surface, Text } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
-import styles from "./Keyboard.module.css";
+import { FactList, NewIcon, Notice, Row, RowGroup, RowHint, Step } from "../components/RowGroup";
 
 const ZADIG_URL = "https://zadig.akeo.ie";
-
-function StepIcon({ state }: { state: RowState }) {
-  switch (state) {
-    case "done":
-      return (
-        <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-          <circle cx="11" cy="11" r="10" fill="#173826" />
-          <path d="M6.5 11.2l3 3 6-6.4" stroke="#3ecf8e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "running":
-      return (
-        <svg className={styles.spin} width="20" height="20" viewBox="0 0 20 20" fill="none">
-          <circle cx="10" cy="10" r="8" stroke="#2f3643" strokeWidth="2.4" />
-          <path d="M10 2a8 8 0 0 1 8 8" stroke="#6aa8ff" strokeWidth="2.4" strokeLinecap="round" />
-        </svg>
-      );
-    case "waiting":
-    case "failed":
-      return (
-        <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-          <circle cx="11" cy="11" r="10" fill={state === "waiting" ? "#3a2c12" : "#3a1616"} />
-          <path d="M11 6.5v6M11 15.5v.2" stroke={state === "waiting" ? "#f5b84b" : "#ff8a7a"} strokeWidth="2.2" strokeLinecap="round" />
-        </svg>
-      );
-    case "pending":
-      return (
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-          <circle cx="10" cy="10" r="8" stroke="#2f3643" strokeWidth="2" />
-        </svg>
-      );
-  }
-}
-
-function NewIcon() {
-  return (
-    <span className={styles.newIcon} aria-hidden="true">
-      <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-        <path d="M9 14.5v-11M4.5 8L9 3.5 13.5 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </span>
-  );
-}
-
-function Step({ title, state, detail, amount, percent, children }: { title: string; state: RowState; detail: string | null; amount?: string; percent?: number; children?: ReactNode }) {
-  return (
-    <div className={styles.step}>
-      <div className={styles.stepLine}>
-        <span className={styles.icon} aria-hidden="true">
-          <StepIcon state={state} />
-        </span>
-        <div className={styles.grow}>
-          <div className={styles.name}>{title}</div>
-          {detail && <div className={styles.detail}>{detail}</div>}
-        </div>
-        {amount && <span className={styles.amount}>{amount}</span>}
-      </div>
-      {percent !== undefined && (
-        <div className={styles.bar} role="progressbar" aria-label={title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-          <div className={styles.barFill} style={{ width: `${percent}%` }} />
-        </div>
-      )}
-      {children}
-    </div>
-  );
-}
-
-/** A labelled group of rows. */
-function Group({ name, highlight, children, after }: { name: string; highlight?: boolean; children: ReactNode; after?: ReactNode }) {
-  return (
-    <section aria-label={name} className={styles.section}>
-      <h2 className={styles.label}>{name}</h2>
-      <div className={styles.group} data-highlight={highlight || undefined}>
-        {children}
-      </div>
-      {after}
-    </section>
-  );
-}
-
-function Row({ name, icon, detail, problem, light, children }: { name: string; icon?: ReactNode; detail?: ReactNode; problem?: boolean; light?: boolean; children?: ReactNode }) {
-  return (
-    <div className={styles.row}>
-      {icon}
-      <div className={styles.grow}>
-        <div className={styles.name} data-light={light || undefined}>
-          {name}
-        </div>
-        {detail && (
-          <div role="status" className={styles.detail} data-problem={problem || undefined}>
-            {detail}
-          </div>
-        )}
-      </div>
-      {children && <div className={styles.actions}>{children}</div>}
-    </div>
-  );
-}
 
 type FluxKeyboard = Extract<KeyboardInfo, { software: "flux" }>;
 type GlassdeckKeyboard = Extract<KeyboardInfo, { software: "glassdeck" }>;
@@ -152,24 +54,24 @@ function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: FluxKeyboard
 /** Installing WinUSB on the RP2040's boot ROM with Zadig, which reading or restarting it needs. */
 function DriverSteps({ need, onTryAgain }: { need: string; onTryAgain: () => void }) {
   return (
-    <div className={styles.needsYou}>
-      <div className={styles.name}>{need}</div>
-      <ol className={styles.todo}>
+    <Notice>
+      <Text weight="semibold">{need}</Text>
+      <ol className="m-0 flex flex-col gap-xs pl-xl text-soft-ink">
         <li>Open Zadig and turn on Options › List All Devices</li>
         <li>
           Pick <strong>RP2 Boot (Interface 1)</strong>, driver <strong>WinUSB</strong>, then Install Driver
         </li>
         <li>Come back here</li>
       </ol>
-      <div className={styles.actions}>
-        <button type="button" className={styles.retry} onClick={onTryAgain}>
+      <Inline gap="sm" wrap>
+        <Button size="sm" variant="attention" onClick={onTryAgain}>
           Try again
-        </button>
-        <a className={styles.zadig} href={ZADIG_URL} target="_blank" rel="noreferrer">
+        </Button>
+        <ButtonAnchor size="sm" variant="warnOutline" href={ZADIG_URL}>
           Get Zadig
-        </a>
-      </div>
-    </div>
+        </ButtonAnchor>
+      </Inline>
+    </Notice>
   );
 }
 
@@ -177,7 +79,7 @@ function LastCrash({ crash, dismissable }: { crash: Crash; dismissable: boolean 
   return (
     <Row light name="Last crash" detail={crash.what}>
       {dismissable && (
-        <Button className={styles.small} onClick={() => dismissCrash(crash.id)}>
+        <Button size="sm" onClick={() => dismissCrash(crash.id)}>
           Dismiss
         </Button>
       )}
@@ -195,9 +97,9 @@ function KeyScanner({ scanner }: { scanner: Scanner }) {
     const crash = shownCrash(scanner.last_crash, dismissed);
     return (
       crash && (
-        <Group name="Key scanner">
+        <RowGroup name="Key scanner">
           <LastCrash crash={crash} dismissable />
-        </Group>
+        </RowGroup>
       )
     );
   }
@@ -210,7 +112,7 @@ function KeyScanner({ scanner }: { scanner: Scanner }) {
   const stopped = read.state === "stopped";
   const crash = stopped ? read.last_crash : read.state === "waiting" ? shownCrash(read.last_crash, dismissed) : null;
   return (
-    <Group
+    <RowGroup
       name="Key scanner"
       after={
         <>
@@ -225,14 +127,14 @@ function KeyScanner({ scanner }: { scanner: Scanner }) {
         problem={!restarting}
       >
         {read.state !== "driver_missing" && (
-          <Button variant="primary" className={styles.action} disabled={restarting} onClick={() => void restart()}>
+          <Button variant="primary" size="compact" disabled={restarting} onClick={() => void restart()}>
             Restart key scanner
           </Button>
         )}
       </Row>
       {read.state === "driver_missing" && <DriverSteps need="Windows needs a driver to restart the key scanner" onTryAgain={() => void refreshKeyboard()} />}
       {crash && <LastCrash crash={crash} dismissable={!stopped} />}
-    </Group>
+    </RowGroup>
   );
 }
 
@@ -264,16 +166,9 @@ function Details({ keyboard }: { keyboard: FluxKeyboard | GlassdeckKeyboard }) {
   facts.push(["Key scanner firmware", scannerFirmware(scanner)]);
   if (computer) facts.push(["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
   return (
-    <Group name="Details">
-      <dl className={styles.facts}>
-        {facts.map(([name, value]) => (
-          <div key={name} className={styles.fact}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </Group>
+    <RowGroup name="Details">
+      <FactList facts={facts} />
+    </RowGroup>
   );
 }
 
@@ -293,11 +188,11 @@ function Backups({ children }: { children?: ReactNode }) {
     setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
   };
   return (
-    <Group
+    <RowGroup
       name="Backups"
       after={
         <>
-          {backups.length > 0 && <div className={styles.hint}>Keep a copy off this PC. The factory calibration can't be made again.</div>}
+          {backups.length > 0 && <RowHint>Keep a copy off this PC. The factory calibration can't be made again.</RowHint>}
           {store.backupsError && <Problem>{store.backupsError}</Problem>}
           {problem && <Problem>{problem}</Problem>}
         </>
@@ -311,23 +206,23 @@ function Backups({ children }: { children?: ReactNode }) {
           name={`${backupDate(b)}, ${backupTime(b)}`}
           detail={[`Flux firmware ${b.firmware}`, b.display && `display ${b.display}`, `${Math.round(b.bytes / MB)} MB`].filter(Boolean).join(", ")}
         >
-          <Button className={styles.small} onClick={() => void act(commands.revealBackup(b.file))}>
+          <Button size="sm" onClick={() => void act(commands.revealBackup(b.file))}>
             Show in folder
           </Button>
-          <Button className={styles.small} onClick={() => void act(commands.exportBackup(b.file))}>
+          <Button size="sm" onClick={() => void act(commands.exportBackup(b.file))}>
             Export
           </Button>
         </Row>
       ))}
       <Row light name="Import a backup">
-        <Button className={styles.small} disabled={importing} onClick={() => void bring(false)}>
+        <Button size="sm" disabled={importing} onClick={() => void bring(false)}>
           Import zip
         </Button>
-        <Button className={styles.small} disabled={importing} onClick={() => void bring(true)}>
+        <Button size="sm" disabled={importing} onClick={() => void bring(true)}>
           Import folder
         </Button>
       </Row>
-    </Group>
+    </RowGroup>
   );
 }
 
@@ -344,26 +239,30 @@ function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
   };
   return (
     <>
-      <Group name="Software" after={installProblem && <Problem>{installProblem}</Problem>}>
+      <RowGroup name="Software" after={installProblem && <Problem>{installProblem}</Problem>}>
         <Row name="Glassdeck" detail={done ? "Ready to install" : "Back up first"}>
-          <Button variant="primary" className={styles.action} disabled={!done || run.state === "running"} onClick={() => void install()}>
+          <Button variant="primary" size="compact" disabled={!done || run.state === "running"} onClick={() => void install()}>
             Install Glassdeck
           </Button>
         </Row>
-      </Group>
+      </RowGroup>
       <Details keyboard={keyboard} />
       <Backups>
         <Row name="Back up this keyboard" detail={backingUp(run) ? "Backing up…" : done ? "Backed up" : "None yet"}>
           {!backingUp(run) && !done && (
-            <Button variant="primary" className={styles.action} disabled={!folder} onClick={() => void startBackup()}>
+            <Button variant="primary" size="compact" disabled={!folder} onClick={() => void startBackup()}>
               Back up
             </Button>
           )}
         </Row>
         {!done && <CurrentBackupStep run={run} keyboard={keyboard} />}
         {run.state === "failed" && run.current === null && <Problem>{run.reason}</Problem>}
-        <Row light name="Save backups to" detail={<span className={styles.path}>{folder}</span>}>
-          <Button className={styles.small} onClick={() => void change()} disabled={run.state === "running"}>
+        <Row light name="Save backups to" detail={
+            <Text as="span" mono size="xs">
+              {folder}
+            </Text>
+          }>
+          <Button size="sm" onClick={() => void change()} disabled={run.state === "running"}>
             Change
           </Button>
         </Row>
@@ -386,48 +285,48 @@ function Software({ keyboard }: { keyboard: GlassdeckKeyboard }) {
     void startUpdate(accepted);
   };
   return (
-    <Group name="Software" highlight={change !== null}>
+    <RowGroup name="Software" highlight={change !== null}>
       <Row name={view.name} icon={change && <NewIcon />} detail={view.status} problem={view.problem}>
         {change && asking && (
           <>
-            <Button className={styles.action} onClick={() => setConfirming(null)}>
+            <Button size="compact" onClick={() => setConfirming(null)}>
               Cancel
             </Button>
-            <Button variant="primary" className={styles.action} onClick={() => start(change)}>
+            <Button variant="primary" size="compact" onClick={() => start(change)}>
               Update now
             </Button>
           </>
         )}
         {change && !asking && (
-          <Button variant="primary" className={styles.action} onClick={() => (warnings.length > 0 ? setConfirming(change) : start(change))}>
+          <Button variant="primary" size="compact" onClick={() => (warnings.length > 0 ? setConfirming(change) : start(change))}>
             Update
           </Button>
         )}
         {view.action?.kind === "update_off" && (
-          <Button className={styles.action} disabled>
+          <Button size="compact" disabled>
             Update
           </Button>
         )}
         {view.action?.kind === "try_again" && (
-          <Button variant="primary" className={styles.action} onClick={() => void tryAgain()}>
+          <Button variant="primary" size="compact" onClick={() => void tryAgain()}>
             Try again
           </Button>
         )}
         {view.action?.kind === "check_again" && (
-          <Button variant="primary" className={styles.action} onClick={() => void checkAgain()}>
+          <Button variant="primary" size="compact" onClick={() => void checkAgain()}>
             Check again
           </Button>
         )}
       </Row>
       {asking && (
-        <div className={styles.warnings}>
+        <Notice inset>
           {warnings.map((warning) => (
             <div key={warning}>{warning}</div>
           ))}
-        </div>
+        </Notice>
       )}
       {view.step && <Step {...view.step} />}
-    </Group>
+    </RowGroup>
   );
 }
 
@@ -442,27 +341,37 @@ function Restore() {
     setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
   };
   return (
-    <section aria-label="Restore Flux software" className={styles.section}>
-      <div className={styles.group}>
+    <RowGroup name="Restore Flux software" label={false} after={problem && <Problem>{problem}</Problem>}>
         <Row name="Restore Flux software" detail={newest ? `From the backup of ${backupDate(newest)}` : "Back up first"}>
           {newest && confirming && !updating ? (
             <>
-              <Button className={styles.action} onClick={() => setConfirming(false)}>
+              <Button size="compact" onClick={() => setConfirming(false)}>
                 Cancel
               </Button>
-              <button type="button" className={styles.dangerNow} onClick={() => void restore(newest)}>
+              <Button size="compact" variant="dangerSolid" onClick={() => void restore(newest)}>
                 Restore now
-              </button>
+              </Button>
             </>
           ) : (
-            <button type="button" className={styles.danger} disabled={!newest || updating} onClick={() => setConfirming(true)}>
+            <Button size="compact" variant={!newest || updating ? "secondary" : "danger"} disabled={!newest || updating} onClick={() => setConfirming(true)}>
               Restore
-            </button>
+            </Button>
           )}
         </Row>
-      </div>
-      {problem && <Problem>{problem}</Problem>}
-    </section>
+    </RowGroup>
+  );
+}
+
+function KeyActuationLink() {
+  return (
+    <Surface as="section" aria-label="Key actuation" className="flex items-center gap-lg px-lg py-md">
+      <Text weight="semibold" className="flex-1">
+        Key actuation
+      </Text>
+      <ButtonLink to="/keyboard/actuation" size="sm">
+        Open
+      </ButtonLink>
+    </Surface>
   );
 }
 
@@ -472,6 +381,7 @@ function Installed({ keyboard }: { keyboard: GlassdeckKeyboard }) {
       <KeyScanner scanner={keyboard.scanner} />
       <Software keyboard={keyboard} />
       <Details keyboard={keyboard} />
+      <KeyActuationLink />
       <Backups />
       <Restore />
     </>
@@ -482,17 +392,17 @@ export function Keyboard() {
   const keyboard = useKeyboard((s) => s.keyboard);
   const lookError = useKeyboard((s) => s.lookError);
   return (
-    <div className={styles.page}>
+    <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 760 }}>
       <PageHeader title="Keyboard" />
       {keyboard === null || keyboard.software === "absent" ? (
-        <div className={styles.hint}>{keyboard === null ? (lookError ?? "Looking for the keyboard…") : "No keyboard found. Plug it into this PC."}</div>
+        <RowHint>{keyboard === null ? (lookError ?? "Looking for the keyboard…") : "No keyboard found. Plug it into this PC."}</RowHint>
       ) : keyboard.software === "unknown" ? (
-        <div className={styles.hint}>The keyboard's computer isn't answering. If it just started, give it a minute.</div>
+        <RowHint>The keyboard's computer isn't answering. If it just started, give it a minute.</RowHint>
       ) : keyboard.software === "flux" ? (
         <SetUp keyboard={keyboard} />
       ) : (
         <Installed keyboard={keyboard} />
       )}
-    </div>
+    </Stack>
   );
 }

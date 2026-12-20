@@ -52,3 +52,11 @@ fn entries(dir: &str) -> Vec<PathBuf> {
 fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
+
+pub fn focused_app() -> anyhow::Result<Option<String>> {
+    anyhow::bail!("only your PC has a focused app")
+}
+
+pub fn watch_focused_app(_: Box<dyn Fn(Option<String>) + Send>) -> anyhow::Result<()> {
+    anyhow::bail!("only your PC has a focused app")
+}

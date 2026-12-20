@@ -146,7 +146,7 @@ mod tests {
         let reordered = r#"{"$schema": "../manifest.schema.json", "preview_at": 2.5,
             "details": {"size": {"h": 32, "w": 64}, "format": 1}, "type": "widget",
             "version": "1.0.0", "title": "Clock", "id": "local.user.clock", "api": "0.3.0", "format": 1}"#;
-        for (name, text) in [(MANIFEST, reordered), ("notes.txt", "a note"), ("preview.png", "a picture"), ("options.luau", "  \n"), (".glassdeck/host.d.luau", "x")] {
+        for (name, text) in [(MANIFEST, reordered), ("notes.txt", "a note"), ("preview.png", "a picture"), ("config.luau", "  \n"), (".glassdeck/host.d.luau", "x")] {
             write(&folder, name, text);
             assert_eq!(content_hash(&folder).unwrap(), hash, "{name}");
         }

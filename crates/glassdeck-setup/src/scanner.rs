@@ -16,7 +16,8 @@ use glassdeck_scanner_proto::crash::{
 };
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
-    Command, FIRMWARE_PACKET, PID, REFINEMENT_RECORD_LEN, RefinementState, Reply, RuntimeState, VID,
+    ActuationOverride, Command, FIRMWARE_PACKET, KeyTravel, KeyTravelAnswer, PID, REFINEMENT_RECORD_LEN,
+    RefinementState, Reply, RuntimeState, VID,
 };
 use glassdeck_scanner_proto::usb_descriptors::{
     EP_COMMANDS_IN, EP_COMMANDS_OUT, INTERFACE_COMMANDS,
@@ -28,7 +29,7 @@ use crate::flash_image::{
     self, CALIBRATION_FACTORS, CALIBRATION_INFO, FactoryCalibration, PARTITION_LEN,
     PARTITION_OFFSET,
 };
-use crate::picoboot::{self, BootRom, FLASH_SIZE, Port, SECTOR};
+use crate::picoboot::{self, Area, BootRom, FLASH_SIZE, Port, SECTOR};
 use crate::serial::Serial;
 use crate::uf2::FirmwareImage;
 use crate::usb_command::{self, Pipe};
@@ -211,6 +212,53 @@ impl std::fmt::Display for LastCrash {
 /// `None` from Glassdeck builds from before crashes were kept, which refuse the command.
 fn last_crash(pipe: &mut impl Pipe) -> Result<Option<LastCrash>> {
     Ok(optional(pipe, Command::GetLastCrash)?.and_then(|bytes| LastCrash::read(&bytes)))
+}
+
+/// Each key's travel, from firmware that reports it.
+pub enum TravelRead {
+    /// `keys` in keymap order: the order of `glassdeck_layout::Layout::keys`.
+    Keys { keys: Vec<KeyTravel>, actuation_mode: u32 },
+    /// Flux's firmware, or a Glassdeck build from before key travel.
+    NotReported { firmware: String },
+}
+
+/// Reads the key scanner's RAM; it writes nothing.
+pub fn key_travel() -> Result<TravelRead> {
+    let mut pipe = UsbPipe::open()?;
+    let firmware = firmware_version(&mut pipe)?;
+    if !firmware.starts_with(GLASSDECK_FIRMWARE) {
+        return Ok(TravelRead::NotReported { firmware });
+    }
+    let Some(data) = optional(&mut pipe, Command::GetKeyTravel)? else {
+        return Ok(TravelRead::NotReported { firmware });
+    };
+    let answer = KeyTravelAnswer::parse(&data).context("a key travel answer that doesn't read")?;
+    let keys = answer.keys().collect();
+    let state = runtime_state(&mut pipe)?.context("a key scanner that reports key travel but not its runtime state")?;
+    Ok(TravelRead::Keys { keys, actuation_mode: state.actuation_mode })
+}
+
+/// Whether the key scanner took the actuation points.
+pub enum ActuationsSet {
+    Set,
+    /// Flux's firmware, or a Glassdeck build from before actuation overrides.
+    NotSupported { firmware: String },
+}
+
+/// Moves each key's actuation point in the key scanner's RAM, until it restarts; it writes nothing
+/// to flash.
+pub fn set_key_actuations(changes: &[ActuationOverride]) -> Result<ActuationsSet> {
+    let mut pipe = UsbPipe::open()?;
+    let firmware = firmware_version(&mut pipe)?;
+    if !firmware.starts_with(GLASSDECK_FIRMWARE) {
+        return Ok(ActuationsSet::NotSupported { firmware });
+    }
+    for change in changes {
+        if let (Reply::Nak, _) = request(&mut pipe, Command::SetKeyActuation, &change.encode())? {
+            return Ok(ActuationsSet::NotSupported { firmware });
+        }
+    }
+    Ok(ActuationsSet::Set)
 }
 
 /// What the key scanner says about itself.
@@ -881,7 +929,7 @@ pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
         .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
     let rom = into_boot_rom(backup, notes)?;
     let (mut rom, _) = check_same_keyboard(rom, backup, notes)?;
-    write_sectors(&mut rom, image.sectors(), notes).context(
+    write_sectors(&mut rom, Area::Firmware, image.sectors(), notes).context(
         "the firmware is only partly written. Put the backup's back with `glassdeck scanner restore`. If it \
          can't find the key scanner, plug the keyboard in with its reset button pressed and try again",
     )?;
@@ -908,6 +956,7 @@ fn changed_sectors(wanted: &[u8], current: &[u8], base: usize) -> Vec<usize> {
 /// Writes each 4 KiB sector at its flash offset, reading it back.
 fn write_sectors<'a>(
     rom: &mut BootRom,
+    area: Area,
     sectors: impl ExactSizeIterator<Item = (u32, &'a [u8])>,
     notes: Notes,
 ) -> Result<()> {
@@ -917,17 +966,17 @@ fn write_sectors<'a>(
             "writing sector {} of {count} ({at:#08x})",
             i + 1
         )));
-        rom.rewrite_sector(at, data)?;
+        rom.rewrite_sector(area, at, data)?;
     }
     Ok(())
 }
 
 /// Writes these sectors from the backup.
-fn rewrite(rom: &mut BootRom, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
+fn rewrite(rom: &mut BootRom, area: Area, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
     let from_backup = sectors
         .iter()
         .map(|&at| (at as u32, &backup.flash[at..at + SECTOR as usize]));
-    write_sectors(rom, from_backup, notes)
+    write_sectors(rom, area, from_backup, notes)
 }
 
 /// Puts the backup's firmware (and with `settings`, its settings partition) back, rewriting
@@ -943,18 +992,17 @@ pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
     let mut rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
 
     let firmware = read_flash(&mut rom, 0, PARTITION_OFFSET as u32, notes)?;
-    let mut sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &firmware, 0);
-    if settings {
-        sectors.extend(changed_sectors(
-            partition(&backup.flash),
-            &live_partition,
-            PARTITION_OFFSET,
-        ));
-    }
-    if sectors.is_empty() {
+    let firmware = changed_sectors(&backup.flash[..PARTITION_OFFSET], &firmware, 0);
+    let settings_changed = if settings {
+        changed_sectors(partition(&backup.flash), &live_partition, PARTITION_OFFSET)
+    } else {
+        Vec::new()
+    };
+    if firmware.is_empty() && settings_changed.is_empty() {
         said(notes, "flash already matches the backup");
     }
-    rewrite(&mut rom, backup, &sectors, notes)?;
+    rewrite(&mut rom, Area::Firmware, backup, &firmware, notes)?;
+    rewrite(&mut rom, Area::Settings, backup, &settings_changed, notes)?;
     rom.reboot()
         .context("rebooting into the restored firmware")?;
     let what = if settings {
@@ -1036,7 +1084,7 @@ pub fn restore_calibration(
     let mut rom = unless_refused(rom, refusal, written)?;
 
     let sectors = changed_sectors(partition(&backup.flash), &live, PARTITION_OFFSET);
-    rewrite(&mut rom, backup, &sectors, notes).context(
+    rewrite(&mut rom, Area::Settings, backup, &sectors, notes).context(
         "putting the settings partition back. If this says a factory calibration can't be read when you \
          run it again, that's expected: save the flash to another new file. If it says there's nothing to \
          put back, run `glassdeck scanner restore --settings` to finish",
@@ -1076,7 +1124,7 @@ fn start_backup_firmware(
     notes: Notes,
 ) -> Result<UsbPipe> {
     let sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &flash[..PARTITION_OFFSET], 0);
-    rewrite(&mut rom, backup, &sectors, notes)?;
+    rewrite(&mut rom, Area::Firmware, backup, &sectors, notes)?;
     rom.reboot().context("rebooting into the backup's firmware")?;
     let pipe = wait_for_firmware("the backup's firmware")?;
     if pipe.port != *port {

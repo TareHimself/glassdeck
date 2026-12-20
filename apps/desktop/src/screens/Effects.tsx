@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { commands, type EffectSummary, type Program } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, Segments, Stack, Tag } from "../ui";
 import { EffectStrip, LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
+import { LibraryGrid, NewTile, NoMatch, previewClass } from "../components/LibraryGrid";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
-import { Segments } from "../components/Segments";
-import { Tag } from "../components/Tag";
 import { setDraft, useSeededDraft } from "../draft";
 import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects, useEffectStill, useStripKeys, previewedOf, type EffectChoice, type LayerKey } from "../effects";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
@@ -17,7 +16,6 @@ import { describeLibraryError, describeUnreadable } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewEffectDialog } from "./NewEffectDialog";
-import styles from "./Effects.module.css";
 
 
 /** How often a hovered card presses J again, and how long each press is held */
@@ -63,7 +61,7 @@ function EffectCard({ choice, keys, inUse, use }: { choice: EffectChoice; keys: 
       version={choice.kind === "script" ? choice.effect.version : ""}
       inUse={inUse}
       use={use}
-      preview={(live) => (live ? <LiveStrip id={id} keys={keys} className={styles.preview} /> : <StillStrip id={id} keys={keys} className={styles.preview} />)}
+      preview={(live) => (live ? <LiveStrip id={id} keys={keys} className={previewClass.strip} /> : <StillStrip id={id} keys={keys} className={previewClass.strip} />)}
       tags={
         choice.kind === "built_in" ? (
           <Tag>Built in</Tag>
@@ -100,19 +98,8 @@ function useShown(effects: EffectSummary[], withRing: boolean) {
       <Segments compact label="Filter effects" options={FILTERS} value={filter} onChange={setFilter} />
     </SearchRow>
   );
-  const noMatch = query.trim() !== "" && shown.length === 0 && <div className={styles.noMatch}>No effects match “{query}”.</div>;
+  const noMatch = query.trim() !== "" && shown.length === 0 && <NoMatch>No effects match “{query}”.</NoMatch>;
   return { shown, search, noMatch };
-}
-
-function NewTile({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" className={styles.newTile} onClick={onClick}>
-      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M14 6v16M6 14h16" />
-      </svg>
-      New effect
-    </button>
-  );
 }
 
 /** The key effect library: each one to open in its editor, and new ones made or imported here. */
@@ -132,7 +119,7 @@ export function Effects() {
   };
 
   return (
-    <div className={styles.page}>
+    <Stack gap="lg">
       <PageHeader
         title="Effects"
         actions={
@@ -151,7 +138,7 @@ export function Effects() {
       {library.state === "ready" &&
         library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
-      <div className={styles.grid}>
+      <LibraryGrid>
         {shown.map((choice) => {
           const id = choiceId(choice);
           return (
@@ -164,11 +151,11 @@ export function Effects() {
             />
           );
         })}
-        <NewTile onClick={() => setCreating(true)} />
-      </div>
+        <NewTile label="New effect" onClick={() => setCreating(true)} />
+      </LibraryGrid>
       {noMatch}
       {creating && <NewEffectDialog onClose={() => setCreating(false)} />}
-    </div>
+    </Stack>
   );
 }
 
@@ -190,26 +177,26 @@ export function ChooseEffect() {
   };
 
   return (
-    <div className={styles.page}>
+    <Stack gap="lg">
       <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a key effect" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
-      <div className={styles.grid}>
+      <LibraryGrid>
         <LibraryCard
           id={NONE_CARD}
           title="None"
           version=""
           inUse={null}
           use={{ kind: "pick", onPick: () => pick(null) }}
-          preview={() => <EffectStrip className={styles.preview} keys={keys} picture={null} />}
+          preview={() => <EffectStrip className={previewClass.strip} keys={keys} picture={null} />}
         />
         {shown.map((choice) => {
           const id = choiceId(choice);
           return <EffectCard key={id} choice={choice} keys={keys} inUse={current === id ? "Active" : null} use={{ kind: "pick", onPick: () => pick(id) }} />;
         })}
-      </div>
+      </LibraryGrid>
       {noMatch}
-    </div>
+    </Stack>
   );
 }
 

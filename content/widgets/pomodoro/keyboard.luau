@@ -12,7 +12,7 @@ script.every(1, function()
     script.redraw()
 end)
 
--- options.luau's options. New lengths apply from the next phase; the one running keeps its end.
+-- config.luau's options. New lengths apply from the next phase; the one running keeps its end.
 script.on_options(function(options)
     timer.work, timer.rest = options.work_minutes * 60, options.break_minutes * 60
     script.redraw()

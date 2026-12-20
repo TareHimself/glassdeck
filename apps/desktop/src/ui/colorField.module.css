@@ -1,0 +1,151 @@
+.field,
+.typed > input {
+  min-width: 0;
+  padding: 0 var(--space-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+}
+
+.field {
+  flex: none;
+  width: 160px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.chip,
+.track {
+  overflow: hidden;
+  background: repeating-conic-gradient(var(--alpha-light) 0 25%, var(--alpha-dark) 0 50%) 0 0 / 8px 8px;
+}
+
+.chip {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+}
+
+.chip > span,
+.track > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.code {
+  flex: 1;
+}
+
+.percent {
+  color: var(--muted);
+}
+
+.popover {
+  z-index: 30;
+}
+
+.picker {
+  width: 260px;
+  padding: var(--space-md);
+  border-radius: var(--radius-xl);
+  background: var(--popover);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-popover);
+  outline: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.shades {
+  position: relative;
+  height: 110px;
+  border-radius: var(--radius-md);
+  background:
+    linear-gradient(0deg, #000, transparent),
+    linear-gradient(90deg, #fff, transparent),
+    var(--hue);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.knob,
+.thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 3px solid var(--grip);
+  background: var(--opaque);
+  box-shadow: var(--shadow-thumb);
+}
+
+.knob {
+  position: absolute;
+  margin: calc(-1 * var(--space-sm));
+  pointer-events: none;
+}
+
+.thumb[data-track="Hue"] {
+  background: var(--hue);
+}
+
+.slider {
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* Inset by half a thumb, so the thumb stays inside the track at both ends */
+.rail {
+  position: relative;
+  height: 16px;
+  margin: 0 var(--space-sm);
+}
+
+.track {
+  position: absolute;
+  inset: 2px calc(-1 * var(--space-sm));
+  border-radius: var(--radius-sm);
+}
+
+.thumb {
+  top: 50%;
+  translate: 0 -50%;
+}
+
+.thumb[data-focus-visible] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hues {
+  background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+
+.opacities {
+  background: linear-gradient(90deg, transparent, var(--opaque));
+}
+
+.typed {
+  display: flex;
+  gap: var(--space-sm);
+}
+
+.typed > input {
+  flex: 1;
+  height: 36px;
+}
+
+.typed > input.typedPercent {
+  flex: none;
+  width: 64px;
+}

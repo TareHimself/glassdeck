@@ -8,7 +8,10 @@ mod handover;
 mod indicator;
 mod key_effect;
 mod kept_locale;
+mod key_caps;
+mod scanner_out;
 mod key_presses;
+mod keymap_file;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod kept_framebuffers;
@@ -52,7 +55,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -67,16 +70,18 @@ use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, Sc
 use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
 use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
-use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
+use glassdeck_layout::{Layout, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
+use key_caps::KeyCaps;
+use scanner_out::ScannerOut;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
 use key_presses::ReportStats;
 use indicator::{Busy, Indicator, Look, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
-use overlay::{Labels, Overlay};
+use overlay::Labels;
 use platform::{Compositor, Decoder};
 use playout::{PlayoutClock, steady_micros, wait_until};
 use presentation::Outcome;
@@ -113,11 +118,12 @@ struct Cli {
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
     panel_rotation: PanelRotation,
     /// The keyboard's own keymap document (Flux keeps it at /home/root/flux/config/keymap.json), so
-    /// the labels follow remapped keys; without it, or if it can't be read, the built-in default
+    /// the labels follow remapped keys, also when it changes; without it, or if it can't be read,
+    /// the built-in default
     #[arg(long)]
     keymap: Option<PathBuf>,
     /// The key scanner's serial link (/dev/ttyS3 on the keyboard), read for the keys held down;
-    /// Shift relabels the keys with their shifted characters
+    /// Shift relabels the keys with their shifted characters, Fn with the keymap's Fn layer
     #[arg(long)]
     scanner_uart: Option<PathBuf>,
     /// The keyboard's physical layout, which places the key labels
@@ -159,23 +165,24 @@ fn run() -> Result<()> {
     let upstream = Upstream::start().context("starting to send to the host")?;
     let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file));
     let background_keys = Arc::new(BackgroundKeys::default());
+    let scanner = Arc::new(ScannerOut::default());
+    let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), Arc::clone(&scanner), &cli.state)));
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
-            labels,
+            caps: Arc::clone(&caps),
+            keymap_file: cli.keymap.clone().map(|path| keymap_file::KeymapFile::new(path, variant, Instant::now())),
             keys: KeysByUsage::new(&keymap),
             layout: Layout::new(variant),
             effects: Arc::clone(&effects),
             effect_feed: Arc::clone(&effect_feed),
             background_keys: Arc::clone(&background_keys),
-            changes: Arc::clone(&changes),
-            shift: None,
             down: BTreeSet::new(),
             effects_failed: false,
             background_failed: false,
             reports: ReportStats::default(),
             counted_since: Instant::now(),
         };
-        platform::follow_scanner(uart, keys.into_report())?;
+        platform::follow_scanner(uart, Arc::clone(&scanner), keys.into_report())?;
     }
     let folders = Folders { packages: cli.packages.clone() };
     let locale = kept_locale::KeptLocale::restore(&cli.state);
@@ -186,8 +193,11 @@ fn run() -> Result<()> {
         font,
         drawing: compositor.widget_drawing(),
         blocked: Arc::clone(&blocked),
+        caps: Arc::clone(&caps),
+        scanner: Arc::clone(&scanner),
     };
     let widgets = widgets::start(config, Arc::clone(&changes), Arc::clone(&upstream))?;
+    caps.lock().expect("key caps poisoned").run_scripts_on(widgets.clone());
     let listener: Box<dyn Listener> = match &cli.usb_function {
         Some(function) => Box::new(platform::start_usb_link(function)?),
         None => {
@@ -214,21 +224,20 @@ fn run() -> Result<()> {
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
     thread::Builder::new()
         .name("receive".into())
-        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale))?;
+        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale, &caps))?;
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
 }
 
-/// Follows the key scanner: relabels the keys while Shift is held, and sends key presses to the key
-/// effects and the background. Nothing it hears is kept or logged.
+/// Follows the key scanner: relabels the keys while Shift or Fn is held, and sends key presses to the
+/// key effects and the background. Nothing it hears is kept or logged.
 struct KeyFollower {
-    labels: Option<Labels>,
+    caps: Arc<Mutex<KeyCaps>>,
+    keymap_file: Option<keymap_file::KeymapFile>,
     keys: KeysByUsage,
     layout: Layout,
     effects: Arc<KeyEffectSlot>,
     effect_feed: Arc<EffectFeed>,
     background_keys: Arc<BackgroundKeys>,
-    changes: Arc<Changes>,
-    shift: Option<bool>,
     down: BTreeSet<usize>,
     /// Said once, so a stopped effect renderer doesn't fill the log
     effects_failed: bool,
@@ -243,7 +252,7 @@ impl KeyFollower {
         move |state| self.report(state)
     }
 
-    /// The presses go out first: relabelling draws every key Shift changes, which a key effect
+    /// The presses go out first: relabelling draws every key Shift or Fn changes, which a key effect
     /// shouldn't wait for.
     fn report(&mut self, state: &ScannerKeyState) {
         let report = key_presses::key_report(state, &self.keys, self.layout.keys.len());
@@ -270,18 +279,14 @@ impl KeyFollower {
                 eprintln!("error: telling the background about a key: {e:#}");
             }
         }
-        self.relabel(report.shift);
-    }
-
-    fn relabel(&mut self, shift: bool) {
-        let Some(labels) = &self.labels else { return };
-        if self.shift == Some(shift) {
-            return;
+        let mut caps = self.caps.lock().expect("key caps poisoned");
+        for change in &changed {
+            caps.press(usize::from(change.key), change.down);
         }
-        self.shift = Some(shift);
-        let labelled = overlay::shift_changes(&labels.keymap, labels.variant, shift);
-        for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-            self.changes.put(change);
+        caps.follow(report.layer, report.shift);
+        if let Some(keymap) = self.keymap_file.as_mut().and_then(|file| file.reread(Instant::now())) {
+            self.keys = KeysByUsage::new(&keymap);
+            caps.set_keymap(keymap);
         }
     }
 }
@@ -315,7 +320,7 @@ pub(crate) fn kept_for_good(font: fontdue::Font) -> &'static fontdue::Font {
 /// bad keymap must not leave the keys unlabelled, so it's reported and the default is used.
 fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
     let Some(path) = path else { return Keymap::default_for(variant) };
-    match std::fs::read_to_string(path).map_err(anyhow::Error::from).and_then(|text| Keymap::parse(&text, variant)) {
+    match keymap_file::read(path, variant) {
         Ok(keymap) => {
             println!("Key labels from {}", path.display());
             keymap
@@ -339,6 +344,7 @@ fn accept_loop(
     uploads: &UploadProgress,
     effects: &KeyEffectSlot,
     locale: &kept_locale::KeptLocale,
+    caps: &Mutex<KeyCaps>,
 ) {
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
@@ -358,7 +364,7 @@ fn accept_loop(
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale);
+                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale, caps);
                 drop(pieces);
                 served
             });
@@ -432,6 +438,7 @@ fn serve(
     blocked: &BlockedPackages,
     effects: &KeyEffectSlot,
     locale: &kept_locale::KeptLocale,
+    caps: &Mutex<KeyCaps>,
 ) -> Result<()> {
     let mut session = Session::Idle;
 
@@ -493,6 +500,7 @@ fn serve(
             },
             Action::BackgroundData(payload) => report(lock(director).background_data(payload.to_vec())),
             Action::EffectData(payload) => report(effects.effect_data(payload.to_vec())),
+            Action::SetKeyLayers(payload) => report(caps.lock().expect("key caps poisoned").set_layers(payload).context("the host's key layers")),
             Action::WidgetData { instance, payload } => {
                 widgets.send(Input::Data { instance, payload: payload.to_vec() }).context("the widget thread has stopped")?
             }
@@ -500,6 +508,9 @@ fn serve(
                 report(lock(director).script_message(kind, message, payload.to_vec()));
             }
             Action::ScriptMessage { to: ScriptTarget::Effect, kind, message, payload } => report(effects.script_message(kind, message, payload.to_vec())),
+            Action::ScriptMessage { to: ScriptTarget::Controller, kind, message, payload } => widgets
+                .send(Input::ControllerMessage { kind, message, payload: payload.to_vec() })
+                .context("the widget thread has stopped")?,
             Action::ScriptMessage { to: ScriptTarget::Widget(instance), message, payload, .. } => widgets
                 .send(Input::Message { instance, message, payload: payload.to_vec() })
                 .context("the widget thread has stopped")?,

@@ -2,6 +2,7 @@
 
 mod backgrounds;
 mod canvas_preview;
+mod controllers;
 mod copies;
 mod effect_preview;
 mod effects;
@@ -9,6 +10,8 @@ mod format;
 mod videos;
 mod glassdeckd;
 mod images;
+mod key_actuations;
+mod key_layers;
 mod keyboard;
 mod keyboard_update;
 mod library;
@@ -186,6 +189,24 @@ async fn restart_key_scanner(running: State<'_, keyboard::Running>) -> Result<()
     in_keyboard("restarting the key scanner", move || keyboard::restart_scanner(&running)).await
 }
 
+/// Each key's travel, read from the key scanner's RAM.
+#[tauri::command]
+#[specta::specta]
+async fn key_travel(running: State<'_, keyboard::Running>) -> Result<keyboard::TravelRead, keyboard::KeyboardError> {
+    let running = running.inner().clone();
+    in_keyboard("reading key travel", move || keyboard::key_travel(&running)).await
+}
+
+/// Moves a key's actuation point, in the key scanner's RAM, or back to the keymap's with `None`.
+#[tauri::command]
+#[specta::specta]
+async fn set_key_actuation(app: AppHandle, key: u8, to: Option<u16>) -> Result<(), keyboard::KeyboardError> {
+    in_keyboard("moving the actuation point", move || {
+        keyboard::set_key_actuation(&app.state::<keyboard::Running>(), &app.state::<key_actuations::KeyActuations>(), key, to)
+    })
+    .await
+}
+
 /// Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 /// dialog is cancelled.
 #[tauri::command]
@@ -242,6 +263,19 @@ async fn save_keyboard_logs(app: AppHandle, running: State<'_, keyboard::Running
         Ok(Some(target.display().to_string()))
     })
     .await
+}
+
+const KEEP_KEY_ACTUATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Sends moved actuation points the key scanner lost, for as long as the app runs.
+fn keep_key_actuations(app: AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(KEEP_KEY_ACTUATIONS_EVERY);
+            // What fails is logged where it happens, and the next round tries again
+            let _ = keyboard::keep_key_actuations(&app.state::<keyboard::Running>(), &app.state::<key_actuations::KeyActuations>());
+        }
+    });
 }
 
 /// Runs a keyboard call off the async runtime; `doing` names it if the call can't finish.
@@ -348,14 +382,18 @@ async fn apply_theme(
         glassdeck_api::RunsOn::Host => glassdeck_proto::RunsOn::Host,
     };
     let effect = theme.effect.as_ref().map(|effect| effect.package.clone()).filter(|id| id != glassdeck_proto::BUILT_IN_EFFECT);
-    let used = std::iter::once(theme.background.package.clone())
+    let mut used = std::iter::once(theme.background.package.clone())
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
         .chain(effect)
+        .chain(theme.stacks.controller.clone())
         .collect::<std::collections::BTreeSet<String>>();
     for id in &used {
         conversions.check_done(id).map_err(|error| ApplyError::Library { error })?;
     }
+    let stacked: Vec<String> = theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| entry.layer.clone()).collect();
+    let layers = in_library(move |root| library::layer_files(root, &stacked)).await.map_err(|error| ApplyError::Library { error })?;
+    used.extend(library::layer_key_sets(layers.values()).map_err(|error| ApplyError::Library { error })?);
     let copies = copies.inner().clone();
     let packages = in_library(move |root| {
         let failed = |e: anyhow::Error| library::failed("applying the theme")(e);
@@ -392,14 +430,14 @@ async fn apply_theme(
     .await
     .map_err(|error| ApplyError::Library { error })?;
     secrets.store_chosen().map_err(|e| logged("keeping the chosen secrets", &e, ApplyError::Secrets))?;
-    let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
+    let theme = glassdeckd.put_theme(&ThemePush { theme, packages, layers }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
     busy.completed();
     Ok(Applied { theme })
 }
 
 fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     match package.id.package_type() {
-        PackageType::Widget => library::export_widget(&package.path, out),
+        PackageType::Widget | PackageType::KeySet | PackageType::Controller => library::export_widget(&package.path, out),
         PackageType::Effect => effects::export_effect(&package.path, out),
         PackageType::Background => backgrounds::export_background(package, out, native),
     }
@@ -418,6 +456,166 @@ async fn in_library<T: Send + 'static>(call: impl FnOnce(&Path) -> Result<T, Lib
 async fn library_copies(copies: State<'_, LibraryCopies>, ids: Vec<String>) -> Result<std::collections::BTreeMap<String, LibraryCopy>, LibraryError> {
     let copies = copies.inner().clone();
     in_library(move |root| copies.find(root, ids)).await
+}
+
+/// Where the declarations pass packs key sets to run them.
+fn key_set_scratch() -> PathBuf {
+    std::env::temp_dir().join(format!("glassdeck-key-sets-{}", std::process::id()))
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn list_layers() -> Result<key_layers::LayerList, LibraryError> {
+    in_library(key_layers::list_layers).await
+}
+
+/// Saves a layer, as a new one when `id` is null. Returns its id.
+#[tauri::command]
+#[specta::specta]
+async fn save_layer(id: Option<String>, layer: key_layers::Layer) -> Result<String, LibraryError> {
+    in_library(move |root| key_layers::save_layer(root, id, layer)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn delete_layer(id: String) -> Result<(), LibraryError> {
+    in_library(move |root| key_layers::delete_layer(root, &id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn list_key_sets() -> Result<key_layers::KeySetList, LibraryError> {
+    in_library(|root| key_layers::list_key_sets(root, &key_set_scratch())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn read_key_set(id: String) -> Result<key_layers::KeySetSource, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| {
+        resources::forget_deleted(&library::deleted_folder(root, &id))?;
+        key_layers::read_key_set(root, &id, &key_set_scratch())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn save_key_set(id: String, edit: SourceEdit, designed: Vec<key_layers::DesignedKeyEdit>) -> Result<key_layers::KeySetSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::save_key_set(root, &id, edit, designed, &key_set_scratch())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn draw_set_key(id: String, key: String, w: u32, h: u32, pressed: bool) -> Result<String, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::draw_set_key(root, &id, &key, (w, h), pressed, &key_set_scratch())).await
+}
+
+/// A key as a layer places it, drawn with its own options and the layer's for its set.
+#[tauri::command]
+#[specta::specta]
+async fn draw_placed_key(
+    id: String,
+    key: String,
+    options: serde_json::Map<String, serde_json::Value>,
+    set_options: serde_json::Map<String, serde_json::Value>,
+    w: u32,
+    h: u32,
+) -> Result<String, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::draw_placed_key(root, &id, &key, options, set_options, (w, h), &key_set_scratch())).await
+}
+
+/// Every key of a saved key set as it draws itself, for the libraries and the layer editor.
+#[tauri::command]
+#[specta::specta]
+async fn draw_set_keys(id: String, w: u32, h: u32) -> Result<Vec<key_layers::DrawnKey>, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::draw_set_keys(root, &id, (w, h), &key_set_scratch())).await
+}
+
+/// A key set's options in a layer: the set's own, and `key`'s when one is picked.
+#[tauri::command]
+#[specta::specta]
+async fn key_set_options(
+    id: String,
+    set_values: serde_json::Map<String, serde_json::Value>,
+    key: Option<String>,
+    key_values: serde_json::Map<String, serde_json::Value>,
+) -> Result<options::KeySetOptions, LibraryError> {
+    let id = library::parse_id(&id)?;
+    let folder = in_library(move |root| library::typed_folder(root, &id, glassdeck_package::PackageType::KeySet)).await?;
+    let config = folder.join(glassdeck_package::CONFIG_SCRIPT);
+    let source = if config.is_file() { std::fs::read_to_string(&config).map_err(library::io(format!("reading {}", config.display())))? } else { String::new() };
+    // It runs the set's script, which mustn't be able to hold up the window
+    tauri::async_runtime::spawn_blocking(move || options::key_set_options(&source, &set_values, key.as_deref(), &key_values))
+        .await
+        .map_err(|e| library::failed("reading a key set's options")(e.into()))
+}
+
+/// luau-check over a key set's scripts, typed as a key set's.
+#[tauri::command]
+#[specta::specta]
+async fn check_key_set(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
+    let id = library::parse_id(&id)?;
+    let key_set = id.clone();
+    let checked = in_library(move |root| {
+        let folder = library::typed_folder(root, &key_set, glassdeck_package::PackageType::KeySet)?;
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(library::checker_unavailable)?;
+        glassdeck_slang::pack::key_set_problems(&luau, &folder).map_err(library::checker_unavailable)
+    })
+    .await?;
+    known.set(id, checked.types);
+    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn create_key_set(key_set: key_layers::NewKeySet) -> Result<key_layers::KeySetSummary, LibraryError> {
+    in_library(move |root| key_layers::create_key_set(root, key_set, &key_set_scratch())).await
+}
+
+/// A new controller, under the first free id.
+#[tauri::command]
+#[specta::specta]
+async fn create_controller() -> Result<controllers::ControllerSummary, LibraryError> {
+    in_library(controllers::create_controller).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn read_controller(id: String) -> Result<controllers::ControllerSource, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| {
+        resources::forget_deleted(&library::deleted_folder(root, &id))?;
+        controllers::read_controller(root, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn save_controller(id: String, edit: SourceEdit) -> Result<controllers::ControllerSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| controllers::save_controller(root, &id, edit)).await
+}
+
+/// luau-check over a controller's scripts, typed as a controller's.
+#[tauri::command]
+#[specta::specta]
+async fn check_controller(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
+    let id = library::parse_id(&id)?;
+    let controller = id.clone();
+    let checked = in_library(move |root| {
+        let folder = library::typed_folder(root, &controller, glassdeck_package::PackageType::Controller)?;
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(library::checker_unavailable)?;
+        glassdeck_slang::pack::controller_problems(&luau, &folder).map_err(library::checker_unavailable)
+    })
+    .await?;
+    known.set(id, checked.types);
+    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
 }
 
 #[tauri::command]
@@ -485,6 +683,15 @@ async fn import_effect(app: AppHandle) -> Result<Option<effects::EffectSummary>,
         return Ok(None);
     };
     in_library(move |root| effects::import_effect(root, &deck).map(Some)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn import_background(app: AppHandle) -> Result<Option<backgrounds::BackgroundSummary>, LibraryError> {
+    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+        return Ok(None);
+    };
+    in_library(move |root| backgrounds::import_background(root, &deck).map(Some)).await
 }
 
 #[tauri::command]
@@ -725,6 +932,8 @@ struct PanelLayout {
     keys: Vec<PanelRect>,
     /// Each key's label from the keymap's base layer, in the same order as `keys`
     labels: Vec<String>,
+    /// Each key's name in a layer file, or null for a key that switches layers
+    slots: Vec<Option<String>>,
     widget_area: PanelRect,
 }
 
@@ -738,6 +947,7 @@ fn panel_layout() -> PanelLayout {
     PanelLayout {
         keys: layout.keys.iter().map(rect).collect(),
         labels: (0..layout.keys.len()).map(|key| keymap.label(0, key)).collect(),
+        slots: key_layers::slot_names(&keymap),
         widget_area: rect(&layout.widget_area),
     }
 }
@@ -1033,7 +1243,7 @@ fn format_luau(text: String) -> Result<String, format::FormatError> {
     format::format_luau(&text)
 }
 
-/// Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones.
+/// Type-checks the widget's `config.luau` and `host.luau` as saved, skipping blank ones.
 #[tauri::command]
 #[specta::specta]
 async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
@@ -1271,6 +1481,22 @@ fn bindings() -> Builder<tauri::Wry> {
             library_copies,
             list_widgets,
             create_widget,
+            list_layers,
+            save_layer,
+            delete_layer,
+            list_key_sets,
+            create_key_set,
+            read_key_set,
+            save_key_set,
+            draw_set_key,
+            draw_placed_key,
+            draw_set_keys,
+            key_set_options,
+            check_key_set,
+            create_controller,
+            read_controller,
+            save_controller,
+            check_controller,
             duplicate_package,
             rename_package,
             delete_package,
@@ -1312,6 +1538,7 @@ fn bindings() -> Builder<tauri::Wry> {
             check_effect,
             copy_ring,
             import_effect,
+            import_background,
             preview_effect,
             press_effect_key,
             stop_effect_preview,
@@ -1356,6 +1583,8 @@ fn bindings() -> Builder<tauri::Wry> {
             check_update_again,
             restore_flux_software,
             restart_key_scanner,
+            key_travel,
+            set_key_actuation,
             pick_backup,
             import_backup,
             export_backup,
@@ -1433,12 +1662,14 @@ fn main() {
         .manage(tray::Minimized::default())
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
+        .manage(key_actuations::KeyActuations::open(&data.app()))
         .manage(LibraryCopies::default())
         .manage(Arc::clone(&secrets))
         .invoke_handler(bindings.invoke_handler())
         .setup(move |app| {
             bindings.mount_events(app);
             tray::install(app.handle())?;
+            keep_key_actuations(app.handle().clone());
             app.manage(Preview::start(app.handle().clone(), Arc::clone(&secrets)));
             app.manage(EffectPreview::start(app.handle().clone(), native_libraries().ok()));
             app.manage(Conversions::default());

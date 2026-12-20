@@ -6,7 +6,7 @@ mod keys;
 mod neighbors;
 mod row;
 
-pub use keys::{Keys, Reversal, Settings};
+pub use keys::{Keys, Reversal, Settings, moved_release_depth};
 pub use neighbors::{Neighbors, Thresholds};
 pub use row::condition_row;
 

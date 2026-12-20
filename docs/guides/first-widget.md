@@ -10,7 +10,7 @@ The `clock` sample shows the time and the date, and shows seconds when you turn 
 
 ## The scripts
 
-The clock has two scripts. `keyboard.luau` draws it, and `options.luau` adds the switch for seconds. It doesn't need anything from your PC, so it has no `host.luau`.
+The clock has two scripts. `keyboard.luau` draws it, and `config.luau` adds the switch for seconds. It doesn't need anything from your PC, so it has no `host.luau`.
 
 ## Drawing the time
 
@@ -34,9 +34,9 @@ A widget only redraws when it starts, when it's resized, and when its script cal
 
 ## The seconds option
 
-`options.luau` declares one option, a switch that starts off.
+`config.luau` declares one option, a switch that starts off.
 
-<!-- sample content/widgets/clock/options.luau -->
+<!-- sample content/widgets/clock/config.luau -->
 
 The app shows it in the widget's options as "Show seconds", and `keyboard.luau` reads the value.
 
@@ -46,6 +46,6 @@ The function you pass to [`script.on_options`](ref:OptionsEvent.on_options) runs
 
 ## Trying it
 
-In the app, open Widgets and choose New widget. Give it a title and a size, then press Create. The editor opens with a `keyboard.luau` that draws the title. Paste the clock's code over it, and the preview updates. Do the same in the `options.luau` tab, then press Save.
+In the app, open Widgets and choose New widget. Give it a title and a size, then press Create. The editor opens with a `keyboard.luau` that draws the title. Paste the clock's code over it, and the preview updates. Do the same in the `config.luau` tab, then press Save.
 
 To put the clock on the keyboard, open the Overview, add it with Add widget, move it where you want it, and press Apply to keyboard.

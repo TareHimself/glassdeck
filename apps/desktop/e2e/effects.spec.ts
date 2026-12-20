@@ -59,7 +59,7 @@ test("the editor plays a pressed key, outlines where it draws, and marks empty s
   await page.goto("/effects/effect.local.user.sparkle");
   await expect(page.getByRole("heading", { name: "Sparkle" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "keyboard.luau" }).getByRole("img")).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: /options\.luau/ }).getByRole("img", { name: "Empty, so it doesn't run" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /config\.luau/ }).getByRole("img", { name: "Empty, so it doesn't run" })).toBeVisible();
 
   const keys = page.getByRole("group", { name: "Keys" });
   const preview = page.getByRole("region", { name: "Preview" });
@@ -81,11 +81,11 @@ test("the Overview's key effect is changed in the library's select mode, and key
   const card = page.locator("section", { has: page.getByRole("heading", { name: "Key effect" }) });
   await expect(card.getByText("Sparkle")).toBeVisible();
 
-  await page.getByRole("button", { name: "Press J" }).click();
+  await page.getByRole("button", { name: "J", exact: true }).click();
   const effect = page.getByRole("region", { name: "Keyboard preview" }).locator("img[data-layer='key-effect']");
   await expect(effect).toBeVisible();
   const under = await effect.evaluate((img) =>
-    ["button[aria-label^='Press']", "[aria-label^='Select']"].map((selector) => {
+    ["button[data-key]", "[aria-label^='Select']"].map((selector) => {
       const above = img.parentElement?.querySelector(selector);
       return above ? Boolean(img.compareDocumentPosition(above) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
     }),

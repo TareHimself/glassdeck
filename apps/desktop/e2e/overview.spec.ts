@@ -96,6 +96,15 @@ test("an outdated keyboard is named, and Apply says to update it", async ({ page
   await expect(page.getByText(/Update the keyboard/)).toBeVisible();
 });
 
+test("builds of one release that don't match say so, without guessing which is older", async ({ page }) => {
+  await page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "incompatible", keyboard: "0.1.0+b44c3004", host: "0.1.0+10107767", behind: "unknown" }));
+  await expect(page.getByText("Builds don't match")).toBeVisible();
+  await backgroundCard(page).getByRole("link", { name: "Change" }).click();
+  await page.getByRole("button", { name: /Aurora/ }).click();
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByText(/different builds of Glassdeck/)).toBeVisible();
+});
+
 test("a theme that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
   const reason = "widget.local.user.clock: it's made for an older API";
   const alert = page.getByRole("alert");
@@ -130,7 +139,7 @@ test("Live shows only for a chosen stream, green while it's attached", async ({ 
   const pill = streamCard.getByText("Live");
   await expect(pill).toBeHidden();
   const heightWithNone = (await streamCard.boundingBox())?.height;
-  await streamCard.getByRole("combobox", { name: "Stream" }).click();
+  await streamCard.getByRole("button", { name: /Stream/ }).click();
   await page.getByRole("option", { name: "monitor-1" }).click();
   await expect(pill).toHaveAttribute("data-live", "true");
   await expect(pill).toBeVisible();
@@ -139,7 +148,7 @@ test("Live shows only for a chosen stream, green while it's attached", async ({ 
 
 test("a stream another program attached can be chosen like a monitor", async ({ page }) => {
   const streamCard = page.locator("section", { has: page.getByRole("heading", { name: "Stream", exact: true }) });
-  await streamCard.getByRole("combobox", { name: "Stream" }).click();
+  await streamCard.getByRole("button", { name: /Stream/ }).click();
   await page.getByRole("option", { name: "wallpaper-engine" }).click();
   await expect(streamCard.getByText("Live")).toHaveAttribute("data-live", "true");
 });
@@ -147,23 +156,23 @@ test("a stream another program attached can be chosen like a monitor", async ({ 
 test("an attached stream shows in the keyboard preview instead of the background", async ({ page }) => {
   const streamCard = page.locator("section", { has: page.getByRole("heading", { name: "Stream", exact: true }) });
   await expect(page.getByRole("img", { name: "monitor-1 now" })).toHaveCount(0);
-  await streamCard.getByRole("combobox", { name: "Stream" }).click();
+  await streamCard.getByRole("button", { name: /Stream/ }).click();
   await page.getByRole("option", { name: "monitor-1" }).click();
   await expect(page.getByRole("img", { name: "monitor-1 now" })).toBeVisible();
-  await streamCard.getByRole("combobox", { name: "Stream" }).click();
+  await streamCard.getByRole("button", { name: /Stream/ }).click();
   await page.getByRole("option", { name: "None" }).click();
   await expect(page.getByRole("img", { name: "monitor-1 now" })).toHaveCount(0);
 });
 
 test("an attached stream plays live over WebRTC and the session ends with it", async ({ page }) => {
   const streamCard = page.locator("section", { has: page.getByRole("heading", { name: "Stream", exact: true }) });
-  await streamCard.getByRole("combobox", { name: "Stream" }).click();
+  await streamCard.getByRole("button", { name: /Stream/ }).click();
   await page.getByRole("option", { name: "monitor-1" }).click();
   const video = page.getByLabel("monitor-1 live");
   await expect(video).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(480);
   expect(await page.evaluate(() => window.glassdeckMock?.watching())).toBe(1);
-  await streamCard.getByRole("combobox", { name: "Stream" }).click();
+  await streamCard.getByRole("button", { name: /Stream/ }).click();
   await page.getByRole("option", { name: "None" }).click();
   await expect(video).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.glassdeckMock?.watching())).toBe(0);
@@ -220,4 +229,56 @@ test("a background without options has its Options button turned off", async ({ 
 
 test("the stream, which covers the background, comes before it", async ({ page }) => {
   await expect(page.locator("aside").getByRole("heading", { name: /^(Stream|Background|Widgets)$/ })).toHaveText(["Stream", "Background", "Widgets"]);
+});
+
+/** Every part of the keyboard preview and the note under it, with where it is in the window. */
+const previewParts = (page: Page) =>
+  page.getByRole("region", { name: "Keyboard preview" }).evaluate((preview) => {
+    const place = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round).join(" ");
+    };
+    const parts = (selector: string) => [...preview.querySelectorAll(selector)].map((element) => `${place(element)} ${element.getAttribute("alt") ?? element.textContent}`);
+    const note = [...preview.querySelectorAll("span")].filter((span) => span.textContent?.includes("panel, ANSI"));
+    return { background: parts("canvas"), widgets: parts("img[alt]:not([alt=''])"), keys: parts("[data-key]"), drawnKeys: parts("[data-key] img"), note: note.map(place) };
+  });
+
+test("both tabs draw the same keyboard, with its note in the same place", async ({ page }) => {
+  const preview = page.getByRole("region", { name: "Keyboard preview" });
+  await expect(preview.locator("[data-key] img").first()).toBeVisible();
+  await expect(preview.getByRole("img", { name: "Clock" })).toBeVisible();
+  const layout = await previewParts(page);
+  expect(layout.background).toHaveLength(1);
+  expect(layout.keys.length).toBeGreaterThan(80);
+  expect(layout.note).toHaveLength(1);
+
+  await page.getByRole("navigation", { name: "Overview" }).getByRole("link", { name: "Key layers" }).click();
+  await expect(page.getByRole("heading", { name: "Base layers" })).toBeVisible();
+  await expect.poll(() => previewParts(page)).toEqual(layout);
+});
+
+test("switching tabs keeps the keyboard that's there and loads nothing again", async ({ page }) => {
+  const preview = page.getByRole("region", { name: "Keyboard preview" });
+  const tabs = page.getByRole("navigation", { name: "Overview" });
+  await expect(preview.locator("[data-key] img").first()).toBeVisible();
+  await expect(preview.getByRole("img", { name: "Clock" })).toBeVisible();
+  await preview.evaluate((element) => {
+    const watched = [element, ...element.querySelectorAll("canvas, [data-key], img[alt='Clock']")];
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, ...rest: unknown[]) => unknown } }).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    const seen = { called: [] as string[], gone: () => watched.filter((part) => !part.isConnected).length };
+    internals.invoke = (command, ...rest) => {
+      // The mock sends its widgets' frames through here too
+      if (command !== "plugin:event|emit") seen.called.push(command);
+      return invoke(command, ...rest);
+    };
+    Object.assign(window, { seen });
+  });
+  const seen = () => page.evaluate(() => (({ called, gone }) => ({ called, gone: gone() }))((window as unknown as { seen: { called: string[]; gone: () => number } }).seen));
+
+  await tabs.getByRole("link", { name: "Key layers" }).click();
+  await expect(page.getByRole("heading", { name: "Base layers" })).toBeVisible();
+  await tabs.getByRole("link", { name: "Layout" }).click();
+  await expect(widgetsCard(page)).toBeVisible();
+  expect(await seen()).toEqual({ called: [], gone: 0 });
 });

@@ -1,0 +1,128 @@
+.frame {
+  position: absolute;
+  cursor: move;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.grip {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.grip::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--grip);
+  border: 2px solid var(--accent);
+}
+
+.grip[data-active]::after {
+  background: var(--accent);
+}
+
+.grip[data-grip="nw"] {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+
+.grip[data-grip="n"] {
+  left: 50%;
+  top: 0;
+  cursor: ns-resize;
+}
+
+.grip[data-grip="ne"] {
+  left: 100%;
+  top: 0;
+  cursor: nesw-resize;
+}
+
+.grip[data-grip="e"] {
+  left: 100%;
+  top: 50%;
+  cursor: ew-resize;
+}
+
+.grip[data-grip="se"] {
+  left: 100%;
+  top: 100%;
+  cursor: nwse-resize;
+}
+
+.grip[data-grip="s"] {
+  left: 50%;
+  top: 100%;
+  cursor: ns-resize;
+}
+
+.grip[data-grip="sw"] {
+  left: 0;
+  top: 100%;
+  cursor: nesw-resize;
+}
+
+.grip[data-grip="w"] {
+  left: 0;
+  top: 50%;
+  cursor: ew-resize;
+}
+
+.toolbar {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 var(--space-xs) 0 var(--space-sm);
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-toolbar);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.toolbar[data-above] {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.toolbar[data-right] {
+  left: auto;
+  right: 0;
+}
+
+.geometry {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--geometry);
+}
+
+.divider {
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
+}
+
+.remove {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  color: var(--danger);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}

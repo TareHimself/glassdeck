@@ -5,7 +5,7 @@ import { useSaveShortcut } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { describeLibraryError, type Answer } from "./library";
 import { useSecrets } from "./secrets";
-import type { Chosen } from "./screens/OptionControls";
+import type { Chosen } from "./components/OptionControls";
 
 /** How long an edit has to stay before the preview or options run it. */
 export const EDIT_SETTLE_MS = 400;
@@ -116,7 +116,7 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, save, pack };
 }
 
-/** The panel package `id`'s `options.luau` makes with `chosen`, made again a moment after the script is edited. */
+/** The panel package `id`'s `config.luau` makes with `chosen`, made again a moment after the script is edited. */
 export function useOptionsPanel(id: string, source: string | undefined, chosen: Chosen): OptionsPanel | null {
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const chosenKey = JSON.stringify(chosen);

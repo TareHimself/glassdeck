@@ -31,11 +31,13 @@ local function outline(size: vector, radius: number): Outline
     local parts: { Part } = {}
     local at = 0
     local function edge(from: vector, along: vector, normal: vector, length: number)
-        table.insert(parts, { kind = "edge", at = at, length = length, from = from, along = along, normal = normal })
+        local part: Part = { kind = "edge", at = at, length = length, from = from, along = along, normal = normal }
+        table.insert(parts, part)
         at += length
     end
     local function corner(centre: vector, angle: number)
-        table.insert(parts, { kind = "corner", at = at, length = math.pi * r / 2, centre = centre, angle = angle })
+        local part: Part = { kind = "corner", at = at, length = math.pi * r / 2, centre = centre, angle = angle }
+        table.insert(parts, part)
         at += math.pi * r / 2
     end
     edge(vector.create(-hx + r, -hy), vector.create(1, 0), vector.create(0, -1), size.x - 2 * r)

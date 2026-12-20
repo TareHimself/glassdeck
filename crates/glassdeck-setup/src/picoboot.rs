@@ -8,6 +8,8 @@ use nusb::{DeviceInfo, MaybeFuture};
 use nusb::descriptors::TransferType;
 use nusb::transfer::{Buffer, Bulk, Direction, In, Out};
 
+use crate::flash_image::PARTITION_OFFSET;
+
 pub const BOOT_ROM_VID: u16 = 0x2E8A;
 pub const BOOT_ROM_PID: u16 = 0x0003;
 pub const FLASH_BASE: u32 = 0x1000_0000;
@@ -35,6 +37,25 @@ pub struct BootRom {
     out: nusb::Endpoint<Bulk, Out>,
     input: nusb::Endpoint<Bulk, In>,
     token: u32,
+}
+
+/// The part of flash a write is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    /// Everything below the settings partition
+    Firmware,
+    /// The settings partition, which holds the factory calibration
+    Settings,
+}
+
+fn check_rewrite(area: Area, offset: u32, len: usize) -> Result<()> {
+    ensure!(
+        offset.is_multiple_of(SECTOR) && len == SECTOR as usize && offset <= FLASH_SIZE - SECTOR,
+        "a sector rewrite must be one whole 4 KiB sector inside the 16 MiB chip"
+    );
+    let found = if offset < PARTITION_OFFSET as u32 { Area::Firmware } else { Area::Settings };
+    ensure!(found == area, "the sector at {offset:#08x} is in the {found:?} part of flash, and this write is only for {area:?}");
+    Ok(())
 }
 
 /// A physical USB port. The boot ROM can't say which board it's on, but a board stays on its port
@@ -174,14 +195,10 @@ impl BootRom {
         Ok(data)
     }
 
-    /// Erases the 4 KiB sector at `offset`, writes `data` into it and reads it back.
-    pub fn rewrite_sector(&mut self, offset: u32, data: &[u8]) -> Result<()> {
-        if !offset.is_multiple_of(SECTOR)
-            || data.len() != SECTOR as usize
-            || offset + SECTOR > FLASH_SIZE
-        {
-            bail!("a sector rewrite must be one whole 4 KiB sector inside the 16 MiB chip");
-        }
+    /// Erases the 4 KiB sector at `offset`, writes `data` into it and reads it back. Refuses a
+    /// sector outside `area`.
+    pub fn rewrite_sector(&mut self, area: Area, offset: u32, data: &[u8]) -> Result<()> {
+        check_rewrite(area, offset, data.len())?;
         let range = |len: u32| {
             let mut args = [0u8; 8];
             args[..4].copy_from_slice(&(FLASH_BASE + offset).to_le_bytes());
@@ -215,5 +232,32 @@ impl BootRom {
         args[4..8].copy_from_slice(&SRAM_END.to_le_bytes());
         args[8..].copy_from_slice(&REBOOT_DELAY_MS.to_le_bytes());
         self.simple(REBOOT, &args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_firmware_write_never_reaches_the_settings_partition() {
+        let partition = PARTITION_OFFSET as u32;
+        let sector = SECTOR as usize;
+        assert!(check_rewrite(Area::Firmware, 0, sector).is_ok());
+        assert!(check_rewrite(Area::Firmware, partition - SECTOR, sector).is_ok());
+        for offset in (partition..FLASH_SIZE).step_by(sector) {
+            assert!(check_rewrite(Area::Firmware, offset, sector).is_err(), "{offset:#08x}");
+            assert!(check_rewrite(Area::Settings, offset, sector).is_ok(), "{offset:#08x}");
+        }
+        assert!(check_rewrite(Area::Settings, partition - SECTOR, sector).is_err());
+    }
+
+    #[test]
+    fn only_one_whole_sector_inside_the_chip_is_written() {
+        let sector = SECTOR as usize;
+        for (offset, len) in [(1, sector), (0, sector - 1), (0, 2 * sector), (FLASH_SIZE, sector), (u32::MAX - SECTOR + 1, sector)] {
+            assert!(check_rewrite(Area::Firmware, offset, len).is_err(), "{offset:#08x} {len}");
+            assert!(check_rewrite(Area::Settings, offset, len).is_err(), "{offset:#08x} {len}");
+        }
     }
 }

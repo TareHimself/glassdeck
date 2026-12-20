@@ -1,15 +1,17 @@
 import { checkLibrary, useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { fileSrc } from "../previews";
 import { useEffect, useState } from "react";
 import { commands, type ImageBackground, type LibraryError } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, Card } from "../ui";
 import { Loading } from "../components/Loading";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeLibraryError } from "../library";
 import { chooseLabel, usePicker } from "../picking";
-import styles from "./VideoPage.module.css";
+import { editorClass } from "../components/EditorParts";
+import pageStyles from "../components/Page.module.css";
+import { FactGrid, MediaStage, mediaClass } from "../components/MediaParts";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 
@@ -39,7 +41,7 @@ export function ImagePage({ id }: { id: string }) {
   const { background, record, path, width, height } = loaded.image;
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={background.title}
@@ -51,31 +53,25 @@ export function ImagePage({ id }: { id: string }) {
       {applying.problem && <Problem>{applying.problem}</Problem>}
       {replacing.problem && <Problem>{describeLibraryError(replacing.problem)}</Problem>}
 
-      <div className={styles.columns}>
-        <section aria-label="Preview" className={styles.preview}>
-          <div className={styles.stage}>
-            <img className={styles.video} alt={background.title} src={`${convertFileSrc(path)}?at=${loaded.at}`} />
+      <div className={editorClass.topColumns}>
+        <section aria-label="Preview" className={pageStyles.main}>
+          <MediaStage>
+            <img className={mediaClass.fill} alt={background.title} src={fileSrc(path, loaded.at)} />
             {replacing.picking.state === "loading" && <Loading label="Fitting the new picture to the keyboard" />}
-          </div>
+          </MediaStage>
         </section>
 
-        <aside className={styles.aside}>
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Image</h2>
-              <Button className={styles.small} disabled={replacing.busy} onClick={() => void replacing.choose()}>
+        <aside className={editorClass.aside}>
+          <Card
+            title="Image"
+            side={
+              <Button size="sm" disabled={replacing.busy} onClick={() => void replacing.choose()}>
                 {chooseLabel(replacing.picking, "Replace file")}
               </Button>
-            </div>
-            <div className={styles.facts}>
-              <span className={styles.muted}>Size</span>
-              <span>
-                {width} × {height}
-              </span>
-              <span className={styles.muted}>From</span>
-              <span className={styles.from}>{record.from}</span>
-            </div>
-          </section>
+            }
+          >
+            <FactGrid facts={[["Size", `${width} × ${height}`]]} from={record.from} />
+          </Card>
         </aside>
       </div>
     </div>

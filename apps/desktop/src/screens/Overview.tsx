@@ -1,76 +1,57 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import { Link, useLocation } from "react-router";
+import { useLocation, useMatch } from "react-router";
 import {
   BUILT_IN_BACKGROUND,
   BUILT_IN_EFFECT,
-  commands,
-  EFFECT_SCALE,
-  events,
   PANEL_SIZE,
   SMALLEST_WIDGET,
   type BackgroundSummary,
-  type EffectPicture,
   type EffectSummary,
-  type LibraryError,
   type PanelLayout,
-  type PanelRect,
-  type PreviewRun,
   type RunsOn,
   type StreamEntry,
   type ThemeWidget,
   type WidgetSummary,
 } from "../bindings";
-import { Button } from "../components/Button";
-import { BACK_TO_OVERVIEW, PageHeader } from "../components/PageHeader";
-import { Select } from "../components/Select";
-import { Segments } from "../components/Segments";
+import { Button, ButtonLink, Card, Columns, Inline, PlainButton, Segments, Select, Stack, Text, TextLink } from "../ui";
+import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { IncompatibleSign } from "../components/Incompatible";
-import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
+import { BackgroundThumb } from "../components/Thumbs";
 import { Loading } from "../components/Loading";
 import { Problem } from "../components/Problem";
 import { applyState, useApplyTheme, useNeedsApplying, type ApplyState } from "../applying";
 import { setDraft, sameTheme, useSeededDraft } from "../draft";
-import { nextPreviewRun } from "../previews";
-import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd, type ActiveTheme, type Connection } from "../glassdeckd";
+import { describeError, shownTheme, themeProblem, useGlassdeckd, type ActiveTheme, type Connection } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer } from "../library";
-import { previewedOf, RING_TITLE, useEffectPreview, useEffectStill } from "../effects";
+import { describeLibraryError } from "../library";
+import { RING_TITLE, useEffectStill } from "../effects";
 import { pngUrl } from "../previews";
-import { Latest, useLatest } from "../latest";
 import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
 import { SelectedWidget } from "./SelectedWidget";
-import { gripsFor, SelectionFrame } from "./SelectionFrame";
+import { placedOnPanel } from "../components/KeyPreview";
+import { gripsFor, SelectionFrame } from "../components/SelectionFrame";
 import { addedWidget } from "./Widgets";
-import styles from "./Overview.module.css";
+import { useKeyLayersTab } from "./KeyLayersTab";
+import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
+import { OverviewPicture, UnderPicture, useKeyLooks, useOverviewPicture } from "./OverviewPicture";
+import { useDraftLayers } from "../keyLayers";
+import pageStyles from "../components/Page.module.css";
+import { overviewClass } from "../components/OverviewParts";
+import { thumbClass } from "../components/Thumbs";
+import { AddLink } from "../components/AddButton";
 
 
-/** What the background card says when the theme names a background that isn't in the library. */
-const MISSING_BACKGROUND = "Missing background";
 const MISSING_EFFECT = "Missing effect";
 const NO_EFFECT = "None";
-/** The key effect layer's size, in its own pixels */
-const LAYER = { w: PANEL_SIZE.w * EFFECT_SCALE, h: PANEL_SIZE.h * EFFECT_SCALE };
-
-function onLayer(rect: { x: number; y: number; w: number; h: number }) {
-  const percent = (value: number, of: number) => `${(value / of) * 100}%`;
-  return { left: percent(rect.x, LAYER.w), top: percent(rect.y, LAYER.h), width: percent(rect.w, LAYER.w), height: percent(rect.h, LAYER.h) };
-}
-
 /** The effect's still in the Key effect card, or nothing for None. */
 function EffectThumb({ id }: { id: string }) {
   const still = useEffectStill(id);
   if (still.state !== "ready" || !still.picture) return null;
-  return <img className={styles.effectStill} alt="" src={pngUrl(still.picture.png)} />;
+  return <img className={overviewClass.effectStill} alt="" src={pngUrl(still.picture.png)} />;
 }
 
-
-/** A rectangle on the panel as percentages of the preview, which shows the whole panel. */
-function placed(rect: PanelRect) {
-  const percent = (value: number | null, of: number) => `${((value ?? 0) / of) * 100}%`;
-  return { left: percent(rect.x, PANEL_SIZE.w), top: percent(rect.y, PANEL_SIZE.h), width: percent(rect.w, PANEL_SIZE.w), height: percent(rect.h, PANEL_SIZE.h) };
-}
 
 type Size = { w: number; h: number };
 
@@ -136,9 +117,9 @@ function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "
     case "set up":
       return (
         <>
-          <Link className={styles.setUp} to="/keyboard">
+          <TextLink to="/keyboard" className="text-sm">
             Set up the keyboard to apply
-          </Link>
+          </TextLink>
           <Button variant="primary" disabled>
             Apply to keyboard
           </Button>
@@ -146,7 +127,7 @@ function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "
       );
     case "up to date":
       return (
-        <Button variant="quiet" className={styles.upToDate} disabled>
+        <Button variant="done" disabled>
           Keyboard up to date
         </Button>
       );
@@ -164,83 +145,6 @@ function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "
       );
   }
 }
-
-function tileOf(tile: Tile | undefined, title: string) {
-  if (tile && "png" in tile) return <img className={styles.tile} alt={title} src={`data:image/png;base64,${tile.png}`} />;
-  return <span title={tile?.stopped}>{title}</span>;
-}
-
-type Tile = { png: string } | { stopped: string };
-
-/** Each placed widget's latest tile, by its place in the theme's widgets. */
-class Tiles {
-  private readonly latest: Latest<Tile | undefined>[] = [];
-
-  at(index: number): Latest<Tile | undefined> {
-    return (this.latest[index] ??= new Latest<Tile | undefined>(undefined));
-  }
-
-  /** Forgets the tiles of widgets past the first `count`. */
-  keep(count: number) {
-    for (const tile of this.latest.slice(count)) tile.set(undefined);
-  }
-}
-
-/** One widget's tile: a new frame draws this again, and not the Overview. */
-function WidgetTile({ tile, title }: { tile: Latest<Tile | undefined>; title: string }) {
-  return tileOf(useLatest(tile), title);
-}
-
-/** The key effect's latest frame: a new frame draws this again, and not the Overview. */
-function EffectLayer({ picture }: { picture: Latest<EffectPicture | null> }) {
-  const shown = useLatest(picture);
-  if (!shown) return null;
-  return <img className={styles.effect} alt="" data-layer="key-effect" src={pngUrl(shown.png)} style={onLayer({ x: shown.x, y: shown.y, w: shown.width, h: shown.height })} />;
-}
-
-/** Every placed widget running at once, and why they couldn't start, if they couldn't. */
-function useWidgetTiles(widgets: ThemeWidget[]): { tiles: Tiles; failed: LibraryError | null } {
-  const [tiles] = useState(() => new Tiles());
-  const [failed, setFailed] = useState<LibraryError | null>(null);
-  const key = JSON.stringify(widgets.map((w) => [w.package, w.w, w.h, w.options]));
-  const run = useRef<PreviewRun | null>(null);
-
-  useEffect(() => {
-    const listening = events.widgetLayerUpdate.listen(({ payload }) => {
-      if (payload.run !== run.current) return;
-      const change = payload.change;
-      tiles.at(change.index).set(change.state === "tile" ? { png: change.png } : { stopped: change.reason });
-    });
-    return () => {
-      void listening.then((unlisten) => unlisten());
-      void commands.stopWidgetLayer();
-    };
-  }, [tiles]);
-
-  useEffect(() => {
-    setFailed(null);
-    tiles.keep(widgets.length);
-    const started = nextPreviewRun();
-    run.current = started;
-    const placed = widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} }));
-    void commands.previewWidgetLayer(placed, started).then((result) => {
-      if (result.status === "error" && run.current === started) setFailed(result.error);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-
-  return { tiles, failed };
-}
-
-/** One of the library's lists, as the Overview loads it. */
-type Listed<T> = { state: "loading" } | { state: "ready"; items: T[] } | { state: "failed"; error: LibraryError };
-
-
-function listed<T, L>(answer: Answer<L>, items: (list: L) => T[]): Listed<T> {
-  return answer.status === "ok" ? { state: "ready", items: items(answer.data) } : { state: "failed", error: answer.error };
-}
-
-const itemsOf = <T,>(list: Listed<T>): T[] => (list.state === "ready" ? list.items : []);
 
 const RUNS_ON: { value: RunsOn; name: ReactNode }[] = [
   {
@@ -268,27 +172,6 @@ const RUNS_ON: { value: RunsOn; name: ReactNode }[] = [
     ),
   },
 ];
-
-function useLibrary() {
-  const [backgrounds, setBackgrounds] = useState<Listed<BackgroundSummary>>({ state: "loading" });
-  const [widgets, setWidgets] = useState<Listed<WidgetSummary>>({ state: "loading" });
-  const [effects, setEffects] = useState<Listed<EffectSummary>>({ state: "loading" });
-  const builtIn = useBuiltInBackground();
-  useEffect(() => {
-    void commands.listBackgrounds().then((r) => setBackgrounds(listed(r, (l) => l.backgrounds)));
-    void commands.listWidgets().then((r) => setWidgets(listed(r, (l) => l.widgets)));
-    void commands.listEffects().then((r) => setEffects(listed(r, (l) => l.effects)));
-  }, []);
-  const failures = [backgrounds, widgets, effects].flatMap((list) => (list.state === "failed" ? [describeLibraryError(list.error)] : []));
-  return {
-    backgrounds: [builtIn, ...itemsOf(backgrounds)],
-    widgets: itemsOf(widgets),
-    effects: itemsOf(effects),
-    /** Whether each list is in, so a package that isn't in it is really missing. */
-    read: { backgrounds: backgrounds.state === "ready", effects: effects.state === "ready" },
-    problems: [...new Set(failures)],
-  };
-}
 
 /** The widget being dragged, where it is now; the draft changes only when the drag ends. */
 type Ghost = { index: number; box: Box; drag: Drag; guides: Guide[] };
@@ -360,13 +243,14 @@ function useArrowNudge(selected: number | null, panel: RefObject<HTMLDivElement 
 
 function StreamCard({ chosen, attached, streams }: { chosen: string | null; attached: boolean; streams: StreamEntry[] }) {
   return (
-    <section className={styles.card}>
-      <div className={styles.cardHead}>
-        <h2 className={styles.cardTitle}>Stream</h2>
-        <span className={styles.live} data-live={attached || undefined} data-hidden={!chosen || undefined} aria-hidden={!chosen || undefined}>
+    <Card
+      title="Stream"
+      side={
+        <span className={overviewClass.live} data-live={attached || undefined} data-hidden={!chosen || undefined} aria-hidden={!chosen || undefined}>
           Live
         </span>
-      </div>
+      }
+    >
       <Select
         label="Stream"
         mono
@@ -378,7 +262,7 @@ function StreamCard({ chosen, attached, streams }: { chosen: string | null; atta
           ...streams.map((s) => ({ value: s.name, label: s.name })),
         ]}
       />
-    </section>
+    </Card>
   );
 }
 
@@ -399,59 +283,61 @@ function BackgroundCard({
   onRunsOn: (runsOn: RunsOn) => void;
 }) {
   return (
-    <section className={styles.card}>
-      <h2 className={styles.cardTitle}>Background</h2>
-      <div className={styles.current}>
-        <BackgroundThumb className={styles.thumb} background={background} />
-        <div className={styles.currentText}>
-          <div className={styles.currentTitle}>{background.title}</div>
-        </div>
+    <Card title="Background">
+      <Inline gap="md">
+        <BackgroundThumb className={thumbClass.small} background={background} />
+        <Text weight="semibold" className="flex-1 min-w-0">
+          {background.title}
+        </Text>
         <IncompatibleSign pkg={background} size={18} />
-      </div>
-      <div className={styles.twoButtons} data-count={3}>
-        <Link className={styles.linkButton} to="/choose/background">
+      </Inline>
+      <Columns cols={3} gap="sm">
+        <ButtonLink size="compact" to="/choose/background">
           Change
-        </Link>
+        </ButtonLink>
         {editable ? (
-          <Link className={styles.linkButton} to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
+          <ButtonLink size="compact" to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
             Edit
-          </Link>
+          </ButtonLink>
         ) : (
-          <Button disabled>Edit</Button>
+          <Button size="compact" disabled>
+            Edit
+          </Button>
         )}
-        <Button className={styles.optionsButton} disabled={!hasOptions} onClick={onOptions}>
+        <Button size="compact" className={overviewClass.optionsButton} disabled={!hasOptions} onClick={onOptions}>
           Options
         </Button>
-      </div>
+      </Columns>
       {runsOn && <Segments fill label="Runs on" options={RUNS_ON} value={runsOn} onChange={onRunsOn} />}
-    </section>
+    </Card>
   );
 }
 
 function EffectCard({ id, title, saved }: { id: string | null; title: string; saved: EffectSummary | undefined }) {
   return (
-    <section className={styles.card}>
-      <h2 className={styles.cardTitle}>Key effect</h2>
-      <div className={styles.current}>
-        <div className={styles.effectThumb}>{id && <EffectThumb id={id} />}</div>
-        <div className={styles.currentText}>
-          <div className={styles.currentTitle}>{title}</div>
-        </div>
+    <Card title="Key effect">
+      <Inline gap="md">
+        <div className={overviewClass.effectThumb}>{id && <EffectThumb id={id} />}</div>
+        <Text weight="semibold" className="flex-1 min-w-0">
+          {title}
+        </Text>
         <IncompatibleSign pkg={saved} size={18} />
-      </div>
-      <div className={styles.twoButtons}>
-        <Link className={styles.linkButton} to="/choose/effect">
+      </Inline>
+      <Columns cols={2} gap="sm">
+        <ButtonLink size="compact" to="/choose/effect">
           Change
-        </Link>
+        </ButtonLink>
         {saved ? (
-          <Link className={styles.linkButton} to={`/effects/${saved.id}`} state={BACK_TO_OVERVIEW}>
+          <ButtonLink size="compact" to={`/effects/${saved.id}`} state={BACK_TO_OVERVIEW}>
             Edit
-          </Link>
+          </ButtonLink>
         ) : (
-          <Button disabled>Edit</Button>
+          <Button size="compact" disabled>
+            Edit
+          </Button>
         )}
-      </div>
-    </section>
+      </Columns>
+    </Card>
   );
 }
 
@@ -465,29 +351,23 @@ type WidgetsCardProps = {
 
 function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: WidgetsCardProps) {
   return (
-    <section className={styles.card}>
-      <div className={styles.cardHead}>
-        <h2 className={styles.cardTitle}>Widgets</h2>
-        <Link className={styles.add} aria-label="Add widget" to="/choose/widget">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <path d="M8 3v10M3 8h10" />
-          </svg>
-        </Link>
-      </div>
-      <div className={styles.widgetList}>
+    <Card title="Widgets" list side={<AddLink label="Add widget" to="/choose/widget" />}>
+      <Stack gap="xs" className="overflow-y-auto" style={{ maxHeight: 232 }}>
         {widgets.map((widget, i) => (
-          <button key={i} type="button" className={styles.widgetRow} aria-pressed={selected === i} onClick={() => onSelect(i)}>
-            <span className={styles.widgetName}>
-              <span className={styles.widgetTitle}>{titleOf(widget.package)}</span>
+          <PlainButton className={overviewClass.widgetRow} key={i} aria-pressed={selected === i} onClick={() => onSelect(i)}>
+            <Inline gap="sm" grow>
+              <Text weight="medium" truncate className="min-w-0">
+                {titleOf(widget.package)}
+              </Text>
               <IncompatibleSign pkg={summaryOf(widget.package)} />
-            </span>
-            <span className={styles.geometry}>
+            </Inline>
+            <Text mono size="xs" tone="muted" style={{ whiteSpace: "nowrap" }}>
               {widget.x}, {widget.y} {widget.w}×{widget.h}
-            </span>
-          </button>
+            </Text>
+          </PlainButton>
         ))}
-      </div>
-    </section>
+      </Stack>
+    </Card>
   );
 }
 
@@ -508,7 +388,7 @@ function WidgetFrame({ index, widget, ghost, title, summary, panelWidth, onDrag,
   const { min, max } = boundsOf(summary, widget);
   return (
     <SelectionFrame
-      style={placed(box)}
+      style={placedOnPanel(box)}
       title={title}
       geometry={`${box.x}, ${box.y} ${box.w}×${box.h}`}
       grips={gripsFor({ w: min.w !== max.w, h: min.h !== max.h })}
@@ -537,7 +417,9 @@ function waitingFor(connection: Connection, theme: ActiveTheme): string | null {
   }
 }
 
+/** One page for both tabs, so switching between them keeps the keyboard and everything it has loaded. */
 export function Overview() {
+  const onKeyLayers = useMatch(KEY_LAYERS_PATH) !== null;
   const connection = useGlassdeckd((s) => s.connection);
   const active = useGlassdeckd((s) => s.theme);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
@@ -545,9 +427,10 @@ export function Overview() {
   const shown = useGlassdeckd(shownTheme);
   const cantShow = useGlassdeckd(themeProblem);
   const draft = useSeededDraft();
-  const library = useLibrary();
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
-  const streams = useGlassdeckd((s) => s.streams);
+  const picture = useOverviewPicture(draft);
+  const { layout, library, background, known, streams, attached } = picture;
+  const keyLayers = useKeyLayersTab(draft);
+  const { looks, fnKeys } = useKeyLooks(draft, layout, onKeyLayers ? keyLayers.view : "base", onKeyLayers ? keyLayers.selected : null);
   const [showKeys, setShowKeys] = useState(true);
   const added = addedWidget(useLocation().state);
   const [selected, setSelected] = useState<number | null>(added);
@@ -564,34 +447,13 @@ export function Overview() {
   const placedWidgets = draft?.widgets ?? [];
   const summaryOf = (id: string) => library.widgets.find((w) => w.id === id);
   const { ghost, startDrag } = useWidgetDrag({ panel, layout, widgets: placedWidgets, summaryOf, select: setSelected });
-  useArrowNudge(selected, panel);
+  useArrowNudge(onKeyLayers ? null : selected, panel);
 
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
-
-  const streamStatus = connection.state === "connected" ? connection.status.stream : null;
-  const streamPlaying = streamStatus && "playing" in streamStatus ? streamStatus.playing : null;
-  useEffect(() => {
-    void refreshStreams();
-  }, [streamStatus === null, streamPlaying, streamStatus?.state === "streaming"]);
-
-  /** The chosen stream is attached right now, so it overrides the background, on the keyboard and here. */
-  const attached = !!draft?.stream && streams.some((s) => s.name === draft.stream);
-  const liveStream = attached ? draft?.stream : null;
   const edited = useMemo(() => !!draft && !!shown && !sameTheme(draft, shown), [draft, shown]);
   const effectId = draft?.effect?.package ?? null;
-  const changed = useNeedsApplying(draft ? [draft.background.package, ...placedWidgets.map((w) => w.package), ...(effectId ? [effectId] : [])] : []);
-  const effectPreview = useEffectPreview(effectId ? previewedOf(effectId) : null, effectId ?? "");
-  /** A clicked key goes to the key effect and to a canvas background, as a real press does on the keyboard. */
-  const press = (key: number, down: boolean) => {
-    effectPreview.press(key, down);
-    void commands.pressCanvasKey(key, down);
-  };
-  const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
-  const backgroundId = draft?.background.package ?? BUILT_IN_BACKGROUND;
-  const background = known ?? { ...BUILT_IN, id: backgroundId, title: library.read.backgrounds ? MISSING_BACKGROUND : backgroundId };
-  const { tiles, failed: tilesFailed } = useWidgetTiles(placedWidgets);
+  const controllerId = draft?.stacks?.controller ?? null;
+  const draftLayers = useDraftLayers(draft);
+  const changed = useNeedsApplying(draft ? [draft.background.package, ...placedWidgets.map((w) => w.package), ...(effectId ? [effectId] : []), ...draftLayers.keySets, ...(controllerId ? [controllerId] : [])] : []);
   const optionsSource = useBackgroundOptionsSource(background);
   const canRunOnHost = known?.kind === "canvas" && known.id !== BUILT_IN_BACKGROUND;
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -603,8 +465,8 @@ export function Overview() {
 
   if (connection.state === "lost") {
     return (
-      <div className={styles.page}>
-        <PageHeader title="Overview" />
+      <div className={pageStyles.page}>
+        <OverviewHeader />
         <Problem>{describeError(connection.error)}</Problem>
       </div>
     );
@@ -612,16 +474,16 @@ export function Overview() {
   if (!draft) {
     const waiting = waitingFor(connection, active);
     return (
-      <div className={styles.page}>
-        <PageHeader title="Overview" />
+      <div className={pageStyles.page}>
+        <OverviewHeader />
         {waiting !== null ? (
-          <div className={styles.columns}>
-            <section aria-label="Keyboard preview" className={styles.preview}>
-              <div className={styles.panel}>
+          <div className={pageStyles.columns}>
+            <section aria-label="Keyboard preview" className={pageStyles.main}>
+              <div className={overviewClass.panel}>
                 <Loading label={waiting} />
               </div>
             </section>
-            <aside className={styles.aside} />
+            <aside className={pageStyles.aside} />
           </div>
         ) : (
           active.state === "failed" && <Problem>{describeError(active.error)}</Problem>
@@ -638,16 +500,21 @@ export function Overview() {
     setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).filter((_, i) => i !== index) }));
     setSelected(null);
   };
-  const area = layout?.widget_area;
+  const editing = {
+    selected,
+    clear: () => setSelected(null),
+    grab: (e: ReactPointerEvent, index: number) => startDrag(e, index, { kind: "move" }),
+    select: setSelected,
+    remove: removeWidget,
+  };
 
   return (
-    <div className={styles.page}>
-      <PageHeader
-        title="Overview"
+    <div className={pageStyles.page}>
+      <OverviewHeader
         actions={
           <>
-            <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>
-            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed, applying })} updating={updating} onApply={() => void apply()} />
+            {!onKeyLayers && <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>}
+            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed: changed || draftLayers.edited, applying })} updating={updating} onApply={() => void apply()} />
           </>
         }
       />
@@ -658,64 +525,26 @@ export function Overview() {
         cantShow !== null && <Problem>{`The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
       )}
       {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
-      {library.problems.map((text) => (
+      {[...library.problems, ...(onKeyLayers ? keyLayers.problems : [])].map((text) => (
         <Problem key={text}>{text}</Problem>
       ))}
-      {tilesFailed && <Problem>{describeLibraryError(tilesFailed)}</Problem>}
+      {picture.tilesFailed && <Problem>{describeLibraryError(picture.tilesFailed)}</Problem>}
 
-      <div className={styles.columns}>
-        <section aria-label="Keyboard preview" className={styles.preview}>
-          <div className={styles.stage}>
-            <div className={styles.panel} ref={panelRef} onPointerDown={() => setSelected(null)}>
-              <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
-              {liveStream && <StreamLayer key={liveStream} className={styles.layer} name={liveStream} />}
-              {/* Over the background and under the widgets and keys, as on the keyboard */}
-              <EffectLayer picture={effectPreview.picture} />
-              {area && <div className={styles.area} style={placed(area)} />}
-              {layout &&
-                placedWidgets.map((widget, i) => {
-                  const box = ghost?.index === i ? ghost.box : widget;
-                  return (
-                    <div
-                      key={i}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`Select ${titleOf(widget.package)}`}
-                      aria-pressed={selected === i}
-                      className={styles.widget}
-                      style={placed(box)}
-                      onPointerDown={(e) => startDrag(e, i, { kind: "move" })}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") setSelected(i);
-                        if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
-                      }}
-                    >
-                      <WidgetTile tile={tiles.at(i)} title={titleOf(widget.package)} />
-                    </div>
-                  );
-                })}
-              {showKeys &&
-                layout?.keys.map((key, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    className={styles.key}
-                    style={placed(key)}
-                    aria-label={`Press ${layout.labels[i] || "Space"}`}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      press(i, true);
-                    }}
-                    onPointerUp={() => press(i, false)}
-                    onPointerLeave={(e) => e.buttons > 0 && press(i, false)}
-                  >
-                    {layout.labels[i]}
-                  </button>
-                ))}
-            </div>
-            <div className={styles.controls}>
-              {ghost?.guides.map((guide) => <span key={`${guide.axis}${guide.at}`} className={styles.guide} style={guideStyle(guide)} />)}
-              {selected !== null && selectedWidget && (
+      <div className={pageStyles.columns}>
+        <section aria-label="Keyboard preview" className={pageStyles.main}>
+          <div className={overviewClass.stage}>
+            <OverviewPicture
+              picture={picture}
+              theme={draft}
+              looks={showKeys || onKeyLayers ? looks : null}
+              onPress={(key) => onKeyLayers && fnKeys.includes(key) && keyLayers.toggleFn()}
+              panelRef={panelRef}
+              boxOf={(widget, i) => (ghost?.index === i ? ghost.box : widget)}
+              editing={onKeyLayers ? undefined : editing}
+            />
+            <div className={overviewClass.controls}>
+              {ghost?.guides.map((guide) => <span key={`${guide.axis}${guide.at}`} className={overviewClass.guide} style={guideStyle(guide)} />)}
+              {!onKeyLayers && selected !== null && selectedWidget && (
                 <WidgetFrame
                   index={selected}
                   widget={selectedWidget}
@@ -729,10 +558,13 @@ export function Overview() {
               )}
             </div>
           </div>
+          <UnderPicture>{onKeyLayers && keyLayers.under}</UnderPicture>
         </section>
 
-        <aside className={styles.aside}>
-          {optionsOpen && optionsSource ? (
+        <aside className={pageStyles.aside}>
+          {onKeyLayers ? (
+            keyLayers.aside
+          ) : optionsOpen && optionsSource ? (
             <BackgroundOptionsDrawer
               background={background}
               source={optionsSource}

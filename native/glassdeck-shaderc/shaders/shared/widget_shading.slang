@@ -227,7 +227,7 @@ float4 shadeBitmap<S : IShape>(S shape, float2 p)
     float4 at = shape.colour_at;
     float mask = b.x > 0.0 ? coverage(roundBox(p - a.xy - a.zw * 0.5, a.zw * 0.5, b.x)) : 1.0;
     float2 q = filtered((p - a.xy) / a.zw * b.yz, b.yz, a.zw / b.yz, b.w);
-    return shape.sampleImage(lerp(at.xy, at.zw, q / b.yz)) * mask;
+    return shape.sampleImage(lerp(at.xy, at.zw, q / b.yz)) * shape.first * mask;
 }
 
 // Rays from the pixel toward +x and +y count signed crossings (nonzero winding), each softened by how

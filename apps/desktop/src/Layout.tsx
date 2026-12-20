@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useMatch } from "react-router";
 import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
 import { installedOf, useKeyboard } from "./keyboard";
 import { useUpdating } from "./keyboardUpdate";
@@ -8,7 +8,7 @@ import styles from "./Layout.module.css";
 /** The line under the link state: the keyboard's address, hidden until asked for, or a reason. */
 type Detail = { kind: "address"; address: string } | { kind: "text"; text: string };
 
-function linkSummary(connection: Connection): { on: boolean; label: string; detail: Detail } {
+function linkSummary(connection: Connection): { on: boolean; label: string; detail: Detail; warn?: boolean } {
   switch (connection.state) {
     case "connecting":
     case "syncing":
@@ -19,7 +19,7 @@ function linkSummary(connection: Connection): { on: boolean; label: string; deta
       return { on: false, label: "No glassdeckd", detail: { kind: "text", text: describeError(connection.error) } };
     case "connected": {
       const { link } = connection.status;
-      return { on: link.connection.state === "connected", label: keyboardLabel(link.connection), detail: { kind: "address", address: link.keyboard } };
+      return { on: link.connection.state === "connected", warn: link.connection.state === "incompatible", label: keyboardLabel(link.connection), detail: { kind: "address", address: link.keyboard } };
     }
   }
 }
@@ -94,7 +94,25 @@ const SETTINGS_ICON = (
   </NavIcon>
 );
 
+const LAYERS_ICON = (
+  <NavIcon>
+    <path d="M9 2l7 3.5-7 3.5-7-3.5z" />
+    <path d="M2 9l7 3.5 7-3.5" />
+    <path d="M2 12.5l7 3.5 7-3.5" />
+  </NavIcon>
+);
+
+const KEY_SETS_ICON = (
+  <NavIcon>
+    <rect x="2" y="2" width="6" height="6" rx="1.5" />
+    <rect x="10" y="2" width="6" height="6" rx="1.5" />
+    <rect x="2" y="10" width="6" height="6" rx="1.5" />
+    <rect x="10" y="10" width="6" height="6" rx="1.5" />
+  </NavIcon>
+);
+
 export function Layout() {
+  const onKeyLayersTab = useMatch("/key-layers") !== null;
   const connection = useGlassdeckd((s) => s.connection);
   const link = linkSummary(connection);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
@@ -103,7 +121,7 @@ export function Layout() {
   return (
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>
-        <NavLink className={styles.item} to="/" end>
+        <NavLink className={({ isActive }) => (isActive || onKeyLayersTab ? `${styles.item} active` : styles.item)} to="/" end>
           {OVERVIEW_ICON}
           Overview
         </NavLink>
@@ -118,6 +136,14 @@ export function Layout() {
         <NavLink className={styles.item} to="/backgrounds">
           {BACKGROUNDS_ICON}
           Backgrounds
+        </NavLink>
+        <NavLink className={styles.item} to="/layers">
+          {LAYERS_ICON}
+          Layers
+        </NavLink>
+        <NavLink className={styles.item} to="/key-sets">
+          {KEY_SETS_ICON}
+          Key sets
         </NavLink>
         <NavLink className={styles.item} to="/keyboard">
           {KEYBOARD_ICON}
@@ -135,7 +161,7 @@ export function Layout() {
         <div className={styles.spacer} />
         <div className={styles.link}>
           <div className={styles.linkState}>
-            <span className={styles.dot} data-on={(!needsSetup && link.on) || undefined} data-warn={needsSetup || undefined} />
+            <span className={styles.dot} data-on={(!needsSetup && link.on) || undefined} data-warn={needsSetup || link.warn || undefined} />
             {needsSetup ? "Keyboard needs setup" : link.label}
           </div>
           {link.detail.kind === "address" ? <Address address={link.detail.address} /> : <div className={styles.detail}>{link.detail.text}</div>}
@@ -148,7 +174,7 @@ export function Layout() {
   );
 }
 
-/** A screen of its own, without the sidebar: the libraries in select mode, which end in going back or a pick. */
+/** A screen of its own, without the sidebar: editors and the libraries in select mode, which end in going back or a pick. */
 export function BareLayout() {
   return (
     <main className={styles.bare}>

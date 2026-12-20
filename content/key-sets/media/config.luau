@@ -1,0 +1,6 @@
+key("prev", "Previous", { prevents_default = true })
+key("play", "Play", { prevents_default = true })
+key("next", "Next", { prevents_default = true })
+key("mute", "Mute", { prevents_default = true })
+key("vol_down", "Volume down", { prevents_default = true })
+key("vol_up", "Volume up", { prevents_default = true })

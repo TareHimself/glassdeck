@@ -1,4 +1,4 @@
-//! `options.luau`: what the user can set for a package, declared with calls like
+//! `config.luau`: what the user can set for a package, declared with calls like
 //! `option("speed", field.range(0.08, 0, 0.5))` and `secret("token")`. It runs in a VM holding only `field`,
 //! `color` and `current` (the values so far), first with no stored values to learn the defaults, then again
 //! whenever a value changes. Every run must declare the same options; values only change what's shown.
@@ -210,7 +210,7 @@ impl Panel {
             return Ok(());
         }
         let plural = if paths.len() == 1 { "" } else { "s" };
-        bail!("options.luau declares the secret{plural} {}, but only host.luau can read secrets, and this package has none", paths.join(", "))
+        bail!("config.luau declares the secret{plural} {}, but only host.luau can read secrets, and this package has none", paths.join(", "))
     }
 
     pub fn defaults(&self) -> Values {
@@ -251,7 +251,7 @@ impl Panel {
 
 impl Panel {
     /// `options.d.luau`: `Options` (what `host.luau` gets), `Changed` (the same shape, as booleans),
-    /// `Current` (what `options.luau` and `keyboard.luau` read: `Options` without its secrets) and `CurrentChanged`.
+    /// `Current` (what `config.luau` and `keyboard.luau` read: `Options` without its secrets) and `CurrentChanged`.
     pub fn definitions(&self) -> String {
         fn fields(items: &[Item], depth: usize, leaf: &dyn Fn(Leaf) -> Option<String>, out: &mut String) {
             let indent = "    ".repeat(depth);
@@ -303,6 +303,68 @@ impl Panel {
         out.push_str("}\n");
         out
     }
+
+    /// The table type `keyboard.luau` reads this panel's values as, without secrets, such as
+    /// `{ number: number, picture: boolean }`.
+    pub fn current_type(&self) -> String {
+        fn fields(items: &[Item], out: &mut Vec<String>) {
+            for item in items {
+                match item {
+                    Item::Option(option) => out.push(format!("{}: {}", option.path.key(), lua_type(&option.kind))),
+                    Item::Section { path, items, .. } => {
+                        let mut inner = Vec::new();
+                        fields(items, &mut inner);
+                        out.push(format!("{}: {{ {} }}", path.key(), inner.join(", ")));
+                    }
+                    Item::Secret(_) | Item::Heading(_) => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        fields(&self.items, &mut out);
+        format!("{{ {} }}", out.join(", "))
+    }
+}
+
+fn lua_type(kind: &Kind) -> String {
+    match kind {
+        Kind::Color { .. } => "Color".to_owned(),
+        Kind::Range { .. } | Kind::Number { .. } => "number".to_owned(),
+        Kind::Toggle { .. } => "boolean".to_owned(),
+        Kind::Text { .. } => "string".to_owned(),
+        Kind::Choice { values, .. } => values.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(" | "),
+    }
+}
+
+impl KeySetConfig {
+    /// `key-set-keys.d.luau`: a `<Id>Key` for each key with its typed `options`, the handlers
+    /// `script.keys.<id>` has, and `script` with them.
+    pub fn key_definitions(&self) -> String {
+        let keys: Vec<(&str, String)> = self.keys.iter().map(|key| (key.id.as_str(), key.panel.current_type())).collect();
+        let mut out = String::new();
+        for (id, options) in &keys {
+            let name = key_type_name(id);
+            out.push_str(&format!(
+                "declare extern type {name} extends Key with\n    options: {options}\nend\n\n\
+                 declare extern type {name}Handlers with\n    \
+                 on_pressed: (callback: (key: {name}) -> ()) -> ()\n    \
+                 on_released: (callback: (key: {name}) -> ()) -> ()\n    \
+                 on_draw: (callback: (key: {name}, ui: Ui) -> ()) -> ()\nend\n\n"
+            ));
+        }
+        out.push_str("declare extern type KeySetKeys with\n");
+        for (id, _) in &keys {
+            out.push_str(&format!("    {id}: {}Handlers\n", key_type_name(id)));
+        }
+        out.push_str("end\n\ndeclare extern type KeySetScript extends KeySet with\n    -- Each key config.luau declares.\n    keys: KeySetKeys\nend\n\n-- This script, with its keys and its files.\ndeclare script: KeySetScript\n");
+        out
+    }
+}
+
+/// `vol_down` is `VolDownKey`.
+pub fn key_type_name(id: &str) -> String {
+    let words: String = id.split('_').filter(|w| !w.is_empty()).map(|w| w[..1].to_ascii_uppercase() + &w[1..]).collect();
+    format!("{words}Key")
 }
 
 pub struct OptionsScript {
@@ -327,7 +389,7 @@ impl OptionsScript {
             let missing: Vec<_> = expected.iter().filter(|e| !got.contains(e)).map(|e| e.0.as_str()).collect();
             let extra: Vec<_> = got.iter().filter(|g| !expected.contains(g)).map(|g| g.0.as_str()).collect();
             bail!(
-                "options.luau declared different options for these values (missing: {}; new: {}); every run must declare the same options, and only visibility may change",
+                "config.luau declared different options for these values (missing: {}; new: {}); every run must declare the same options, and only visibility may change",
                 list_or_none(&missing),
                 list_or_none(&extra)
             );
@@ -729,6 +791,11 @@ impl State {
 type SecretPaths = Rc<RefCell<BTreeSet<String>>>;
 
 fn execute(source: &str, values: &Values) -> Result<Panel> {
+    Ok(run_config(source, values, None)?.0)
+}
+
+/// Runs `config.luau`. With `keys` (each key's values), it's a key set's, and `key(...)` declares keys.
+fn run_config(source: &str, values: &Values, keys: Option<&KeyValues>) -> Result<(Panel, Vec<ConfigKey>)> {
     let vm = Vm::with(Standard::Repeatable)?;
     let state = Rc::new(RefCell::new(State::default()));
     let lua = vm.lua();
@@ -738,16 +805,100 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
     let secrets = SecretPaths::default();
     let current = guarded_table(lua, "", &secrets)?;
     lua.globals().set("current", &current).lua_context("injecting current")?;
-    install_structure(lua, &state, &current, &secrets, values)?;
-    vm.load::<()>(source, "options.luau")?;
+    let scope = Scope {
+        values: Rc::new(RefCell::new(values.clone())),
+        tables: Rc::new(RefCell::new(BTreeMap::from([(None, current)]))),
+        secrets,
+    };
+    install_structure(lua, &state, &scope)?;
+    let declared = Rc::new(RefCell::new(Vec::new()));
+    if let Some(keys) = keys {
+        install_key(lua, &state, &scope, keys, &declared)?;
+    }
+    vm.load::<()>(source, "config.luau")?;
+    let panel = panel_of(state.take())?;
+    Ok((panel, declared.take()))
+}
 
-    let mut state = state.take();
+fn panel_of(mut state: State) -> Result<Panel> {
     ensure!(state.sections.is_empty(), "a section didn't finish");
     for option in &state.options {
         check_kind(option).with_context(|| format!("option {}", option.path))?;
     }
     let top = std::mem::take(&mut state.top);
     Ok(Panel { items: finish(top, &state) })
+}
+
+/// What `option` and the rest fill: the values chosen so far, `current` and its sections' tables, and
+/// the secrets `current` refuses. A key's body in a key set gets a scope of its own.
+struct Scope {
+    values: Rc<RefCell<Values>>,
+    tables: Rc<RefCell<BTreeMap<Option<OptionPath>, Table>>>,
+    secrets: SecretPaths,
+}
+
+/// Each placed key's values, by key id.
+pub type KeyValues = BTreeMap<String, Values>;
+
+/// A key a key set's `config.luau` declares with `key(...)`, and the options each placed one has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfigKey {
+    pub id: String,
+    pub title: String,
+    pub prevents_default: bool,
+    pub panel: Panel,
+}
+
+/// A key set's `config.luau` run: the set's own options, and its keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeySetConfig {
+    pub panel: Panel,
+    pub keys: Vec<ConfigKey>,
+}
+
+impl KeySetConfig {
+    pub fn key(&self, id: &str) -> Option<&ConfigKey> {
+        self.keys.iter().find(|key| key.id == id)
+    }
+}
+
+/// A key set's `config.luau`: options at the top are the set's, and `key(id, title, { prevents_default }, body)`
+/// declares a key, whose body declares the options each placed copy of it has. Secrets are refused, as the
+/// keys run on the keyboard.
+pub struct KeySetScript {
+    source: String,
+}
+
+impl KeySetScript {
+    pub fn new(source: &str) -> Self {
+        Self { source: source.to_owned() }
+    }
+
+    pub fn first_pass(&self) -> Result<KeySetConfig> {
+        self.execute(&Values::new(), &KeyValues::new())
+    }
+
+    /// A run for the set's values and each key's (already resolved), refused if it declares different keys
+    /// or options than `first`.
+    pub fn run(&self, first: &KeySetConfig, values: &Values, keys: &KeyValues) -> Result<KeySetConfig> {
+        let config = self.execute(values, keys)?;
+        let ids = |c: &KeySetConfig| c.keys.iter().map(|k| k.id.clone()).collect::<Vec<_>>();
+        ensure!(ids(first) == ids(&config), "config.luau declared different keys for these values; every run must declare the same keys");
+        ensure!(first.panel.signature() == config.panel.signature(), "config.luau declared different set options for these values");
+        for (before, now) in first.keys.iter().zip(&config.keys) {
+            ensure!(before.panel.signature() == now.panel.signature(), "config.luau declared different options for the key {} for these values", now.id);
+        }
+        Ok(config)
+    }
+
+    fn execute(&self, values: &Values, keys: &KeyValues) -> Result<KeySetConfig> {
+        let (panel, keys) = run_config(&self.source, values, Some(keys))?;
+        let secret = panel.secrets().first().map(|s| s.path.to_string()).or_else(|| keys.iter().find_map(|k| k.panel.secrets().first().map(|s| format!("{}.{}", k.id, s.path))));
+        if let Some(secret) = secret {
+            bail!("secret {secret}: a key set can't have secrets, as its keys run on the keyboard");
+        }
+        Ok(KeySetConfig { panel, keys })
+    }
 }
 
 fn finish(items: Vec<Built>, state: &State) -> Vec<Item> {
@@ -799,7 +950,7 @@ fn guarded_table(lua: &Lua, section: &str, secrets: &SecretPaths) -> Result<Tabl
         .create_function(move |_, (_, key): (Table, String)| -> mlua::Result<()> {
             let path = if section.is_empty() { key } else { format!("{section}.{key}") };
             if secrets.borrow().contains(&path) {
-                return Err(mlua::Error::runtime(format!("current.{path} is a secret, and options.luau can't read secrets")));
+                return Err(mlua::Error::runtime(format!("current.{path} is a secret, and config.luau can't read secrets")));
             }
             Err(mlua::Error::runtime(format!("current.{path} isn't declared yet; options read only those declared above them")))
         })
@@ -856,13 +1007,13 @@ fn runtime(e: anyhow::Error) -> mlua::Error {
 }
 
 /// `option`, `secret`, `section` and `heading`, which record into `state` and fill `current` as they go.
-fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, secrets: &SecretPaths, values: &Values) -> Result<()> {
+fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope) -> Result<()> {
     let globals = lua.globals();
-    let tables: Rc<RefCell<BTreeMap<Option<OptionPath>, Table>>> = Rc::new(RefCell::new(BTreeMap::from([(None, current.clone())])));
+    let (tables, secrets) = (&scope.tables, &scope.secrets);
 
     let recording = Rc::clone(state);
-    let known = Rc::clone(&tables);
-    let values = values.clone();
+    let known = Rc::clone(tables);
+    let values = Rc::clone(&scope.values);
     let option = lua
         .create_function(move |lua, (key, second, third): (String, Value, Option<Value>)| {
             check_key(&key).map_err(runtime)?;
@@ -881,7 +1032,7 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, sec
             let mut state = recording.borrow_mut();
             let parent = state.parent().cloned();
             let path = state.claim(&key)?;
-            let value = values.get(path.as_str()).cloned().unwrap_or_else(|| kind.default_value());
+            let value = values.borrow().get(path.as_str()).cloned().unwrap_or_else(|| kind.default_value());
             known.borrow()[&parent].raw_set(key, value.to_lua(lua)?)?;
             let index = state.options.len();
             state.options.push(OptionItem { path, label, kind, visible: true, hint: None });
@@ -915,7 +1066,7 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, sec
     globals.set("secret", secret).lua_context("installing secret")?;
 
     let recording = Rc::clone(state);
-    let known = Rc::clone(&tables);
+    let known = Rc::clone(tables);
     let secret_paths = Rc::clone(secrets);
     let section = lua
         .create_function(move |lua, (key, second, third): (String, Value, Option<Function>)| {
@@ -954,6 +1105,46 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, sec
         .lua_context("creating heading")?;
     globals.set("heading", heading).lua_context("installing heading")?;
     Ok(())
+}
+
+/// `key(id, title, { prevents_default }, body)`, at the top of a key set's `config.luau`. Its body runs in a
+/// scope of its own: its options and its `current` are that key's.
+fn install_key(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope, keys: &KeyValues, declared: &Rc<RefCell<Vec<ConfigKey>>>) -> Result<()> {
+    let recording = Rc::clone(state);
+    let (values, tables, secrets) = (Rc::clone(&scope.values), Rc::clone(&scope.tables), Rc::clone(&scope.secrets));
+    let (keys, declared) = (keys.clone(), Rc::clone(declared));
+    let key = lua
+        .create_function(move |lua, (id, title, flags, body): (String, String, Option<Table>, Option<Function>)| {
+            check_key(&id).map_err(|e| mlua::Error::runtime(format!("key {id:?}: {e:#}")))?;
+            if !recording.borrow().sections.is_empty() {
+                return Err(mlua::Error::runtime(format!("key {id} is inside a section; keys are declared at the top of config.luau")));
+            }
+            if declared.borrow().iter().any(|k: &ConfigKey| k.id == id) {
+                return Err(mlua::Error::runtime(format!("key {id} is declared twice")));
+            }
+            let prevents_default = match &flags {
+                Some(flags) => flags.get::<Option<bool>>("prevents_default")?.unwrap_or(false),
+                None => false,
+            };
+            let own = guarded_table(lua, "", &secrets).map_err(runtime)?;
+            let outer_state = std::mem::take(&mut *recording.borrow_mut());
+            let outer_tables = std::mem::replace(&mut *tables.borrow_mut(), BTreeMap::from([(None, own.clone())]));
+            let outer_values = std::mem::replace(&mut *values.borrow_mut(), keys.get(&id).cloned().unwrap_or_default());
+            let outer_current: Table = lua.globals().get("current")?;
+            lua.globals().set("current", own)?;
+            if let Some(body) = body {
+                body.call::<()>(())?;
+            }
+            lua.globals().set("current", outer_current)?;
+            *values.borrow_mut() = outer_values;
+            *tables.borrow_mut() = outer_tables;
+            let own_state = std::mem::replace(&mut *recording.borrow_mut(), outer_state);
+            let panel = panel_of(own_state).map_err(|e| mlua::Error::runtime(format!("key {id}: {e:#}")))?;
+            declared.borrow_mut().push(ConfigKey { id, title, prevents_default, panel });
+            Ok(())
+        })
+        .lua_context("creating key")?;
+    lua.globals().set("key", key).lua_context("installing key")
 }
 
 #[cfg(test)]
@@ -1204,4 +1395,47 @@ mod tests {
             assert!(parse_color(bad).is_err(), "{bad}");
         }
     }
+
+    const OBS: &str = r##"
+        option("accent", "Current scene outline", field.color(color.hex("#6aa8ff")))
+        key("record", "Record", { prevents_default = true })
+        key("mute", "Mute mic")
+        key("scene", "Scene", { prevents_default = true }, function()
+            option("number", "Scene", field.number(1):min(1):max(12))
+            option("picture", "Show the scene's picture", field.toggle(true)):visible(current.number > 1)
+        end)
+    "##;
+
+    #[test]
+    fn a_key_set_declares_its_keys_with_their_own_options() {
+        let config = KeySetScript::new(OBS).first_pass().unwrap();
+        assert_eq!(config.panel.options().iter().map(|o| o.path.as_str()).collect::<Vec<_>>(), ["accent"]);
+        let ids: Vec<_> = config.keys.iter().map(|k| (k.id.as_str(), k.title.as_str(), k.prevents_default)).collect();
+        assert_eq!(ids, [("record", "Record", true), ("mute", "Mute mic", false), ("scene", "Scene", true)]);
+        let scene = config.key("scene").unwrap();
+        assert_eq!(scene.panel.options().iter().map(|o| o.path.as_str()).collect::<Vec<_>>(), ["number", "picture"]);
+        assert!(!scene.panel.options()[1].visible, "current is the key's own values");
+        assert!(config.key("mute").unwrap().panel.items.is_empty());
+    }
+
+    #[test]
+    fn a_key_sets_rerun_reads_each_keys_values() {
+        let script = KeySetScript::new(OBS);
+        let first = script.first_pass().unwrap();
+        let keys = KeyValues::from([("scene".to_owned(), Values::from([("number".to_owned(), OptionValue::Number(3.0))]))]);
+        let config = script.run(&first, &Values::new(), &keys).unwrap();
+        assert!(config.key("scene").unwrap().panel.options()[1].visible);
+    }
+
+    #[test]
+    fn a_key_set_refuses_secrets_twice_declared_keys_and_keys_in_sections() {
+        let refused = |source: &str| format!("{:#}", KeySetScript::new(source).first_pass().unwrap_err());
+        assert!(refused("secret('token')").contains("can't have secrets"));
+        assert!(refused("key('a', 'A', nil, function() secret('token') end)").contains("can't have secrets"));
+        assert!(refused("key('a', 'A') key('a', 'A')").contains("declared twice"));
+        assert!(refused("section('s', function() key('a', 'A') end)").contains("inside a section"));
+        assert!(refused("key('vol-up', 'Up')").contains("isn't a key"));
+        assert!(OptionsScript::new("key('a', 'A')").first_pass().is_err(), "only key sets have key");
+    }
+
 }

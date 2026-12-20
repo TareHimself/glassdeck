@@ -10,6 +10,7 @@ clap.workspace = true
 glassdeck-proto.workspace = true
 glassdeck-package.workspace = true
 glassdeck-layout.workspace = true
+glassdeck-key-layers.workspace = true
 glassdeck-luau.workspace = true
 glassdeck-widget.workspace = true
 mlua = { version = "0.12.3", features = ["luau", "serde"] }
@@ -35,3 +36,6 @@ rustix = { version = "1.1.6", features = ["event", "fs", "mm", "net", "param", "
 [target.'cfg(target_os = "linux")'.build-dependencies]
 cc = "1.11.3"
 pkg-config = "0.3.34"
+
+[dev-dependencies]
+glassdeck-messages.workspace = true

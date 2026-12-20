@@ -1,5 +1,5 @@
 -- What the `keyboard.luau` beside a shader gets, in a canvas or a shader key effect. It keeps the state
--- and writes the shader's inputs. What the user can set is in `options.luau`, and `host.luau` sends what
+-- and writes the shader's inputs. What the user can set is in `config.luau`, and `host.luau` sends what
 -- it needs over `bridge`.
 -- You register callbacks with a call, as in `script.on_frame(function(frame) ... end)`, so their
 -- parameters are typed.

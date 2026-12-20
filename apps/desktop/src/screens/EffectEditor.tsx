@@ -3,25 +3,24 @@ import { useParams } from "react-router";
 import { useApplyTheme } from "../applying";
 import { commands, type Draws, type EffectCheck, type Program } from "../bindings";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
-import { Button } from "../components/Button";
+import { Button, Card, Inline, Input, Segments, Text } from "../ui";
+import { PackageDetails, Setting, editorClass } from "../components/EditorParts";
 import { LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
+import pageStyles from "../components/Page.module.css";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { RunNote } from "../components/RunNote";
-import { Segments } from "../components/Segments";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { forgetEffectStill, useEffectPreview, useStripKeys, type LayerKey } from "../effects";
 import { describeLibraryError } from "../library";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { EDIT_SETTLE_MS, listOf, openedAs, useSourceEditor, type Check } from "../sourceEditor";
-import { ResourceGallery } from "./ResourceGallery";
-import widgetStyles from "./WidgetEditor.module.css";
-import styles from "./EffectEditor.module.css";
+import { ResourceGallery } from "../components/ResourceGallery";
 
 const LIBRARY = { to: "/effects", label: "Effects" };
-const SCRIPT_ORDER = ["keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
+const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
 const SHADER_ORDER = ["effect.slang", ...SCRIPT_ORDER];
 const RESOURCES_TAB = "Resources";
 const TIPS: Record<Program, Record<string, string>> = { script: { "keyboard.luau": "Draws each press" }, shader: { "effect.slang": "Draws each press" } };
@@ -139,7 +138,7 @@ export function EffectEditor() {
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
-      <div className={widgetStyles.page}>
+      <div className={pageStyles.page}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
@@ -148,7 +147,7 @@ export function EffectEditor() {
   const { summary: effect } = loaded;
 
   return (
-    <div className={widgetStyles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={effect.title}
@@ -167,9 +166,9 @@ export function EffectEditor() {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
-      <div className={widgetStyles.columns}>
+      <div className={editorClass.columns}>
         <SourcePanel
-          className={widgetStyles.source}
+          className={editorClass.source}
           tabs={order}
           tips={TIPS[program]}
           tab={tab}
@@ -192,40 +191,47 @@ export function EffectEditor() {
           }
         />
 
-        <aside className={widgetStyles.aside}>
-          <section aria-label="Preview" className={widgetStyles.card}>
-            <div className={widgetStyles.cardHead}>
-              <h2 className={widgetStyles.cardTitle}>Preview</h2>
-              <span className={styles.hint}>Click or type</span>
-            </div>
-            <div className={styles.stage}>
-              <LiveEffectStrip className={styles.strip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
+        <aside className={editorClass.aside}>
+          <Card label="Preview" title="Preview" side={
+              <Text size="xs" tone="muted">
+                Click or type
+              </Text>
+            }
+          >
+            <div className="relative">
+              <LiveEffectStrip className={editorClass.previewStrip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
               <RunNote status={runStatus} />
             </div>
-          </section>
+          </Card>
 
-          <section aria-label="Settings" className={widgetStyles.card}>
-            <div className={styles.setting}>
-              <span className={styles.label}>Draws</span>
-              <Segments compact fill label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
-            </div>
-            <div className={styles.setting}>
-              <label htmlFor="ee-linger" className={styles.label}>
-                Linger
-              </label>
-              <div className={styles.linger}>
-                <input id="ee-linger" type="number" min={0} max={MAX_LINGER} step={0.1} value={lingerText} onChange={(e) => setLingerText(e.target.value)} aria-invalid={linger === null || undefined} />
-                <span className={styles.unit}>seconds</span>
-              </div>
-            </div>
-          </section>
+          <Card label="Settings">
+            <Setting label="Draws">
+              <Segments compact label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
+            </Setting>
+            <Setting label="Linger" htmlFor="ee-linger">
+              <Inline gap="sm" wrap>
+                <Input
+                  id="ee-linger"
+                  type="number"
+                  variant="code"
+                  style={{ width: 80 }}
+                  min={0}
+                  max={MAX_LINGER}
+                  step={0.1}
+                  value={lingerText}
+                  onChange={(e) => setLingerText(e.target.value)}
+                  aria-invalid={linger === null || undefined}
+                />
+                <Text size="sm" tone="muted">
+                  seconds
+                </Text>
+              </Inline>
+            </Setting>
+          </Card>
 
-          <section aria-label="Details" className={widgetStyles.details}>
-            <label htmlFor="ee-title">Title</label>
-            <label htmlFor="ee-version">Version</label>
-            <input id="ee-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-            <input id="ee-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-          </section>
+          <Card label="Details">
+            <PackageDetails idPrefix="ee" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
+          </Card>
         </aside>
       </div>
     </div>

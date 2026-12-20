@@ -53,6 +53,8 @@ fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result
     Ok(match (kind, content) {
         (PackageType::Widget, _) => 1,
         (PackageType::Effect, _) => 1,
+        (PackageType::KeySet, _) => 1,
+        (PackageType::Controller, _) => 1,
         (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
         (PackageType::Background, Some("video")) => 1,
         (PackageType::Background, Some("image")) => 2,
@@ -91,7 +93,34 @@ pub enum Kind<C> {
     Widget(WidgetSize),
     /// Draws around each key press, on the key effect layer
     Effect(EffectDetails),
+    /// Keys its `keyboard.luau` declares with `script.key`, which layers place on the keyboard
+    KeySet(KeySetDetails),
+    /// Turns a theme's Controlled key layers on and off
+    Controller(ControllerDetails),
 }
+
+/// A key set's designed keys. Its scripted keys are what its script declares.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeySetDetails {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub designed: Vec<DesignedKey>,
+}
+
+/// A key that only shows one of the set's keyboard resources, maybe tinted, and types as the slot's own key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignedKey {
+    pub id: String,
+    pub title: String,
+    /// A keyboard resource's name, such as `icons/replay.svg` or `gifs/brb.sprite.json`
+    pub look: String,
+    /// `#rrggbbaa`, multiplying the look's colours
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
+}
+
+/// A controller says nothing about itself here either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControllerDetails {}
 
 impl<C> Kind<C> {
     pub fn package_type(&self) -> PackageType {
@@ -99,6 +128,8 @@ impl<C> Kind<C> {
             Kind::Background(_) => PackageType::Background,
             Kind::Widget(_) => PackageType::Widget,
             Kind::Effect(_) => PackageType::Effect,
+            Kind::KeySet(_) => PackageType::KeySet,
+            Kind::Controller(_) => PackageType::Controller,
         }
     }
 }
@@ -109,6 +140,8 @@ pub enum PackageType {
     Background,
     Widget,
     Effect,
+    KeySet,
+    Controller,
 }
 
 impl PackageType {
@@ -117,11 +150,13 @@ impl PackageType {
             PackageType::Background => "background",
             PackageType::Widget => "widget",
             PackageType::Effect => "effect",
+            PackageType::KeySet => "key_set",
+            PackageType::Controller => "controller",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [PackageType::Background, PackageType::Widget, PackageType::Effect].into_iter().find(|t| t.as_str() == text)
+        [PackageType::Background, PackageType::Widget, PackageType::Effect, PackageType::KeySet, PackageType::Controller].into_iter().find(|t| t.as_str() == text)
     }
 }
 
@@ -430,14 +465,14 @@ impl<C> Manifest<C> {
     pub fn widget(&self) -> Option<&WidgetSize> {
         match &self.kind {
             Kind::Widget(size) => Some(size),
-            Kind::Background(_) | Kind::Effect(_) => None,
+            Kind::Background(_) | Kind::Effect(_) | Kind::KeySet(_) | Kind::Controller(_) => None,
         }
     }
 
     pub fn effect(&self) -> Option<&EffectDetails> {
         match &self.kind {
             Kind::Effect(details) => Some(details),
-            Kind::Background(_) | Kind::Widget(_) => None,
+            Kind::Background(_) | Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) => None,
         }
     }
 }

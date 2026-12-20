@@ -37,7 +37,7 @@ pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFr
 pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction};
 pub use manifest::{
-    Content, EffectArea, EffectDetails, EffectProgram, FrameRate, Kind, Manifest, NewerFormat, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
+    Content, ControllerDetails, DesignedKey, EffectArea, EffectDetails, EffectProgram, FrameRate, KeySetDetails, Kind, Manifest, NewerFormat, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check, write_details,
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
@@ -52,8 +52,9 @@ use format::BoardManifest;
 pub const MANIFEST: &str = "manifest.json";
 pub const KEYBOARD_SCRIPT: &str = "keyboard.luau";
 pub const HOST_SCRIPT: &str = "host.luau";
-/// What the user can set, declared in Luau; only the host runs it, so it never reaches the keyboard.
-pub const OPTIONS_SCRIPT: &str = "options.luau";
+/// What the user can set, declared in Luau. Only the host runs it, so it never reaches the keyboard,
+/// except a key set's, which also declares its keys.
+pub const CONFIG_SCRIPT: &str = "config.luau";
 /// The messages between the package's two halves, as Luau types; read by both, so on both sides
 pub const BRIDGE_SCRIPT: &str = "bridge.luau";
 /// A canvas's compiled GLSL ES 3.00 fragment shader
@@ -222,6 +223,11 @@ impl<F: Format> Package<F> {
         self.text(KEYBOARD_SCRIPT)
     }
 
+    /// A board holds it only for a key set, whose keys and their options it declares.
+    pub fn options_script(&self) -> Result<Option<String>> {
+        self.text(CONFIG_SCRIPT)
+    }
+
     pub fn bridge_script(&self) -> Result<Option<String>> {
         self.text(BRIDGE_SCRIPT)
     }
@@ -246,10 +252,6 @@ impl<F: Format> Package<F> {
 }
 
 impl Deck {
-    pub fn options_script(&self) -> Result<Option<String>> {
-        self.text(OPTIONS_SCRIPT)
-    }
-
     pub fn host_script(&self) -> Result<Option<String>> {
         self.text(HOST_SCRIPT)
     }
@@ -274,7 +276,7 @@ impl Deck {
 
     /// Whether the host runs part of this package: it has options or a host half.
     pub fn runs_on_host(&self) -> bool {
-        self.entries.contains_key(OPTIONS_SCRIPT) || self.entries.contains_key(HOST_SCRIPT)
+        self.entries.contains_key(CONFIG_SCRIPT) || self.entries.contains_key(HOST_SCRIPT)
     }
 
     /// Writes the `.board` the keyboard gets: what it runs, without what only the host uses. `compiler`
@@ -342,6 +344,8 @@ impl Deck {
             Kind::Background(Content::Video { file, format }) => (Kind::Background(Content::Video { file: file.clone(), format: *format }), None),
             Kind::Background(Content::Image { file }) => (Kind::Background(Content::Image { file: file.clone() }), None),
             Kind::Widget(size) => (Kind::Widget(*size), None),
+            Kind::KeySet(details) => (Kind::KeySet(details.clone()), None),
+            Kind::Controller(details) => (Kind::Controller(*details), None),
             Kind::Effect(details @ EffectDetails { program: EffectProgram::Shader, .. }) => {
                 let code = compiler.compile_effect(&EffectSource { shader: source(EFFECT_SOURCE)?, scripted })?;
                 (Kind::Effect(*details), Some(BoardCode::Effect(code)))
@@ -770,7 +774,7 @@ pub(crate) mod tests {
     #[test]
     fn a_shader_effects_board_has_its_code_and_a_script_effect_isnt_compiled() {
         let scratch = Scratch::new("effect-board");
-        let deck = effect_deck(&scratch, "shader", &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT]).unwrap();
+        let deck = effect_deck(&scratch, "shader", &[KEYBOARD_SCRIPT, CONFIG_SCRIPT]).unwrap();
         let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
         names.sort();
@@ -807,13 +811,13 @@ pub(crate) mod tests {
             assert!(error.contains("can't hold") && error.contains(name), "{error}");
         }
         let scratch = Scratch::new("deck-scripts");
-        assert!(canvas_deck(&scratch, &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).is_ok());
+        assert!(canvas_deck(&scratch, &[KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).is_ok());
     }
 
     #[test]
     fn a_board_has_a_canvass_code_and_neither_its_source_nor_host_files() {
         let scratch = Scratch::new("board");
-        let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).unwrap();
+        let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).unwrap();
         let error = format!("{:#}", deck.write_board(&scratch.0.join("glow.board"), NothingToCompile, crate::BoardPictures::AsTheyAre).err().unwrap());
         assert!(error.contains("nothing to compile it"), "{error}");
         let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();

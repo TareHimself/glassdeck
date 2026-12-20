@@ -3,7 +3,7 @@ import { EFFECT_ROOM_AROUND_KEY, type EffectPicture } from "../bindings";
 import type { LayerKey, LayerRect } from "../effects";
 import { useLatest, type Latest } from "../latest";
 import { pngUrl } from "../previews";
-import { classes } from "./classes";
+import { classes } from "../ui";
 import styles from "./EffectStrip.module.css";
 
 /** How tall a key is drawn, in CSS pixels; everything else scales with it. */

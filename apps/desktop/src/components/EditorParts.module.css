@@ -1,0 +1,123 @@
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: var(--space-md);
+}
+
+.note {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.choices {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.choice {
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--frame);
+  background: var(--sunken);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.2;
+}
+
+.choice[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+
+.choiceName {
+  font-weight: 600;
+}
+
+.choiceDetail {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.wallpaperStage {
+  position: relative;
+  height: 220px;
+  border-radius: var(--radius-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 30% 20%, var(--wall-warm), transparent 60%),
+    radial-gradient(circle at 85% 90%, var(--wall-cool), transparent 55%),
+    linear-gradient(180deg, var(--wall-top), var(--wall-bottom));
+}
+
+.outlinedBox {
+  border-radius: var(--radius-md);
+  outline: 1px dashed var(--box-outline);
+  display: flex;
+}
+
+.outlinedBox > img {
+  width: 100%;
+  height: 100%;
+}
+
+.failed {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.previewStrip {
+  height: 264px;
+  border-radius: var(--radius-lg);
+}
+
+.source {
+  flex: 999 1 540px;
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-lg);
+  align-items: stretch;
+}
+
+.topColumns {
+  composes: columns;
+  align-items: flex-start;
+}
+
+.aside {
+  flex: 1 1 340px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.grow {
+  flex: 1 1 200px;
+}
+
+.codeSide {
+  flex: 1 1 440px;
+}
+
+.previewSide {
+  flex: 1.35 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}

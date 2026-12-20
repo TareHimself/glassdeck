@@ -8,6 +8,7 @@ license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+base64 = "0.23.1"
 clap = { version = "4.6.9", features = ["derive"] }
 glassdeck-api = { path = "crates/glassdeck-api" }
 glassdeck-astc = { path = "crates/glassdeck-astc" }
@@ -18,6 +19,7 @@ glassdeck-platform = { path = "crates/glassdeck-platform" }
 glassdeck-capture = { path = "crates/glassdeck-capture" }
 glassdeck-convert = { path = "crates/glassdeck-convert" }
 glassdeck-layout = { path = "crates/glassdeck-layout" }
+glassdeck-key-layers = { path = "crates/glassdeck-key-layers" }
 glassdeck-luau = { path = "crates/glassdeck-luau" }
 glassdeck-luau-check = { path = "crates/glassdeck-luau-check" }
 glassdeck-docs = { path = "crates/glassdeck-docs" }
@@ -69,6 +71,7 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Variant",
+    "Win32_UI_Accessibility",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

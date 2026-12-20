@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { commands, events, PANEL_SIZE, type Dims, type PreviewRun, type Sizing, type Value, type WidgetCheck } from "../bindings";
 import { nextPreviewRun } from "../previews";
-import { Button } from "../components/Button";
+import { Button, Card, classes } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
@@ -12,14 +12,15 @@ import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
-import { OptionControls, type Chosen } from "./OptionControls";
+import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret } from "../secrets";
-import { ResourceGallery } from "./ResourceGallery";
-import styles from "./WidgetEditor.module.css";
+import { ResourceGallery } from "../components/ResourceGallery";
+import { CardNote, ChoiceGrid, PackageDetails, editorClass } from "../components/EditorParts";
+import pageStyles from "../components/Page.module.css";
 
 const LIBRARY = { to: "/widgets", label: "Widgets" };
-const SCRIPT_ORDER = ["keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
-const OPTIONS_SCRIPT = "options.luau";
+const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
+const CONFIG_SCRIPT = "config.luau";
 const RESOURCES_TAB = "Resources";
 const PREVIEW_ROOM = { w: 300, h: 200 };
 
@@ -86,7 +87,7 @@ export function WidgetEditor() {
   );
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
   const [chosen, setChosen] = useState<Chosen>({});
-  const panel = useOptionsPanel(id, files[OPTIONS_SCRIPT], chosen);
+  const panel = useOptionsPanel(id, files[CONFIG_SCRIPT], chosen);
   const started = useRef(false);
 
   const run = useRef<PreviewRun | null>(null);
@@ -150,7 +151,7 @@ export function WidgetEditor() {
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
-      <div className={styles.page}>
+      <div className={pageStyles.page}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
@@ -161,7 +162,7 @@ export function WidgetEditor() {
   const tone: StatusTone = check.state === "done" ? (check.result.problems.length > 0 ? "problem" : "ok") : check.state === "unavailable" ? "problem" : undefined;
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={widget.title}
@@ -170,7 +171,7 @@ export function WidgetEditor() {
           <>
             <Button onClick={() => void editor.runCheck()}>Check</Button>
             <Button onClick={() => void editor.pack()}>Pack .deck</Button>
-            <Button variant="primary" onClick={() => void (editor.dirty && editor.save())}>
+            <Button variant={editor.dirty ? "primary" : "saved"} onClick={() => void (editor.dirty && editor.save())}>
               {editor.dirty ? "Save" : "Saved"}
             </Button>
           </>
@@ -180,9 +181,9 @@ export function WidgetEditor() {
       <IncompatibleNote pkg={widget} />
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
 
-      <div className={styles.columns}>
+      <div className={editorClass.columns}>
         <SourcePanel
-          className={styles.source}
+          className={editorClass.source}
           tabs={SCRIPT_ORDER}
           tab={tab}
           onTab={setTab}
@@ -200,56 +201,49 @@ export function WidgetEditor() {
           }}
         />
 
-        <aside className={styles.aside}>
-          <section aria-label="Preview" className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Preview</h2>
-              {size && (
-                <span className={styles.note}>
+        <aside className={editorClass.aside}>
+          <Card
+            label="Preview"
+            title="Preview"
+            side={
+              size && (
+                <CardNote>
                   {size.w} × {size.h}
                   {scale < 1 ? `  at ${Math.round(scale * 100)}%` : ""}
-                </span>
-              )}
-            </div>
-            <div className={styles.stage}>
+                </CardNote>
+              )
+            }
+          >
+            <div className={editorClass.wallpaperStage}>
               {size && (
-                <div className={styles.box} style={{ width: size.w * scale, height: size.h * scale }}>
+                <div className={editorClass.outlinedBox} style={{ width: size.w * scale, height: size.h * scale }}>
                   {frame.state === "frame" && <img alt={`${widget.title} preview`} src={`data:image/png;base64,${frame.png}`} />}
                 </div>
               )}
               <RunNote status={runStatus} />
             </div>
-            <div role="group" aria-label="Size" className={styles.sizes}>
-              {sizes.map((s, i) => (
-                <button key={s.name} type="button" className={styles.size} aria-pressed={i === sizeIndex} onClick={() => setSizeIndex(i)}>
-                  <span className={styles.sizeName}>{s.name}</span>
-                  <span className={styles.sizeDims}>
-                    {s.dims.w}×{s.dims.h}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
+            <ChoiceGrid
+              label="Size"
+              choices={sizes.map((s, i) => ({ key: String(i), value: i, name: s.name, detail: `${s.dims.w}×${s.dims.h}` }))}
+              chosen={String(sizeIndex)}
+              onChoose={setSizeIndex}
+            />
+          </Card>
 
-          <section aria-label="Details" className={styles.details}>
-            <label htmlFor="we-title">Title</label>
-            <label htmlFor="we-version">Version</label>
-            <input id="we-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-            <input id="we-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-          </section>
+          <Card label="Details">
+            <PackageDetails idPrefix="we" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
+          </Card>
 
           {panel && !(panel.state === "ready" && panel.items.length === 0) && (
-            <section aria-label="Options" className={styles.options}>
-              <div className={styles.cardHead}>
-                <h2 className={styles.cardTitle}>Options</h2>
-                <span className={styles.note}>from options.luau</span>
-              </div>
+            <Card label="Options" title="Options" side={<CardNote>from config.luau</CardNote>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <div className={styles.failed}>{panel.reason}</div>
+                <div className={classes(editorClass.failed, "p-md")}>
+                  {panel.reason}
+                </div>
               )}
-            </section>
+            </Card>
           )}
         </aside>
       </div>

@@ -116,22 +116,33 @@ pub mod definitions {
     pub const KEYS: &str = include_str!("../../glassdeck-luau/types/keys.d.luau");
     /// A widget's `keyboard.luau`: its `script` table and the host half's messages
     pub const WIDGET: &str = include_str!("../../glassdeck-luau/types/widget.d.luau");
+    /// A key set's `keyboard.luau`: `Key` and its `script` before its keys
+    pub const KEY_SET: &str = include_str!("../../glassdeck-luau/types/key-set.d.luau");
+    /// A key set's `config.luau`: `key`
+    pub const KEY_SET_CONFIG: &str = include_str!("../../glassdeck-luau/types/key-set-config.d.luau");
+    /// A key set's `config.luau` reads the set's values or a key's in `current`, so it isn't typed
+    pub const ANY_CURRENT: &str = "declare current: any\n";
+    /// A controller's `keyboard.luau`: `layers.controlled`
+    pub const CONTROLLER: &str = include_str!("../../glassdeck-luau/types/controller.d.luau");
     /// A script key effect's `keyboard.luau`: its `script` table and `Press`
     pub const SCRIPT_EFFECT: &str = include_str!("../../glassdeck-luau/types/script-effect.d.luau");
-    /// `options.luau`'s `current`, typed by the options' own types without their secrets
+    /// `config.luau`'s `current`, typed by the options' own types without their secrets
     pub const CURRENT: &str = "declare current: Current\n";
     /// The message kinds `bridge.luau` writes its messages with
     pub const BRIDGE_API: &str = include_str!("../../glassdeck-luau/types/bridge-api.d.luau");
 
-    /// Each script's API: the four kinds of `keyboard.luau`, then `host.luau`, `options.luau` and `bridge.luau`.
+    /// Each script's API: the four kinds of `keyboard.luau`, then `host.luau`, `config.luau` and `bridge.luau`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum ScriptApi {
         Widget,
+        KeySet,
+        Controller,
         ScriptEffect,
         ShaderEffect,
         Canvas,
         Host,
         Options,
+        KeySetOptions,
         Bridge,
     }
 
@@ -164,6 +175,8 @@ pub mod definitions {
         HostBridge,
         Resources,
         Inputs,
+        /// A key set's keys, typed from its `config.luau`, and `script` with them
+        KeySetKeys,
     }
 
     const fn api(name: &'static str, text: &'static str) -> TypeFile {
@@ -186,13 +199,16 @@ pub mod definitions {
     ];
 
     impl ScriptApi {
-        pub const ALL: [ScriptApi; 7] = [
+        pub const ALL: [ScriptApi; 10] = [
             ScriptApi::Widget,
+            ScriptApi::KeySet,
+            ScriptApi::Controller,
             ScriptApi::ScriptEffect,
             ScriptApi::ShaderEffect,
             ScriptApi::Canvas,
             ScriptApi::Host,
             ScriptApi::Options,
+            ScriptApi::KeySetOptions,
             ScriptApi::Bridge,
         ];
 
@@ -202,6 +218,13 @@ pub mod definitions {
             let keys = api("keys.d.luau", KEYS);
             match self {
                 ScriptApi::Widget => keyboard(&[made("resources.d.luau", Made::Resources), api("drawing.d.luau", DRAWING), api("widget.d.luau", WIDGET)]),
+                ScriptApi::KeySet => keyboard(&[
+                    made("resources.d.luau", Made::Resources),
+                    api("drawing.d.luau", DRAWING),
+                    api("key-set.d.luau", KEY_SET),
+                    made("key-set-keys.d.luau", Made::KeySetKeys),
+                ]),
+                ScriptApi::Controller => keyboard(&[made("resources.d.luau", Made::Resources), api("controller.d.luau", CONTROLLER)]),
                 ScriptApi::ScriptEffect => keyboard(&[
                     keys,
                     made("resources.d.luau", Made::Resources),
@@ -231,6 +254,13 @@ pub mod definitions {
                     api("options-api.d.luau", OPTIONS_API),
                     made("options.d.luau", Made::Options),
                     TypeFile { name: "current.d.luau", source: TypeSource::Plain(CURRENT) },
+                ],
+                ScriptApi::KeySetOptions => vec![
+                    made("standard.d.luau", Made::RepeatableStandard),
+                    api("color.d.luau", COLOR),
+                    api("options-api.d.luau", OPTIONS_API),
+                    api("key-set-config.d.luau", KEY_SET_CONFIG),
+                    TypeFile { name: "current.d.luau", source: TypeSource::Plain(ANY_CURRENT) },
                 ],
                 ScriptApi::Bridge => vec![api("bridge-api.d.luau", BRIDGE_API)],
             }

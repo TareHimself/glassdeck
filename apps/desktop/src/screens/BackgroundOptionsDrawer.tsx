@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
+import { CloseBox } from "../components/AddButton";
 import { commands, type BackgroundSummary, type OptionsPanel, type Value } from "../bindings";
-import { Button } from "../components/Button";
-import { BackgroundThumb } from "../components/Thumbs";
-import styles from "./BackgroundOptionsDrawer.module.css";
-import { OptionControls, type Chosen } from "./OptionControls";
+import { Button, Inline, Stack, Surface, Text } from "../ui";
+import { BackgroundThumb, thumbClass } from "../components/Thumbs";
+import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret, useSecrets } from "../secrets";
 
-const OPTIONS_SCRIPT = "options.luau";
+const CONFIG_SCRIPT = "config.luau";
 
-/** The canvas background's `options.luau`, or null when it has none (or isn't a canvas). */
+/** The canvas background's `config.luau`, or null when it has none (or isn't a canvas). */
 export function useBackgroundOptionsSource(background: Pick<BackgroundSummary, "id" | "kind">): string | null {
   const [source, setSource] = useState<string | null>(null);
   useEffect(() => {
@@ -17,7 +17,7 @@ export function useBackgroundOptionsSource(background: Pick<BackgroundSummary, "
     let current = true;
     void commands.readCanvas(background.id).then((result) => {
       if (!current || result.status === "error") return;
-      const text = result.data.files.find((f) => f.name === OPTIONS_SCRIPT)?.text ?? "";
+      const text = result.data.files.find((f) => f.name === CONFIG_SCRIPT)?.text ?? "";
       setSource(text.trim() ? text : null);
     });
     return () => {
@@ -57,19 +57,23 @@ export function BackgroundOptionsDrawer({
   }, [source, chosenKey, secretsChosen]);
 
   return (
-    <section className={styles.drawer} aria-label={`${background.title} options`}>
-      <div className={styles.head}>
-        <BackgroundThumb className={styles.thumb} background={background} values={chosen} />
-        <div className={styles.names}>
-          <div className={styles.title}>{background.title}</div>
-          <div className={styles.subtitle}>Background options</div>
-        </div>
-        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
-          ×
-        </button>
-      </div>
-      <div className={styles.body}>
-        {panel?.state === "failed" && <div className={styles.failed}>{panel.reason}</div>}
+    <Surface as="section" aria-label={`${background.title} options`} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>
+      <Inline gap="md" className="px-lg py-lg" style={{ borderBottom: "1px solid var(--line)" }}>
+        <BackgroundThumb className={thumbClass.small} background={background} values={chosen} />
+        <Stack gap="0" grow>
+          <Text weight="semibold">{background.title}</Text>
+          <Text size="xs" tone="muted">
+            Background options
+          </Text>
+        </Stack>
+        <CloseBox onClick={onClose} />
+      </Inline>
+      <div className="px-lg pt-md pb-lg">
+        {panel?.state === "failed" && (
+          <Text size="sm" tone="danger">
+            {panel.reason}
+          </Text>
+        )}
         {panel?.state === "ready" && (
           <OptionControls
             items={panel.items}
@@ -81,13 +85,13 @@ export function BackgroundOptionsDrawer({
           />
         )}
       </div>
-      <div className={styles.foot}>
+      <Inline gap="sm" wrap className="px-lg py-md" style={{ borderTop: "1px solid var(--line)" }}>
         <Button onClick={() => onChange({})}>Reset to defaults</Button>
-        <span className={styles.spacer} />
+        <div className="flex-1" />
         <Button variant="primary" onClick={onClose}>
           Done
         </Button>
-      </div>
-    </section>
+      </Inline>
+    </Surface>
   );
 }

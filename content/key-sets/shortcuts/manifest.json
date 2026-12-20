@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.3.0",
+  "id": "local.user.shortcuts",
+  "title": "Shortcuts",
+  "version": "1.0.0",
+  "type": "key_set",
+  "details": {
+    "format": 1
+  }
+}

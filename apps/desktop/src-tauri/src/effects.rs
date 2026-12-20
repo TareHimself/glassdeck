@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    API, BRIDGE_SCRIPT, Deck, DeckFormat, DeckManifest, EFFECT_SOURCE, EffectArea, EffectDetails, EffectProgram, Kind, MANIFEST, OPTIONS_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, PackageId, PackageType,
+    API, BRIDGE_SCRIPT, Deck, DeckFormat, DeckManifest, EFFECT_SOURCE, EffectArea, EffectDetails, EffectProgram, Kind, MANIFEST, CONFIG_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, PackageId, PackageType,
     QualifiedId, new_manifest, write_details,
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use serde_json::json;
 use specta::Type;
 
 use crate::library::{
-    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, io, list_packages, manifest_text, read_manifest, read_sources,
+    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, io, unpack_into_library, list_packages, manifest_text, read_manifest, read_sources,
     typed_folder, write_manifest, write_sources,
 };
 
@@ -44,7 +44,7 @@ impl From<Program> for EffectProgram {
 }
 
 /// The files a shader effect's editor shows: its shader, then the same scripts as a script effect's.
-const SHADER_FILES: [&str; 5] = [EFFECT_SOURCE, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT];
+const SHADER_FILES: [&str; 5] = [EFFECT_SOURCE, KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT];
 
 /// The files an effect's editor shows and saves.
 pub fn files_of(program: Program) -> &'static [&'static str] {
@@ -218,7 +218,7 @@ fn summarize(folder: &Path) -> Result<Option<EffectSummary>, LibraryError> {
         program: details.program.into(),
         draws: details.area.into(),
         linger: details.linger,
-        has_options: has_script(folder, OPTIONS_SCRIPT)?,
+        has_options: has_script(folder, CONFIG_SCRIPT)?,
         runs_on_host: has_script(folder, HOST_SCRIPT)?,
         older_api: crate::trial::older_api(folder),
     }))
@@ -250,7 +250,7 @@ pub fn create_effect(root: &Path, new: NewEffect) -> Result<EffectSummary, Libra
         Program::Script => (STARTING_SCRIPT, None),
         Program::Shader => ("", Some((EFFECT_SOURCE, STARTING_SHADER))),
     };
-    let files = [(MANIFEST, manifest_text(&deck)), (KEYBOARD_SCRIPT, keyboard.to_owned()), (OPTIONS_SCRIPT, String::new()), (HOST_SCRIPT, String::new())];
+    let files = [(MANIFEST, manifest_text(&deck)), (KEYBOARD_SCRIPT, keyboard.to_owned()), (CONFIG_SCRIPT, String::new()), (HOST_SCRIPT, String::new())];
     for (name, text) in files.into_iter().chain(shader.map(|(name, text)| (name, text.to_owned()))) {
         let path = staging.join(name);
         fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
@@ -290,7 +290,7 @@ pub fn check_effect(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Eff
         shader: text(EFFECT_SOURCE).unwrap_or_default(),
         path: EFFECT_SOURCE,
         keyboard: text(KEYBOARD_SCRIPT),
-        options: text(OPTIONS_SCRIPT),
+        options: text(CONFIG_SCRIPT),
         host: text(HOST_SCRIPT),
         messages: text(BRIDGE_SCRIPT),
     };
@@ -332,17 +332,7 @@ pub fn import_effect(root: &Path, deck: &Path) -> Result<EffectSummary, LibraryE
     if package.manifest().effect().is_none() {
         return Err(LibraryError::NotAnEffect { reason: format!("{} isn't a key effect", package.manifest().id) });
     }
-    let folder = root.join(package.id().as_str());
-    if folder.exists() {
-        return Err(LibraryError::AlreadyExists { id: package.id().to_string() });
-    }
-    let staging = root.join(format!(".new-{}", package.id()));
-    if staging.exists() {
-        fs::remove_dir_all(&staging).map_err(io(format!("clearing {}", staging.display())))?;
-    }
-    fs::create_dir_all(root).map_err(io(format!("creating {}", root.display())))?;
-    package.unpack(&staging).map_err(crate::library::not_a_package)?;
-    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
+    let folder = unpack_into_library(root, &package)?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
 }
 

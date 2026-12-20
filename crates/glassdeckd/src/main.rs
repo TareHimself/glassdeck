@@ -159,6 +159,10 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let heard = module_host.clone();
     let keyboard_news = module_host.clone();
     let keyboard_blocked = module_host.clone();
+    let focus_news = module_host.clone();
+    if let Err(e) = glassdeck_platform::watch_focused_app(Box::new(move |app| drop(focus_news.send(module_host::HostCommand::FocusedApp(app))))) {
+        eprintln!("error: host scripts won't hear which app is in front: {e:#}");
+    }
     let canvas_frames = Arc::new(worker::CanvasFrames::default());
     let drawing = Arc::clone(&canvas_frames);
     let uplink = Arc::new(Uplink::new(
@@ -211,7 +215,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     }
     thread::Builder::new().name("host settings".into()).spawn(move || follow_time_zone_and_locale(&timed))?;
     let held = ActivePackages::open(paths.active.clone())?;
-    let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held);
+    let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held, &theme::load_layers(&paths.key_layers)?);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
     module_host::start(paths.active.clone(), paths.stores.clone(), running, Arc::clone(&uplink), Arc::clone(&blocked), glassdeck_host::Media::watched(), module_host.clone(), module_host_inbox)?;
     let api = Arc::new(Api {
@@ -224,6 +228,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         active: Mutex::new(held),
         large_uploads: Mutex::new(0),
         theme_file: paths.theme.clone(),
+        key_layers_file: paths.key_layers.clone(),
         theme: Mutex::new(current),
         module_host,
         blocked,

@@ -19,7 +19,7 @@ glassdeck theme my-theme.json --library my-library
 
 `bg` and `effect` take a package glassdeckd already has, or a `.deck` file. `bg stream:<name>` shows that stream over the background whenever the stream is running, and leaves the background as it was. `bg stream:none` turns the stream off.
 
-`options` prints the background's options, or a widget's with `--widget N` (its place in the theme, counting from 0). Add a name and a value to set one, as in the example. The value is checked against the package's `options.luau` before anything is sent. `glassdeck status` prints whether the keyboard is connected, what it's showing, and any blocked packages.
+`options` prints the background's options, or a widget's with `--widget N` (its place in the theme, counting from 0). Add a name and a value to set one, as in the example. The value is checked against the package's `config.luau` before anything is sent. `glassdeck status` prints whether the keyboard is connected, what it's showing, and any blocked packages.
 
 ## Packing and recording
 

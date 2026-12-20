@@ -8,8 +8,10 @@ use glassdeck_scanner_proto::keymap::{
     MAX_PROFILES, MacroStep, Profile, ProfileSettings, Section,
 };
 use glassdeck_scanner_proto::serial::{
-    self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
+    self, FunctionEvents, KeyMask, KeyState, KeyframeLayout, KeyframePhase, SendKey,
+    SensorReadings,
 };
+use glassdeck_scanner_proto::usb::{KeyTravel, OverrideDepth, Release};
 
 use crate::calibration::{Calibration, UNITY_Q8};
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
@@ -21,6 +23,7 @@ use crate::keyframe::{Detector, Keyframe, KeyframeState};
 use crate::layout::{
     ByLayout, KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS, position_gain,
 };
+use crate::sent::SentKeys;
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
 use crate::refine::{MODEL_LEN, Model, RefineRow};
 use crate::rest;
@@ -137,6 +140,8 @@ pub struct MacroPlayback {
 
 /// Keys fall through to layer 0 even when it isn't an active layer.
 const FALLBACK_LAYER: u32 = 1;
+/// The keymap layer the Fn key holds, which [`KeyMask`] calls Fn.
+const FN_LAYER: u32 = 1 << 1;
 
 /// The layers one scan's latching builds up.
 struct LayerMasks {
@@ -187,6 +192,32 @@ pub struct Lifecycle {
     pub calibrated: bool,
 }
 
+/// A key's actuation depth and how it lets go, after position gain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyLimits {
+    pub actuation: u16,
+    pub release: Release,
+}
+
+impl KeyLimits {
+    /// Before a key's first scan. Zero bytes, like the rest of [`Runtime::DEFAULT`].
+    const UNSCANNED: Self = Self {
+        actuation: 0,
+        release: Release::At(0),
+    };
+
+    fn new(actuation: u16, release_depth: u16, rapid: bool, sensitivity: u16) -> Self {
+        Self {
+            actuation,
+            release: if rapid {
+                Release::Sensitivity(sensitivity)
+            } else {
+                Release::At(actuation.saturating_sub(release_depth))
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runtime {
     pub lifecycle: Lifecycle,
@@ -202,6 +233,17 @@ pub struct Runtime {
     pub raw_adc: [u16; SENSORS],
     pub sensor_scaled: [i32; SENSORS],
     pub flux: [u16; MAX_KEYS],
+    /// The deepest `flux` since the travel was last read, for the key travel view.
+    pub travel_peak: [u16; MAX_KEYS],
+    /// The depths each key was judged against in the last scan.
+    pub limits: [KeyLimits; MAX_KEYS],
+    /// Keys the last scan read, in keymap order.
+    pub scanned_keys: usize,
+    /// Actuation points set over USB, after position gain. Kept across keymap and mode changes,
+    /// lost on restart.
+    pub actuation_overrides: [Option<OverrideDepth>; MAX_KEYS],
+    /// Each key's actuation point from the keymap, after position gain, whether overridden or not.
+    pub keymap_actuation: [u16; MAX_KEYS],
     pub motion: [KeyMotion; MAX_KEYS],
     pub rapid: [RapidState; MAX_KEYS],
     pub key_pressed: [bool; MAX_KEYS],
@@ -230,6 +272,9 @@ pub struct Runtime {
     pub platform_code: u32,
     pub active_profile: u32,
     pub macro_playback: Option<MacroPlayback>,
+    /// Keys left to scripts on the Linux side. RAM only.
+    pub key_mask: KeyMask,
+    pub sent: SentKeys,
     pub macro_clock_updated: bool,
     pub macro_hid_ready: bool,
     pub macro_clock_ms: u32,
@@ -278,6 +323,11 @@ impl Default for Runtime {
             raw_adc: [0; SENSORS],
             sensor_scaled: [0; SENSORS],
             flux: [0; MAX_KEYS],
+            travel_peak: [0; MAX_KEYS],
+            limits: [KeyLimits::UNSCANNED; MAX_KEYS],
+            scanned_keys: 0,
+            actuation_overrides: [None; MAX_KEYS],
+            keymap_actuation: [0; MAX_KEYS],
             motion: [KeyMotion::default(); MAX_KEYS],
             rapid: [RapidState::default(); MAX_KEYS],
             key_pressed: [false; MAX_KEYS],
@@ -301,6 +351,8 @@ impl Default for Runtime {
             platform_code: 0,
             active_profile: 0,
             macro_playback: None,
+            key_mask: KeyMask::default(),
+            sent: SentKeys::default(),
             macro_clock_updated: false,
             macro_hid_ready: true,
             macro_clock_ms: 0,
@@ -374,6 +426,22 @@ fn scale_sensors(
             _ => scaled + 3,
         }
     })
+}
+
+/// Adds an NKRO bitmap's keys to a report, modifiers included, the first six in `keycodes`.
+fn add_bitmap(bitmap: &[u8; 32], out: &mut HidReport, nk: &mut usize) {
+    for u in 1..=0xFFusize {
+        if bitmap[u >> 3] & (1 << (u & 7)) == 0 {
+            continue;
+        }
+        set_bit(&mut out.nkro_bitmap, u);
+        if (0xE0..=0xE7).contains(&u) {
+            out.modifiers |= 1 << (u - 0xE0);
+        } else if u < 0xE0 && *nk < 6 && !out.keycodes[..*nk].contains(&(u as u8)) {
+            out.keycodes[*nk] = u as u8;
+            *nk += 1;
+        }
+    }
 }
 
 fn set_bit(bitmap: &mut [u8; 32], bit: usize) {
@@ -676,8 +744,20 @@ impl Runtime {
         };
         let rapid = matches!(setting, Actuation::Rapid { .. });
         let gain = position_gain(layout, row, col);
-        let act = with_gain(stored_actuation, gain);
-        let release_depth = with_gain(stored_release_depth, gain);
+        let (act, release_depth) = (
+            with_gain(stored_actuation, gain),
+            with_gain(stored_release_depth, gain),
+        );
+        self.keymap_actuation[k] = act;
+        let (act, release_depth) = match self.actuation_overrides[k] {
+            Some(to) if rapid => (to.get(), release_depth),
+            Some(to) => (
+                to.get(),
+                classic::moved_release_depth(act, release_depth, to.get()),
+            ),
+            None => (act, release_depth),
+        };
+        self.limits[k] = KeyLimits::new(act, release_depth, rapid, stored_release_depth);
         let flux = self.guard_flux(
             row,
             col,
@@ -751,6 +831,10 @@ impl Runtime {
                         c,
                         setting,
                     );
+                    self.keymap_actuation[base + c] = self.classic_settings[r].actuation[c];
+                    if let Some(to) = self.actuation_overrides[base + c] {
+                        self.classic_settings[r].override_actuation(c, to.get());
+                    }
                 }
             }
             classic::condition_row(r, &mut field[..width], &mut travel[..n]);
@@ -790,6 +874,12 @@ impl Runtime {
                 .step(&cfg, r, held, &travel[..n], self.scan_us);
             for c in 0..n {
                 let k = base + c;
+                self.limits[k] = KeyLimits::new(
+                    cfg.actuation[c],
+                    cfg.release_depth[c],
+                    cfg.rapid[c],
+                    cfg.sensitivity[c],
+                );
                 let (down, pending) = (
                     self.classic_keys[r].down[c],
                     self.classic_keys[r].pending[c],
@@ -958,6 +1048,10 @@ impl Runtime {
             if !self.key_pressed[k] || self.latched[k].is_some() {
                 continue;
             }
+            if self.key_mask.scripted(masks.effective & FN_LAYER != 0, k) {
+                self.latched[k] = Some(KeyCode::Nothing);
+                continue;
+            }
             let kc = self.lookup(lv, masks.lookup, k);
             self.latched[k] = Some(kc);
             match kc {
@@ -1011,6 +1105,7 @@ impl Runtime {
         self.key_bitmap = [0; 32];
         self.flux = [0; MAX_KEYS];
         let Some(keyframe) = self.keyframe.attached() else {
+            self.scanned_keys = 0;
             self.fixed_change_since_us = [None; MAX_KEYS];
             self.key_pressed = [false; MAX_KEYS];
             self.rapid = [RapidState::default(); MAX_KEYS];
@@ -1037,6 +1132,10 @@ impl Runtime {
         } else {
             self.scan_classic(layout, lv, act_mode, stronger)
         };
+        self.scanned_keys = n_keys.min(MAX_KEYS);
+        for k in 0..self.scanned_keys {
+            self.travel_peak[k] = self.travel_peak[k].max(self.flux[k]);
+        }
 
         let Some(lv) = lv else {
             self.clear_actions();
@@ -1049,6 +1148,7 @@ impl Runtime {
         self.latch_actions(&lv, layout, n_keys, &mut masks);
         self.effective_layer_bitfield = masks.effective;
         self.advance_macro(&lv);
+        self.sent.start_report(self.macro_hid_ready);
         self.build_report(&lv, n_keys, &mut out);
         out
     }
@@ -1129,19 +1229,28 @@ impl Runtime {
             }
         }
         if let Some(playback) = &self.macro_playback {
-            for u in 1..=0xFFusize {
-                if playback.nkro_bitmap[u >> 3] & (1 << (u & 7)) == 0 {
-                    continue;
-                }
-                set_bit(&mut out.nkro_bitmap, u);
-                if (0xE0..=0xE7).contains(&u) {
-                    out.modifiers |= 1 << (u - 0xE0);
-                } else if u < 0xE0 && nk < 6 && !out.keycodes[..nk].contains(&(u as u8)) {
-                    out.keycodes[nk] = u as u8;
-                    nk += 1;
-                }
+            add_bitmap(&playback.nkro_bitmap, out, &mut nk);
+        }
+        add_bitmap(&self.sent.keyboard(), out, &mut nk);
+        if out.consumer_usage == 0 {
+            out.consumer_usage = self.sent.consumer();
+        }
+    }
+
+    /// Leaves key slots to scripts. A held key that becomes scripted lets go, so the PC never sees
+    /// it stuck; Fn and other layer keys always stay the keymap's.
+    pub fn set_key_mask(&mut self, mask: KeyMask) {
+        self.key_mask = mask;
+        let fn_layer = self.effective_layer_bitfield & FN_LAYER != 0;
+        for (k, latched) in self.latched.iter_mut().enumerate() {
+            if mask.scripted(fn_layer, k) && !matches!(latched, None | Some(KeyCode::Layer { .. })) {
+                *latched = Some(KeyCode::Nothing);
             }
         }
+    }
+
+    pub fn send_key(&mut self, send: SendKey) {
+        self.sent.apply(send);
     }
 
     pub fn key_state(&self, seq: u32, timestamp_ms: u32) -> KeyState {
@@ -1179,6 +1288,35 @@ impl Runtime {
             module_types: 0,
             module_buttons: 0,
         }
+    }
+
+    /// Each key the last scan read, for `GET_KEY_TRAVEL`.
+    pub fn key_travel(&self) -> impl ExactSizeIterator<Item = KeyTravel> + '_ {
+        (0..self.scanned_keys).map(|k| KeyTravel {
+            travel: self.flux[k],
+            peak: self.travel_peak[k],
+            actuation: self.limits[k].actuation,
+            keymap_actuation: self.keymap_actuation[k],
+            release: self.limits[k].release,
+            pressed: self.key_pressed[k],
+            overridden: self.actuation_overrides[k].is_some(),
+        })
+    }
+
+    /// Moves key `k`'s actuation point until the scanner restarts, or back to the keymap's with
+    /// `None`; whether `k` is a key.
+    pub fn set_key_actuation(&mut self, k: usize, to: Option<OverrideDepth>) -> bool {
+        let Some(slot) = self.actuation_overrides.get_mut(k) else {
+            return false;
+        };
+        *slot = to;
+        self.reload_actuation();
+        true
+    }
+
+    /// Starts the next peaks from the current travel, once a reader has the last ones.
+    pub fn restart_travel_peaks(&mut self) {
+        self.travel_peak = self.flux;
     }
 
     pub fn sensor_readings(&self, seq: u32) -> SensorReadings {
@@ -1388,6 +1526,7 @@ impl HidScheduler {
 mod tests {
     use super::*;
     use crate::testing_runtime::input;
+    use glassdeck_scanner_proto::serial::SentKey;
 
     #[test]
     fn the_constant_default_is_the_default() {
@@ -1475,6 +1614,118 @@ mod tests {
         let rest = rt.baseline_adc;
         rt.process_scan(&rest);
         (rt, rest)
+    }
+
+    #[test]
+    fn key_travel_reports_every_scanned_key_against_the_depths_it_was_judged_by() {
+        let (mut rt, rest) = attached();
+        let expected = expected(&rt, 0);
+        let keys: Vec<KeyTravel> = rt.key_travel().collect();
+        assert_eq!(keys.len(), expected.len());
+        for (key, (r, c, act, depth)) in keys.iter().zip(expected) {
+            assert_eq!((key.actuation, key.keymap_actuation), (act, act), "row {r} key {c}");
+            let s = &rt.classic_settings[r];
+            let release = if s.rapid[c] {
+                Release::Sensitivity(s.sensitivity[c])
+            } else {
+                Release::At(act - depth)
+            };
+            assert_eq!(key.release, release, "row {r} key {c}");
+        }
+        rt.travel_peak[3] = 900;
+        assert_eq!(rt.key_travel().nth(3).unwrap().peak, 900);
+        rt.restart_travel_peaks();
+        rt.process_scan(&rest);
+        assert_eq!(rt.key_travel().nth(3).unwrap().peak, rt.flux[3]);
+    }
+
+    #[test]
+    fn an_actuation_override_moves_one_key_and_survives_a_mode_change() {
+        let (mut rt, rest) = attached();
+        let k = 3;
+        let before: Vec<KeyTravel> = rt.key_travel().collect();
+        let Release::At(release) = before[k].release else {
+            panic!("key {k} is rapid in keymap1");
+        };
+        assert!(rt.set_key_actuation(k, OverrideDepth::new(400)));
+        rt.process_scan(&rest);
+        let after: Vec<KeyTravel> = rt.key_travel().collect();
+        assert_eq!(after[k].actuation, 400);
+        assert_eq!(after[k].keymap_actuation, before[k].actuation);
+        assert!(after[k].overridden);
+        let depth = before[k].actuation - release;
+        let moved = classic::moved_release_depth(before[k].actuation, depth, 400);
+        assert_eq!(after[k].release, Release::At(400 - moved));
+        for (i, (a, b)) in after.iter().zip(&before).enumerate() {
+            if i != k {
+                assert_eq!(
+                    (a.actuation, a.release, a.overridden),
+                    (b.actuation, b.release, false),
+                    "key {i}"
+                );
+            }
+        }
+
+        rt.active_actuation_mode = 1;
+        rt.process_scan(&rest);
+        assert_eq!(rt.key_travel().nth(k).unwrap().actuation, 400);
+
+        rt.active_actuation_mode = 0;
+        assert!(rt.set_key_actuation(k, None));
+        rt.process_scan(&rest);
+        let back = KeyTravel {
+            peak: rt.travel_peak[k],
+            ..before[k]
+        };
+        assert_eq!(rt.key_travel().nth(k).unwrap(), back);
+        assert!(!rt.set_key_actuation(MAX_KEYS, None));
+    }
+
+    /// `rest` with key `c` of row `r` pressed `travel` deep, as the sensors on either side see it.
+    fn pressing(rest: &[u16; SENSORS], r: usize, c: usize, travel: i32) -> [u16; SENSORS] {
+        let mut raw = *rest;
+        let (left, right) = (SENSOR_MAP[ANSI][r][c] as usize, SENSOR_MAP[ANSI][r][c + 1] as usize);
+        raw[left] = (raw[left] as i32 + travel / 2) as u16;
+        raw[right] = (raw[right] as i32 - travel / 2) as u16;
+        raw
+    }
+
+    fn scans(rt: &mut Runtime, raw: &[u16; SENSORS], n: usize) -> HidReport {
+        (0..n).map(|_| rt.process_scan(raw)).last().unwrap()
+    }
+
+    #[test]
+    fn a_scripted_key_sends_nothing_and_a_held_one_lets_go() {
+        let (mut rt, rest) = attached();
+        let down = pressing(&rest, 2, 3, 1600);
+        let typed = scans(&mut rt, &down, 20);
+        let k = (0..MAX_KEYS).find(|&k| rt.key_pressed[k]).expect("the press registers");
+        assert_ne!(typed.nkro_bitmap, [0; 32], "a stock key types");
+
+        let mut mask = KeyMask::default();
+        mask.layers[0][k / 8] |= 1 << (k % 8);
+        rt.set_key_mask(mask);
+        assert_eq!(scans(&mut rt, &down, 2).nkro_bitmap, [0; 32], "held, it lets go");
+        assert!(rt.key_pressed[k], "Linux still sees it held");
+        scans(&mut rt, &rest, 20);
+        assert_eq!(scans(&mut rt, &down, 20).nkro_bitmap, [0; 32], "pressed again, it stays quiet");
+
+        rt.set_key_mask(KeyMask::default());
+        assert_eq!(scans(&mut rt, &down, 2).nkro_bitmap, [0; 32], "unmasked while held, no press out of nowhere");
+        scans(&mut rt, &rest, 20);
+        assert_eq!(scans(&mut rt, &down, 20), typed);
+    }
+
+    #[test]
+    fn a_sent_key_reaches_the_report() {
+        let (mut rt, rest) = attached();
+        rt.send_key(SendKey { key: SentKey::Keyboard(0x04), down: true });
+        rt.send_key(SendKey { key: SentKey::Keyboard(0x04), down: false });
+        rt.send_key(SendKey { key: SentKey::Consumer(0xCD), down: true });
+        let report = rt.process_scan(&rest);
+        assert_eq!((report.keycodes[0], report.consumer_usage), (0x04, 0xCD));
+        let report = rt.process_scan(&rest);
+        assert_eq!((report.keycodes[0], report.consumer_usage), (0, 0xCD));
     }
 
     #[test]

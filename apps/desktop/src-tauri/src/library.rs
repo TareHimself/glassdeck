@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use glassdeck_package::{
-    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId, Resize, Size, Version,
+    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageId, PackageType, QualifiedId, Resize, Size, Version,
     WidgetSize, new_manifest, read_script, write_details,
 };
 use glassdeck_paths::DataFolder;
@@ -81,6 +81,7 @@ pub enum LibraryError {
     /// A `.deck` to import that holds another type of package
     NotAWidget { reason: String },
     NotAnEffect { reason: String },
+    NotABackground { reason: String },
     /// A key effect setting out of range, such as its linger
     InvalidEffect { reason: String },
     InvalidVersion { reason: String },
@@ -236,7 +237,7 @@ pub(crate) fn luau_string(text: &str) -> String {
 }
 
 /// The files a new widget starts with, by name: a `keyboard.luau` that draws its title, and an empty
-/// `options.luau` and `host.luau`, which mean no options and no host half until something is written there.
+/// `config.luau` and `host.luau`, which mean no options and no host half until something is written there.
 fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
     let details = write_details::<DeckFormat>(&Kind::Widget(widget_size(new.sizing))).expect("a widget's details serialize");
     let deck = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::Widget, Some(details));
@@ -244,7 +245,7 @@ fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
         (MANIFEST, manifest_text(&deck)),
         (KEYBOARD_SCRIPT, keyboard_script(new)),
     ];
-    files.push((OPTIONS_SCRIPT, String::new()));
+    files.push((CONFIG_SCRIPT, String::new()));
     files.push((HOST_SCRIPT, String::new()));
     files
 }
@@ -271,7 +272,7 @@ fn summarize(folder: &Path) -> Result<Option<WidgetSummary>, LibraryError> {
         title: deck.title.clone(),
         version: deck.version.to_string(),
         sizing,
-        has_options: has_script(folder, OPTIONS_SCRIPT)?,
+        has_options: has_script(folder, CONFIG_SCRIPT)?,
         runs_on_host: has_script(folder, HOST_SCRIPT)?,
         preview: crate::stills::still_of(folder),
         older_api: crate::trial::older_api(folder),
@@ -355,6 +356,32 @@ pub fn parse_id(id: &str) -> Result<QualifiedId, LibraryError> {
     QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })
 }
 
+/// The `.layer.json` of each of `ids`, by id, which all must be in the library.
+pub fn layer_files(root: &Path, ids: &[String]) -> Result<std::collections::BTreeMap<String, String>, LibraryError> {
+    let folder = root.join(glassdeck_key_layers::doc::LAYERS_FOLDER);
+    let mut files = std::collections::BTreeMap::new();
+    for id in ids {
+        let name = glassdeck_key_layers::doc::layer_file_name(id).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
+        let path = folder.join(name);
+        if !path.is_file() {
+            return Err(LibraryError::NotFound { id: id.clone() });
+        }
+        files.insert(id.clone(), path.display().to_string());
+    }
+    Ok(files)
+}
+
+/// The key set packages the layer files at `paths` use.
+pub fn layer_key_sets<'a>(paths: impl IntoIterator<Item = &'a String>) -> Result<std::collections::BTreeSet<String>, LibraryError> {
+    let mut sets = std::collections::BTreeSet::new();
+    for path in paths {
+        let text = fs::read_to_string(path).map_err(io(format!("reading {path}")))?;
+        let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).map_err(|e| failed(&format!("reading {path}"))(e.into()))?;
+        sets.extend(layer.sets.into_keys());
+    }
+    Ok(sets)
+}
+
 pub struct PackageFolder {
     pub id: QualifiedId,
     pub path: PathBuf,
@@ -385,9 +412,9 @@ pub fn widget_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryEr
     typed_folder(root, id, PackageType::Widget)
 }
 
-/// The folder of a widget or key effect: the packages whose resources the gallery edits.
+/// The folder of a widget, key effect, key set or controller: the packages whose resources the gallery edits.
 pub fn resources_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
-    if !matches!(id.package_type(), PackageType::Widget | PackageType::Effect) {
+    if !matches!(id.package_type(), PackageType::Widget | PackageType::Effect | PackageType::KeySet | PackageType::Controller) {
         return Err(LibraryError::NotFound { id: id.to_string() });
     }
     Ok(package_folder(root, id)?.path)
@@ -483,6 +510,12 @@ pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryE
     if package.manifest().widget().is_none() {
         return Err(LibraryError::NotAWidget { reason: format!("{} isn't a widget", package.manifest().id) });
     }
+    let folder = unpack_into_library(root, &package)?;
+    summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
+}
+
+/// Puts a `.deck` already known to be the right kind into the library as its own folder.
+pub fn unpack_into_library(root: &Path, package: &Deck) -> Result<PathBuf, LibraryError> {
     let folder = root.join(package.id().as_str());
     if folder.exists() {
         return Err(LibraryError::AlreadyExists { id: package.id().to_string() });
@@ -494,11 +527,11 @@ pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryE
     fs::create_dir_all(root).map_err(io(format!("creating {}", root.display())))?;
     package.unpack(&staging).map_err(not_a_package)?;
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
+    Ok(folder)
 }
 
 /// The scripts the widget editor shows, in tab order.
-pub const SCRIPTS: [&str; 4] = [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
+pub const SCRIPTS: [&str; 4] = [KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct SourceFile {
@@ -613,7 +646,7 @@ mod tests {
     fn a_new_widget_has_every_script_and_its_manifest_reads_back() {
         let files = starting_files(&parse_new(new(Sizing::Any { size: SIZE })).unwrap());
         let names: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, [MANIFEST, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT]);
+        assert_eq!(names, [MANIFEST, KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT]);
         let deck = DeckManifest::parse(files[0].1.as_bytes()).unwrap();
         assert_eq!(deck.api, Some(API));
         assert_eq!(sizing_of(deck.manifest().unwrap().widget().unwrap()), Sizing::Any { size: SIZE });

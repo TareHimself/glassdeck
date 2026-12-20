@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
 import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
+import { rememberAppliedLayers } from "./keyLayers";
 import { describeLibraryError } from "./library";
 import { refreshWaitingSecrets, useSecrets } from "./secrets";
 
@@ -104,6 +105,7 @@ export function useApplyTheme() {
   const apply = async (theme: Theme): Promise<boolean> => {
     setApplying(true);
     const result = await commands.applyTheme(theme);
+    if (result.status === "ok") await rememberAppliedLayers(theme);
     setApplying(false);
     void refreshWaitingSecrets();
     if (result.status === "ok") {

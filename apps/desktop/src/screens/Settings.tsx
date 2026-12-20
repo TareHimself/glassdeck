@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
-import { commands, type AppLogError, type Keyboard, type OnClose, type SettingsError } from "../bindings";
-import { Button } from "../components/Button";
+import { commands, type AppLogError, type OnClose, type SettingsError } from "../bindings";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { Tooltip } from "../components/Tooltip";
-import { describeKeyboardError, useKeyboard } from "../keyboard";
-import styles from "./Settings.module.css";
+import { describeKeyboardError, keyboardLogsBlocked, useKeyboard } from "../keyboard";
+import { Button, RadioRows, SectionTitle, Stack, Surface, Tooltip, classes } from "../ui";
 
 const ON_CLOSE: { value: OnClose; name: string; detail?: string }[] = [
   { value: "tray", name: "Keep running in the tray" },
@@ -30,13 +28,6 @@ export function describeAppLogError(error: AppLogError): string {
   }
 }
 
-/** Why the keyboard's logs can't be downloaded, or null when they can. They come over its computer's bridge, from Glassdeck. */
-export function keyboardLogsBlocked(keyboard: Keyboard | null): string | null {
-  if (keyboard?.software === "flux") return "Set up Glassdeck on the keyboard to download them";
-  if (keyboard?.software === "glassdeck" && keyboard.computer !== null) return null;
-  return "Connect the keyboard to download them";
-}
-
 export function Settings() {
   const [onClose, setOnClose] = useState<OnClose | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -55,29 +46,21 @@ export function Settings() {
   };
 
   return (
-    <div className={styles.page}>
+    <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 760 }}>
       <PageHeader title="Settings" />
       {problem && <Problem>{problem}</Problem>}
-      <section className={styles.section}>
-        <h2 id="on-close" className={styles.label}>
+      <Stack as="section" gap="sm">
+        <SectionTitle className="pl-lg" id="on-close">
           When you close the window
-        </h2>
-        <div role="radiogroup" aria-labelledby="on-close" className={styles.group}>
-          {ON_CLOSE.map(({ value, name, detail }) => (
-            <label key={value} className={styles.choice}>
-              <input type="radio" name="on-close" checked={onClose === value} onChange={() => void choose(value)} />
-              <span className={styles.text}>
-                <span className={styles.name}>{name}</span>
-                {detail && <span className={styles.detail}>{detail}</span>}
-              </span>
-            </label>
-          ))}
-        </div>
-      </section>
+        </SectionTitle>
+        <RadioRows labelledBy="on-close" value={onClose} onChange={(value) => void choose(value)} options={ON_CLOSE} />
+      </Stack>
       <Logs />
-    </div>
+    </Stack>
   );
 }
+
+const LOG_ROW = "flex min-h-control-lg items-center gap-md px-lg py-md";
 
 function Logs() {
   const blocked = keyboardLogsBlocked(useKeyboard((s) => s.keyboard));
@@ -97,34 +80,32 @@ function Logs() {
   };
 
   const button = (
-    <Button className={styles.action} disabled={blocked !== null || downloading} onClick={() => void download()}>
+    <Button disabled={blocked !== null || downloading} onClick={() => void download()}>
       Download from keyboard…
     </Button>
   );
   return (
-    <section className={styles.section} aria-labelledby="logs">
-      <h2 id="logs" className={styles.label}>
+    <Stack as="section" gap="sm" aria-labelledby="logs">
+      <SectionTitle className="pl-lg" id="logs">
         Logs
-      </h2>
+      </SectionTitle>
       {problem && <Problem>{problem}</Problem>}
-      <div className={styles.row}>
-        <span className={styles.name}>App log</span>
-        <Button className={styles.action} onClick={() => void reveal()}>
-          Show in folder
-        </Button>
-      </div>
-      <div className={styles.row} aria-disabled={blocked !== null}>
-        <span className={styles.name}>Keyboard logs</span>
+      <Surface className={LOG_ROW}>
+        <span className="flex-1 font-semibold">App log</span>
+        <Button onClick={() => void reveal()}>Show in folder</Button>
+      </Surface>
+      <Surface className={classes(LOG_ROW, blocked !== null && "bg-sunken text-muted")}>
+        <span className="flex-1 font-semibold">Keyboard logs</span>
         {blocked === null ? (
           button
         ) : (
           <Tooltip label={blocked} align="end" side="top">
-            <span className={styles.blocked} tabIndex={0}>
+            <span className="inline-flex rounded-md *:disabled:pointer-events-none" tabIndex={0}>
               {button}
             </span>
           </Tooltip>
         )}
-      </div>
-    </section>
+      </Surface>
+    </Stack>
   );
 }

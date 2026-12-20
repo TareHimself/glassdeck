@@ -187,11 +187,13 @@ impl<K: Ord + Clone> LatestWins<K> {
     }
 }
 
-/// The two scripts a theme picks one each of, whose host halves' data goes to the keyboard in messages of its own.
+/// The scripts a theme picks one each of. The background's and key effect's host halves' data goes to
+/// the keyboard in messages of its own; a controller has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Selected {
     Background,
     Effect,
+    Controller,
 }
 
 impl Selected {
@@ -199,6 +201,7 @@ impl Selected {
         match self {
             Selected::Background => ScriptTarget::Background,
             Selected::Effect => ScriptTarget::Effect,
+            Selected::Controller => ScriptTarget::Controller,
         }
     }
 }
@@ -247,6 +250,8 @@ struct Queues {
     background: Option<(String, RunsOn)>,
     /// The widget layout, kept like `background` for a reconnect
     widgets: Option<Vec<WidgetSlot>>,
+    /// The key layers as `SetKeyLayers` carries them, kept like `background` for a reconnect
+    key_layers: Option<Vec<u8>>,
     /// The PC's regional settings, once glassdeckd has read them, kept like `background` for a reconnect
     locale: Option<Message>,
     /// Kept like `background` for a reconnect
@@ -481,6 +486,16 @@ impl Uplink {
             queues.control.push_back(Message::SetWidgets { widgets: widgets.clone() });
         }
         queues.widgets = Some(widgets);
+        self.changed.notify_all();
+    }
+
+    /// The key layers the keyboard shows; sent now if connected, and again on every reconnect.
+    pub fn set_key_layers(&self, payload: Vec<u8>) {
+        let mut queues = self.lock();
+        if queues.connected() {
+            queues.control.push_back(Message::SetKeyLayers { payload: payload.clone() });
+        }
+        queues.key_layers = Some(payload);
         self.changed.notify_all();
     }
 
@@ -747,6 +762,9 @@ impl Uplink {
                 if let Some(widgets) = queues.widgets.clone() {
                     queues.control.push_back(Message::SetWidgets { widgets });
                 }
+                if let Some(payload) = queues.key_layers.clone() {
+                    queues.control.push_back(Message::SetKeyLayers { payload });
+                }
                 let effect = queues.effect.message();
                 queues.control.extend(effect);
             }
@@ -771,10 +789,11 @@ impl Uplink {
     }
 }
 
-/// The keyboard's Link can't be used: the keyboard needs updating, unless its release is newer than ours.
+/// The keyboard's Link can't be used. A keyboard that can't say its version is from before versions were sent.
 pub fn incompatible(keyboard: Option<glassdeck_proto::LinkVersion>) -> KeyboardLink {
     let behind = match keyboard {
         Some(keyboard) if keyboard.newer_release_than(&VERSION) => glassdeck_api::Behind::Glassdeck,
+        Some(keyboard) if !VERSION.newer_release_than(&keyboard) => glassdeck_api::Behind::Unknown,
         _ => glassdeck_api::Behind::Keyboard,
     };
     KeyboardLink::Incompatible { keyboard: keyboard.map(|version| version.to_string()), host: VERSION.to_string(), behind }
@@ -935,6 +954,7 @@ fn send(link: &Link, uplink: &Uplink, outgoing: Outgoing) -> Result<()> {
         Outgoing::WidgetData { instance, payload } => Message::WidgetData { instance, payload },
         Outgoing::SelectedData(Selected::Background, payload) => Message::BackgroundData { payload },
         Outgoing::SelectedData(Selected::Effect, payload) => Message::EffectData { payload },
+        Outgoing::SelectedData(Selected::Controller, _) => unreachable!("the module host sends no controller data"),
         Outgoing::ScriptMessage { to, sent: Sent { message, kind, payload } } => Message::ScriptMessage { to, kind, message, payload },
         Outgoing::WidgetResource { instance, name, data } => Message::WidgetResource { instance, name, data },
         Outgoing::Stream(Message::StreamStart(info @ StreamInfo { mode: Mode::Live { .. }, .. })) => {
@@ -971,6 +991,18 @@ mod tests {
     use super::LinkEvent::{ConnectFailed, Connected as Up, Lost, PluggedIn, RetryDue};
     use super::LinkState::{Connected, Connecting, Disconnected};
     use super::*;
+
+    #[test]
+    fn says_which_side_is_behind_only_when_releases_tell() {
+        let behind = |release: [u16; 3]| match incompatible(Some(glassdeck_proto::LinkVersion { release, wire: VERSION.wire ^ 1 })) {
+            KeyboardLink::Incompatible { behind, .. } => behind,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(behind([VERSION.release[0] + 1, 0, 0]), glassdeck_api::Behind::Glassdeck);
+        assert_eq!(behind(VERSION.release), glassdeck_api::Behind::Unknown);
+        assert_eq!(behind([0, 0, 0]), glassdeck_api::Behind::Keyboard);
+        assert!(matches!(incompatible(None), KeyboardLink::Incompatible { behind: glassdeck_api::Behind::Keyboard, .. }));
+    }
 
     #[test]
     fn walks_the_whole_transition_table() {

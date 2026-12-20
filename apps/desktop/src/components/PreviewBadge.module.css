@@ -5,9 +5,9 @@
   z-index: 1;
   width: 32px;
   height: 32px;
-  border-radius: 999px;
-  background: rgba(8, 10, 14, 0.72);
-  color: #8dbcff;
+  border-radius: var(--radius-round);
+  background: var(--badge-scrim);
+  color: var(--accent-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -60,8 +60,8 @@
   z-index: 1;
   width: 32px;
   height: 32px;
-  border-radius: 999px;
-  background: rgba(8, 10, 14, 0.72);
+  border-radius: var(--radius-round);
+  background: var(--badge-scrim);
   color: var(--warn);
   display: flex;
   align-items: center;

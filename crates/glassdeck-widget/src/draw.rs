@@ -318,10 +318,10 @@ pub enum Command {
     Bar { fraction: f32, area: Area, color: Color },
     /// `fill` paints the area under the line.
     Graph { values: Vec<f32>, area: Area, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
-    /// `radius` rounds the image's corners.
-    Image { resource: ResourceRef, area: Area, radius: f32, filter: Filter },
+    /// `radius` rounds the image's corners. `tint` multiplies its colours.
+    Image { resource: ResourceRef, area: Area, radius: f32, filter: Filter, tint: Option<Color> },
     /// Cell `index` of `sheet`, counting from 0, stretched over `area` like an image.
-    Sprite { sheet: Sheet, index: u32, area: Area, radius: f32, filter: Filter },
+    Sprite { sheet: Sheet, index: u32, area: Area, radius: f32, filter: Filter, tint: Option<Color> },
     /// Degrees, clockwise from 12 o'clock.
     Arc { cx: f32, cy: f32, r: f32, from: f32, to: f32, width: f32, color: Color },
     /// Filled with the nonzero rule; the stroke has round joins and caps, `width` in pixels.
@@ -339,8 +339,8 @@ impl Command {
             Self::Rect { area, fill, stroke, radius, shadow } => Self::Rect { area: moved(area), fill, stroke, radius, shadow },
             Self::Bar { fraction, area, color } => Self::Bar { fraction, area: moved(area), color },
             Self::Graph { values, area, color, fill, min, max } => Self::Graph { values, area: moved(area), color, fill, min, max },
-            Self::Image { resource, area, radius, filter } => Self::Image { resource, area: moved(area), radius, filter },
-            Self::Sprite { sheet, index, area, radius, filter } => Self::Sprite { sheet, index, area: moved(area), radius, filter },
+            Self::Image { resource, area, radius, filter, tint } => Self::Image { resource, area: moved(area), radius, filter, tint },
+            Self::Sprite { sheet, index, area, radius, filter, tint } => Self::Sprite { sheet, index, area: moved(area), radius, filter, tint },
             Self::Arc { cx, cy, r, from, to, width, color } => Self::Arc { cx: cx + dx, cy: cy + dy, r, from, to, width, color },
             Self::Path { path, area, fill, stroke } => Self::Path { path, area: moved(area), fill, stroke },
             Self::Group { area, effect, commands } => Self::Group { area: moved(area), effect, commands: commands.into_iter().map(|c| c.translated((dx, dy))).collect() },
@@ -618,36 +618,42 @@ pub fn render(
                     pixmap.stroke_path(&path, &color.paint(), &stroke, Transform::identity(), None);
                 }
             }
-            Command::Image { resource, area, radius, filter } => {
+            Command::Image { resource, area, radius, filter, tint } => {
                 let corners = rounded_corners(&pixmap, *area, *radius);
+                let mut layer = tinted_layer(&pixmap, *tint)?;
+                let target = layer.as_mut().unwrap_or(&mut pixmap);
                 match images.get(resource, read_resource)? {
                     Some(Image::Raster(image)) => {
                         let scale = Transform::from_row(area.w / image.width() as f32, 0.0, 0.0, area.h / image.height() as f32, area.x, area.y);
                         let paint = PixmapPaint { quality: cpu_quality(*filter), ..PixmapPaint::default() };
-                        pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, scale, corners.as_ref());
+                        target.draw_pixmap(0, 0, image.as_ref(), &paint, scale, corners.as_ref());
                     }
                     Some(Image::Astc { .. }) => bail!("{resource} is ASTC, which only the GPU draws"),
                     Some(Image::Vector(svg)) => {
                         let (width, height) = svg.size();
                         let scale = Transform::from_row(area.w / width, 0.0, 0.0, area.h / height, area.x, area.y);
                         match &corners {
-                            None => svg.draw(scale, &mut pixmap).with_context(|| format!("drawing {resource}"))?,
+                            None => svg.draw(scale, target).with_context(|| format!("drawing {resource}"))?,
                             Some(corners) => {
-                                let mut layer = Pixmap::new(pixmap.width(), pixmap.height()).context("allocating an image layer")?;
-                                svg.draw(scale, &mut layer).with_context(|| format!("drawing {resource}"))?;
-                                pixmap.draw_pixmap(0, 0, layer.as_ref(), &PixmapPaint::default(), Transform::identity(), Some(corners));
+                                let mut shape = Pixmap::new(target.width(), target.height()).context("allocating an image layer")?;
+                                svg.draw(scale, &mut shape).with_context(|| format!("drawing {resource}"))?;
+                                target.draw_pixmap(0, 0, shape.as_ref(), &PixmapPaint::default(), Transform::identity(), Some(corners));
                             }
                         }
                     }
                     None => {}
                 }
+                draw_tinted(&mut pixmap, layer, *tint);
             }
-            Command::Sprite { sheet, index, area, radius, filter } => {
+            Command::Sprite { sheet, index, area, radius, filter, tint } => {
                 if let Some(cell) = sheet_cell(images, sheet, *index, read_resource)? {
                     let corners = rounded_corners(&pixmap, *area, *radius);
+                    let mut layer = tinted_layer(&pixmap, *tint)?;
+                    let target = layer.as_mut().unwrap_or(&mut pixmap);
                     let scale = Transform::from_row(area.w / cell.width() as f32, 0.0, 0.0, area.h / cell.height() as f32, area.x, area.y);
                     let paint = PixmapPaint { quality: cpu_quality(*filter), ..PixmapPaint::default() };
-                    pixmap.draw_pixmap(0, 0, cell.as_ref(), &paint, scale, corners.as_ref());
+                    target.draw_pixmap(0, 0, cell.as_ref(), &paint, scale, corners.as_ref());
+                    draw_tinted(&mut pixmap, layer, *tint);
                 }
             }
             Command::Arc { cx, cy, r, from, to, width, color } => {
@@ -678,6 +684,24 @@ pub fn render(
         }
     }
     Ok(pixmap)
+}
+
+/// A layer to draw a tinted image on first, or none when there's no tint.
+fn tinted_layer(pixmap: &Pixmap, tint: Option<Color>) -> Result<Option<Pixmap>> {
+    tint.map(|_| Pixmap::new(pixmap.width(), pixmap.height()).context("allocating a tint layer")).transpose()
+}
+
+/// Multiplies `layer`'s premultiplied pixels by `tint`'s, as the GPU's `shadeBitmap` does, then draws it.
+fn draw_tinted(pixmap: &mut Pixmap, layer: Option<Pixmap>, tint: Option<Color>) {
+    let (Some(mut layer), Some(tint)) = (layer, tint) else { return };
+    let a = u32::from(tint.a);
+    let by = [u32::from(tint.r) * a / 255, u32::from(tint.g) * a / 255, u32::from(tint.b) * a / 255, a];
+    for pixel in layer.data_mut().as_chunks_mut::<4>().0 {
+        for (channel, by) in pixel.iter_mut().zip(by) {
+            *channel = ((u32::from(*channel) * by + 127) / 255) as u8;
+        }
+    }
+    pixmap.draw_pixmap(0, 0, layer.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
 }
 
 /// Clears everything outside `area`, for a group that clips to its box.
@@ -948,7 +972,7 @@ mod tests {
     fn a_missing_resource_fails_loudly() {
         let name = glassdeck_package::ResourceName::parse("missing.png").unwrap();
         let missing = ResourceRef::Packaged(glassdeck_package::Resource { kind: glassdeck_package::ResourceKind::Keyboard, name });
-        let commands = [Command::Image { resource: missing, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear }];
+        let commands = [Command::Image { resource: missing, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear, tint: None }];
         let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("no {resource}") };
         assert!(render(&commands, (8, 8), test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).is_err());
     }
@@ -956,10 +980,27 @@ mod tests {
     #[test]
     fn a_live_resource_not_sent_yet_draws_nothing() {
         let cover = ResourceRef::Live(glassdeck_luau::LiveName::parse("cover").unwrap());
-        let commands = [Command::Image { resource: cover, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear }];
+        let commands = [Command::Image { resource: cover, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear, tint: None }];
         let not_yet = |_: &ResourceRef| -> Result<Option<Vec<u8>>> { Ok(None) };
         let tile = render(&commands, (8, 8), test_font(), &mut ResourceCache::new(), &not_yet, &mut Scrolls::default(), Instant::now()).unwrap();
         assert!(tile.pixels().iter().all(|p| p.alpha() == 0));
+    }
+
+    #[test]
+    fn a_tint_multiplies_an_images_colours() {
+        let name = glassdeck_package::ResourceName::parse("white.png").unwrap();
+        let white = ResourceRef::Packaged(glassdeck_package::Resource { kind: glassdeck_package::ResourceKind::Keyboard, name });
+        let mut png = Pixmap::new(2, 2).unwrap();
+        png.fill(tiny_skia::Color::WHITE);
+        let png = png.encode_png().unwrap();
+        let read = |_: &ResourceRef| -> Result<Option<Vec<u8>>> { Ok(Some(png.clone())) };
+        let draw = |tint| {
+            let commands = [Command::Image { resource: white.clone(), area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Nearest, tint }];
+            render(&commands, (4, 4), test_font(), &mut ResourceCache::new(), &read, &mut Scrolls::default(), Instant::now()).unwrap().data()[..4].to_vec()
+        };
+        assert_eq!(draw(None), [255, 255, 255, 255]);
+        assert_eq!(draw(Some(Color { r: 255, g: 0, b: 128, a: 255 })), [255, 0, 128, 255]);
+        assert_eq!(draw(Some(Color { r: 255, g: 255, b: 255, a: 128 })), [128, 128, 128, 128], "a translucent tint fades it");
     }
 
     #[test]

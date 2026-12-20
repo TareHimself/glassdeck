@@ -588,7 +588,7 @@ mod tests {
         let native = native();
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("options.luau"), "option('seconds', field.toggle(true))").unwrap();
+        std::fs::write(folder.join("config.luau"), "option('seconds', field.toggle(true))").unwrap();
         let temporary = folder.join("temporary");
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
         let Ok(launch) = launch(LspServer::LuauKeyboard, &types, &folder, &native, &temporary) else {

@@ -21,7 +21,7 @@ use glassdeck_host::{HostSide, Media, PackageOptions, Services, Sources, Stores,
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::{Secrets, read_values};
-use glassdeck_package::{ArmCode, CanvasFiles, CanvasSource, Deck, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, TargetFormat, is_blank_script};
+use glassdeck_package::{ArmCode, CanvasFiles, CanvasSource, Deck, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, CONFIG_SCRIPT, TargetFormat, is_blank_script};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_arm};
 use image::RgbImage;
@@ -517,7 +517,7 @@ fn sources_of(files: &[SourceFile]) -> Result<CanvasSources<'_>> {
         shader,
         path: CANVAS_SOURCE,
         keyboard: script(files, KEYBOARD_SCRIPT),
-        options: script(files, OPTIONS_SCRIPT),
+        options: script(files, CONFIG_SCRIPT),
         host: script(files, HOST_SCRIPT),
         messages: script(files, glassdeck_package::BRIDGE_SCRIPT),
     })

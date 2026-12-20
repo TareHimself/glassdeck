@@ -2,6 +2,15 @@ import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
+  ControllerSummary,
+  ConvertedVideo,
+  KeyTravel,
+  KeySetSummary,
+  LayerItem,
+  SetKey,
+  Layer,
+  NewKeySet,
+  TravelRead,
   AppliedPackage,
   AppSettings,
   BackgroundSummary,
@@ -32,9 +41,12 @@ import type {
   NewBackground,
   NewWidget,
   OptionsPanel,
+  KeySetOptions,
+  PanelItem,
   PlacedSource,
   QuitState,
   SourceEdit,
+  DesignedKeyEdit,
   SourceFile,
   StillUpdate,
   Half,
@@ -43,7 +55,8 @@ import type {
   VideoUpdate,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES,
+  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, OBS_RESOURCES, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -69,14 +82,23 @@ out vec4 color;
 void main() { color = vec4(0.0, 0.0, 0.0, 1.0); }
 `;
 
+/** A library a test puts in place of the usual samples, with `localStorage["glassdeck.mock.library"]`. */
+export type MockLibrary = Partial<{ widgets: WidgetSummary[]; backgrounds: BackgroundSummary[]; effects: EffectSummary[]; theme: Partial<Theme>; keyboard: Partial<{ build: GlassdeckBuild; offer: GlassdeckOffer; backups: BackupSummary[]; scannerFirmware: string; serial: string; freeBytes: number }>; layers: LayerItem[]; keySets: KeySetSummary[]; stacks: Theme["stacks"]; controllers: ControllerSummary[]; keyLabels: string[]; options: Record<string, { set: PanelItem[]; keys: Record<string, PanelItem[]> }>; resources: Record<string, MockResource[]>; /** A widget's scripts, by file name */ files: Record<string, Record<string, string>>; /** The one frame a canvas preview shows */ canvas: { time: number; inputs: { name: string; values: number[] }[] }; videos: Record<string, ConvertedVideo> }>;
+const library = JSON.parse(localStorage.getItem("glassdeck.mock.library") ?? "{}") as MockLibrary;
+
 /** The app's native side, faked in memory for running the frontend in a plain browser. */
 const state = {
-  widgets: structuredClone(WIDGETS),
-  backgrounds: structuredClone(BACKGROUNDS),
-  effects: structuredClone(EFFECTS),
+  widgets: library.widgets ?? structuredClone(WIDGETS),
+  backgrounds: library.backgrounds ?? structuredClone(BACKGROUNDS),
+  effects: library.effects ?? structuredClone(EFFECTS),
+  layers: library.layers ?? structuredClone(LAYERS),
+  keySets: library.keySets ?? structuredClone(KEY_SETS),
+  keySetFiles: new Map<string, SourceFile[]>(),
+  controllers: library.controllers ?? ([] as ControllerSummary[]),
+  controllerFiles: new Map<string, SourceFile[]>(),
   /** The key effect preview's run, while one is shown */
   effectRun: null as number | null,
-  theme: structuredClone(THEME),
+  theme: { ...structuredClone(THEME), ...library.theme, ...(library.stacks && { stacks: library.stacks }) },
   status: structuredClone(STATUS),
   /** What's been saved in each package, or changed by another program. */
   contents: new Map<string, string>(),
@@ -128,6 +150,47 @@ function setApplied(applied: AppliedPackage[]) {
 
 const notFound = (id: string): LibraryError => ({ kind: "not_found", id });
 
+/** The Media and Shortcuts samples' icons, as their scripts draw them. */
+const SAMPLE_ICONS: Record<string, string> = {
+  prev: "M18 6v12l-9-6z M7 6v12",
+  play: "M8 5v14l11-7z",
+  next: "M6 6v12l9-6z M17 6v12",
+  mute: "M4 9h4l5-4v14l-5-4H4z M17 9l4 6 M21 9l-4 6",
+  vol_down: "M4 9h4l5-4v14l-5-4H4z M17 12h4",
+  vol_up: "M4 9h4l5-4v14l-5-4H4z M17 12h4 M19 10v4",
+  lock: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3",
+  dim: "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z M12 4v2 M12 18v2 M4 12h2 M18 12h2",
+  bright: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
+  sleep: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
+};
+const SAMPLE_SETS = ["key_set.local.user.media", "key_set.local.user.shortcuts"];
+
+/** A key's face as its set's script might draw it, so the mock's previews look like the keyboard's. */
+/** The real commands take u32 sizes and refuse fractions. */
+function wholePixels(w: unknown, h: unknown) {
+  if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`invalid args: a key size must be whole pixels, got ${w} by ${h}`);
+}
+
+function mockFace(set: string, key: SetKey, options: Args = {}): string {
+  const tile = (fill: string, body: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${body}</svg>`)}`;
+  const text = (t: string, size = 22, fill = "#fff") => `<text x="32" y="${32 + size * 0.35}" text-anchor="middle" font-family="sans-serif" font-size="${size}" font-weight="700" fill="${fill}">${t}</text>`;
+  const stroked = (d: string, color: string, scale: number) => `<g transform="translate(${32 - 12 * scale} ${32 - 12 * scale}) scale(${scale})"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+  if (key.design) {
+    const look = OBS_RESOURCES.find((r) => r.path === key.design?.look)?.text.match(/d="([^"]+)"/)?.[1] ?? "";
+    const color = key.design.tint ? key.design.tint.slice(0, 7) : "#fff";
+    return tile("#16181d", `<g transform="translate(16 16) scale(0.5)"><path d="${look}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>`);
+  }
+  if (key.id === "record") return tile("#2a0f14", `<circle cx="32" cy="26" r="9" fill="#ff4d4d"/><text x="32" y="50" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#ff8a7a">REC</text>`);
+  if (key.id === "scene") {
+    const number = Number(options.number ?? 1);
+    return tile(`hsl(${(number * 47) % 360} 50% 30%)`, text(String(number), 26));
+  }
+  if (key.id === "live") return tile("#16181d", text("LIVE", 20, "#5b6270"));
+  if (SAMPLE_SETS.includes(set)) return key.id === "blank" ? tile("#16181d", "") : tile("#16181d", stroked(SAMPLE_ICONS[key.id] ?? "", "#e6e8ee", 1.2));
+  if (SAMPLE_ICONS[key.id]) return tile("hsl(140 45% 24%)", stroked(SAMPLE_ICONS[key.id] ?? "", "#fff", 1.4));
+  return tile("#16181d", text(key.title, 11));
+}
+
 function effect(id: string): EffectSummary {
   const found = state.effects.find((e) => e.id === id);
   if (!found) throw notFound(id);
@@ -137,7 +200,7 @@ function effect(id: string): EffectSummary {
 function effectFiles(id: string): SourceFile[] {
   const scripts = [
     { name: "keyboard.luau", text: id.endsWith(".sparkle") ? SPARKLE_KEYBOARD : "" },
-    { name: "options.luau", text: "" },
+    { name: "config.luau", text: "" },
     { name: "host.luau", text: "" },
     { name: "bridge.luau", text: "" },
   ];
@@ -195,7 +258,7 @@ function background(id: string): BackgroundSummary {
 
 const glassdeckd = (update: GlassdeckdUpdate) => void emit("glassdeckd-update", update);
 
-const MOCK_SERIAL = "E6614103E7452D2F";
+const MOCK_SERIAL = library.keyboard?.serial ?? "E6614103E7452D2F";
 const BACKUPS_FOLDER = "C:\\Users\\you\\AppData\\Roaming\\Glassdeck\\backups";
 
 /** A checked backup of the mock keyboard, saved as glassdeck-setup's archive would name it. */
@@ -223,6 +286,7 @@ const keyboard = {
   refuse: null as KeyboardError | null,
   /** What was asked for, in order. */
   asked: [] as (UpdateChange | "check again")[],
+  ...library.keyboard,
 };
 
 function startMockUpdate(asked: UpdateChange | "check again") {
@@ -250,8 +314,51 @@ function mockScanner(firmware: string): Scanner {
   }
 }
 
+/** L presses that stop short of its actuation point, as the keyboard that asked for this view does, and one hard press that gets there. */
+const L_PEAKS = [612, 605, 618, 702, 609, 615];
+const PRESS_READS = 8;
+const L_EVERY = 20;
+const J_EVERY = 13;
+let travelReads = 0;
+const KEYMAP_ACTUATION = 650;
+const KEYMAP_RELEASE = 434;
+const movedActuations = new Map<number, number>();
+
+function pressAt(read: number, every: number, peak: number): number {
+  const into = read % every;
+  return into < PRESS_READS ? Math.round(peak * Math.sin((Math.PI * into) / PRESS_READS)) : 0;
+}
+
+/** `?still-travel` holds every read at the top of an L press, so screenshots of it don't move. */
+const travelHeld = () => new URLSearchParams(window.location.search).has("still-travel");
+const HELD_READ = Math.floor(PRESS_READS / 2);
+
+function mockKeyTravel(): TravelRead {
+  const read = travelHeld() ? HELD_READ : travelReads++;
+  const l = PANEL_LAYOUT.labels.indexOf("L");
+  const j = PANEL_LAYOUT.labels.indexOf("J");
+  const lTravel = pressAt(read, L_EVERY, L_PEAKS[Math.floor(read / L_EVERY) % L_PEAKS.length] ?? 0);
+  const jTravel = pressAt(read + 5, J_EVERY, 980);
+  const keys: KeyTravel[] = PANEL_LAYOUT.keys.map((_, i) => {
+    const travel = i === l ? lTravel : i === j ? jTravel : 0;
+    const moved = movedActuations.get(i);
+    const actuation = moved ?? KEYMAP_ACTUATION;
+    const release = Math.round(actuation - ((KEYMAP_ACTUATION - KEYMAP_RELEASE) * actuation) / KEYMAP_ACTUATION);
+    return {
+      travel,
+      peak: travel,
+      actuation,
+      keymap_actuation: KEYMAP_ACTUATION,
+      release: { kind: "at", travel: release },
+      pressed: travel >= actuation,
+      overridden: moved !== undefined,
+    };
+  });
+  return { state: "keys", keys, actuation_mode: 0 };
+}
+
 function mockKeyboard(): Keyboard {
-  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 };
+  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: library.keyboard?.freeBytes ?? 5_900_000_000 };
   switch (keyboard.software) {
     case "absent":
       return { software: "absent" };
@@ -260,7 +367,7 @@ function mockKeyboard(): Keyboard {
     case "flux":
       return { software: "flux", scanner: mockScanner("1.4.9.D"), computer };
     case "glassdeck":
-      return { software: "glassdeck", scanner: mockScanner("glassdeck-scanner 0.0.1"), computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
+      return { software: "glassdeck", scanner: mockScanner(library.keyboard?.scannerFirmware ?? "glassdeck-scanner 0.0.1"), computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
   }
 }
 
@@ -320,6 +427,12 @@ function startCanvas(id: string, run: number) {
     }, 150);
   }
   send(run, { state: "program", fragment: MOCK_SHADER, width: 480, height: 270, passes: [], targets: [] });
+  const still = library.canvas;
+  if (still) {
+    send(run, { state: "frame", time: still.time, delta: 0, index: 0, inputs: [] });
+    send(run, { state: "inputs", inputs: still.inputs });
+    return;
+  }
   const started = performance.now();
   let index = 0;
   let last = 0;
@@ -410,12 +523,13 @@ function showWidget(id: string, files: SourceFile[], size: Dims, run: number) {
 
 function widgetFiles(id: string): SourceFile[] {
   const clock = id.endsWith(".clock");
-  return [
+  const files = [
     { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : id.endsWith(".now-playing") ? NOW_PLAYING_KEYBOARD : id.endsWith(".pomodoro") ? POMODORO_KEYBOARD : "" },
-    { name: "options.luau", text: clock ? CLOCK_OPTIONS : id.endsWith(".weather") ? WEATHER_OPTIONS : "" },
+    { name: "config.luau", text: clock ? CLOCK_OPTIONS : id.endsWith(".weather") ? WEATHER_OPTIONS : "" },
     { name: "host.luau", text: id.endsWith(".weather") ? "script.on_options(function(options) end)\n" : "" },
     { name: "bridge.luau", text: "" },
   ];
+  return files.map((f) => ({ ...f, text: library.files?.[id]?.[f.name] ?? f.text }));
 }
 
 /** A sheet's cells, laid out in its one part */
@@ -429,7 +543,7 @@ const resources = new Map<string, MockResources>();
 function resourcesOf(id: string): MockResources {
   let found = resources.get(id);
   if (!found) {
-    const files = id.endsWith(".now-playing") ? structuredClone(NOW_PLAYING_RESOURCES) : [];
+    const files: MockResource[] = library.resources?.[id] ?? (id.endsWith(".now-playing") ? structuredClone(NOW_PLAYING_RESOURCES) : id.endsWith(".obs") ? structuredClone(OBS_RESOURCES) : []);
     const folders = [...new Set(files.flatMap((f) => f.path.split("/").slice(0, -1).map((_, i, all) => `${f.half}:${all.slice(0, i + 1).join("/")}`)))].map((at) => {
       const [half, path] = at.split(":") as [Half, string];
       return { half, path };
@@ -506,13 +620,16 @@ const MOCK_GIF_FRAMES = 12;
 
 const MOCK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="#ffd166"/></svg>';
 
-/** A canvas's files: Aurora's declare options, the rest are the template. */
+/** A canvas's files: Aurora's and the sample library's declare options, the rest are the template. */
 function canvasFiles(id: string): SourceFile[] {
-  if (!id.endsWith(".aurora")) return CANVAS_FILES;
-  return CANVAS_FILES.map((f) => (f.name === "options.luau" ? { ...f, text: AURORA_OPTIONS } : f));
+  const options = id.endsWith(".aurora") || library.options?.[id] ? AURORA_OPTIONS : "";
+  const keyboard = library.canvas?.inputs.map(({ name, values }) => `inputs.${name} = {${values.join(", ")}}`).join("\n") ?? "";
+  return CANVAS_FILES.map((f) => (f.name === "config.luau" ? { ...f, text: options || f.text } : f.name === "keyboard.luau" ? { ...f, text: keyboard || f.text } : f));
 }
 
 function optionsPanel(id: string, source: string, values: Args): OptionsPanel {
+  const sample = library.options?.[id];
+  if (sample) return { state: "ready", items: sample.set };
   if (!source.trim()) return { state: "ready", items: [] };
   if (source === WEATHER_OPTIONS) {
     return {
@@ -543,6 +660,28 @@ function optionsPanel(id: string, source: string, values: Args): OptionsPanel {
   return {
     state: "ready",
     items: [{ item: "option", path: "seconds", label: "Show seconds", kind: { type: "toggle", default: true }, value: value as boolean, visible: true, hint: null }],
+  };
+}
+
+const OBS = "key_set.local.user.obs";
+
+/** As `key_set_options`: only OBS declares options, as the board's config.luau does. */
+function keySetOptions(id: string, setValues: Args, key: string | null, keyValues: Args): KeySetOptions {
+  const ready = (items: PanelItem[]): OptionsPanel => ({ state: "ready", items });
+  const given = library.options?.[id];
+  if (given) return { set: ready(given.set), key: ready((key && given.keys[key]) || []) };
+  if (id !== OBS) return { set: ready([]), key: ready([]) };
+  const accent = (setValues.accent as string | undefined) ?? "#6aa8ffff";
+  const set = ready([{ item: "option", path: "accent", label: "Current scene outline", kind: { type: "color", default: "#6aa8ffff", alpha: false }, value: accent, visible: true, hint: null }]);
+  if (key !== "scene") return { set, key: ready([]) };
+  const number = (keyValues.number as number | undefined) ?? 1;
+  const picture = (keyValues.picture as boolean | undefined) ?? true;
+  return {
+    set,
+    key: ready([
+      { item: "option", path: "number", label: "Scene", kind: { type: "number", default: 1, min: 1, max: 12, step: null, unit: null }, value: number, visible: true, hint: null },
+      { item: "option", path: "picture", label: "Show the scene's picture", kind: { type: "toggle", default: true }, value: picture, visible: true, hint: null },
+    ]),
   };
 }
 
@@ -667,6 +806,81 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
+  list_layers: () => ({ layers: [...state.layers].sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [] }),
+  save_layer: ({ id, layer }) => {
+    const saved = layer as Layer;
+    if (saved.name.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;
+    const taken = (slug: string) => state.layers.some((l) => l.id === slug);
+    let newId = id as string | null;
+    if (newId === null) {
+      const base = saved.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "layer";
+      newId = base;
+      for (let n = 2; taken(newId); n++) newId = `${base}-${n}`;
+      state.layers.push({ id: newId, layer: structuredClone(saved) });
+    } else {
+      const found = state.layers.find((l) => l.id === newId);
+      if (!found) throw { kind: "not_found", id: newId } satisfies LibraryError;
+      found.layer = structuredClone(saved);
+    }
+    return newId;
+  },
+  delete_layer: ({ id }) => {
+    state.layers = state.layers.filter((l) => l.id !== id);
+    return null;
+  },
+  list_key_sets: () => ({ sets: [...state.keySets].sort((a, b) => a.title.localeCompare(b.title)), unreadable: [] }),
+  create_key_set: ({ keySet: created }) => {
+    const { title, id } = created as NewKeySet;
+    const made: KeySetSummary = { id: `key_set.${id}`, title, version: "1.0.0", problem: null, keys: [{ id: "main", title, prevents_default: true, design: null }] };
+    state.keySets.push(made);
+    return made;
+  },
+  read_key_set: ({ id }) => ({ key_set: keySet(id as string), files: state.keySetFiles.get(id as string) ?? structuredClone(KEY_SET_FILES) }),
+  save_key_set: ({ id, edit, designed }) => {
+    const { title, version, files } = edit as SourceEdit;
+    state.keySetFiles.set(id as string, files);
+    const set = keySet(id as string);
+    const config = files.find((f) => f.name === "config.luau")?.text ?? "";
+    const scripted = [...config.matchAll(/^key\("([a-z_][a-z0-9_]*)",\s*"([^"]*)"(.*)$/gm)].map(([, id, title, rest]) => ({ id, title, prevents_default: /prevents_default\s*=\s*true/.test(rest ?? ""), design: null }));
+    const designs = (designed as DesignedKeyEdit[]).map((k) => ({ id: k.id, title: k.title, prevents_default: false, design: k.design }));
+    return Object.assign(set, { title, version, keys: [...scripted, ...designs] });
+  },
+  draw_set_keys: ({ id, w, h }) => {
+    wholePixels(w, h);
+    const set = state.keySets.find((s) => s.id === id);
+    return (set?.keys ?? []).map((key) => ({ key: key.id, face: mockFace(id as string, key) }));
+  },
+  draw_placed_key: ({ id, key, options, w, h }) => {
+    wholePixels(w, h);
+    const placed = keySet(id as string).keys.find((k) => k.id === key);
+    if (!placed) throw notFound(key as string);
+    return mockFace(id as string, placed, options as Args);
+  },
+  draw_set_key: ({ id, key, w, h, pressed }) => {
+    wholePixels(w, h);
+    const declared = state.keySets.find((s) => s.id === id)?.keys.find((k) => k.id === key);
+    if (declared && !pressed) return mockFace(id as string, declared);
+    const label = (key as string).replace(/-/g, " ");
+    const fill = pressed ? "#6aa8ff" : "#e9edf3";
+    return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="38" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="${fill}">${label}</text></svg>`)}`;
+  },
+  check_key_set: () => ({ problems: [], checked: 2 }),
+  key_set_options: ({ id, setValues, key, keyValues }) => keySetOptions(id as string, setValues as Args, key as string | null, keyValues as Args),
+  create_controller: () => {
+    const taken = (id: string) => state.controllers.some((c) => c.id === id);
+    let id = "controller.local.user.my-keys";
+    for (let n = 2; taken(id); n++) id = `controller.local.user.my-keys-${n}`;
+    const made: ControllerSummary = { id, title: "My keys", version: "1.0.0" };
+    state.controllers.push(made);
+    return made;
+  },
+  read_controller: ({ id }) => ({ controller: controller(id as string), files: state.controllerFiles.get(id as string) ?? structuredClone(CONTROLLER_FILES) }),
+  save_controller: ({ id, edit }) => {
+    const { title, version, files } = edit as SourceEdit;
+    state.controllerFiles.set(id as string, files);
+    return Object.assign(controller(id as string), { title, version });
+  },
+  check_controller: () => ({ problems: [], checked: 3 }),
   list_effects: () => ({ effects: state.effects, unreadable: halfCopies("effect") }),
   create_effect: ({ effect: created }) => {
     const { title, id, program } = created as NewEffect;
@@ -687,6 +901,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return makeEffect(`local.user.ring-copy${n === 1 ? "" : `-${n}`}`, "Ring copy", "shader");
   },
   import_effect: () => null,
+  import_background: () => null,
   preview_effect: ({ run }) => {
     state.effectRun = run as number;
     return null;
@@ -768,7 +983,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   restart_canvas: () => undefined,
   press_canvas_key: () => null,
   stop_canvas: () => stopCanvas(),
-  read_video: ({ id }) => ({ background: background(id as string), record: { from: "rain-window.mp4", cut: { crop: 0.5, start: 0, end: 42 } }, video: null, conversion: conversions.get(id as string) ?? null }),
+  read_video: ({ id }) => ({ background: background(id as string), record: { from: "rain-window.mp4", cut: { crop: 0.5, start: 0, end: 42 } }, video: library.videos?.[id as string] ?? null, conversion: conversions.get(id as string) ?? null }),
   video_conversions: () => Object.fromEntries(conversions),
   video_facts: () => ({ codec: "HEVC", width: 3840, height: 1600, fps: 30, length: 42, fits_panel: false }),
   video_frame: () => canvasFrame("video", 0),
@@ -777,7 +992,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     checkConverted(id as string);
     return null;
   },
-  panel_layout: () => PANEL_LAYOUT,
+  panel_layout: () => ({ ...PANEL_LAYOUT, labels: library.keyLabels ?? PANEL_LAYOUT.labels }),
   preview_widget_layer: ({ widgets, run }) => {
     showWidgetLayer(widgets as PlacedSource[], run as number);
     return null;
@@ -913,6 +1128,19 @@ const handlers: Record<string, (args: Args) => unknown> = {
   restore_flux_software: () => {
     throw { kind: "restore_not_ready" } satisfies KeyboardError;
   },
+  key_travel: () => {
+    if (keyboard.running) throw { kind: "busy" };
+    if (keyboard.software === "absent") throw { kind: "failed" } satisfies KeyboardError;
+    if (keyboard.software !== "glassdeck") return { state: "not_reported", firmware: "1.4.9.D" };
+    return mockKeyTravel();
+  },
+  set_key_actuation: ({ key, to }) => {
+    if (keyboard.running) throw { kind: "busy" };
+    if (keyboard.software !== "glassdeck") throw { kind: "cant_move_actuation", firmware: "1.4.9.D" } satisfies KeyboardError;
+    if (to === null) movedActuations.delete(key as number);
+    else movedActuations.set(key as number, to as number);
+    return null;
+  },
   restart_key_scanner: () => {
     if (keyboard.running) throw { kind: "busy" };
     if (keyboard.scanner === "driver_missing") throw { kind: "failed" } satisfies KeyboardError;
@@ -970,6 +1198,18 @@ function fakeLanguageServer(session: number, request: LspRequest) {
 }
 
 /** `?unreadable` adds a package of each type that can't be read. */
+function keySet(id: string): KeySetSummary {
+  const found = state.keySets.find((s) => s.id === id);
+  if (!found) throw { kind: "not_found", id } satisfies LibraryError;
+  return found;
+}
+
+function controller(id: string): ControllerSummary {
+  const found = state.controllers.find((c) => c.id === id);
+  if (!found) throw { kind: "not_found", id } satisfies LibraryError;
+  return found;
+}
+
 function unreadable(type: "widget" | "background") {
   if (!new URLSearchParams(window.location.search).has("unreadable")) return [];
   return [{ id: `${type}.local.user.newer`, why: "needs_newer_glassdeck" }] satisfies UnreadablePackage[];
@@ -1017,7 +1257,7 @@ function messageProblems(source: string) {
 
 /** An image background as its page reads it; `from`: the picture's file name. */
 function imageBackground(id: string, from: string) {
-  return { background: background(id), record: { from }, path: `C:\\mock\\${id}\\image.png`, width: 1920, height: 1080 };
+  return { background: background(id), record: { from }, path: `data:image/jpeg;base64,${pictureFrame()}`, width: 1920, height: 1080 };
 }
 
 /** Lets a test put the fake keyboard in another state, as glassdeckd would report it. */
@@ -1096,7 +1336,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; keySetFiles: (id: string) => SourceFile[] | undefined };
   }
 }
 
@@ -1127,5 +1367,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, keySetFiles: (id) => state.keySetFiles.get(id) };
 }

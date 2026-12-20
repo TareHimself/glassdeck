@@ -12,7 +12,7 @@
 //! `PUT /theme` makes a whole theme the active one; glassdeckd acts only on what differs from the
 //! running one. glassdeckd is a bridge: the app keeps the library, and glassdeckd keeps copies of
 //! only the active theme's packages, as does the keyboard. The options panel types are for the app,
-//! which runs `options.luau` itself.
+//! which runs `config.luau` itself.
 //!
 //! Every request carries `Authorization: Bearer <token>`, with the token from [`ApiFile`]. A
 //! refusal answers with an [`ApiError`] and the status code its [`ErrorCode`] names.
@@ -38,7 +38,7 @@ pub fn api_file() -> Result<PathBuf> {
 }
 
 /// Where glassdeckd keeps its copies of the active theme's packages, as `<id>.deck`. Clients may
-/// read them, such as to run a package's `options.luau`; only glassdeckd writes here.
+/// read them, such as to run a package's `config.luau`; only glassdeckd writes here.
 pub fn active_packages() -> Result<PathBuf> {
     Ok(DataFolder::find()?.active())
 }
@@ -122,6 +122,8 @@ pub struct AppliedPackage {
 pub enum Behind {
     Keyboard,
     Glassdeck,
+    /// Both are from the same release, and a release's builds can't be put in order.
+    Unknown,
 }
 
 /// What has to match between glassdeckd and the keyboard.
@@ -182,6 +184,46 @@ pub struct Theme {
     /// Drawn around each key press; none when left out
     #[serde(default)]
     pub effect: Option<ThemeEffect>,
+    /// The key layers over each firmware layer; none when left out
+    #[serde(default)]
+    pub stacks: ThemeStacks,
+}
+
+/// Each firmware layer's library layers, top first. Keyboard is under both and isn't listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeStacks {
+    /// Fn up
+    #[serde(default)]
+    pub base: Vec<StackEntry>,
+    /// Fn down
+    #[serde(default, rename = "fn")]
+    pub fn_: Vec<StackEntry>,
+    /// A controller's qualified id, such as `controller.local.user.my-keys`: the script that turns the
+    /// Controlled layers on and off. Without one they stay off.
+    #[serde(default)]
+    pub controller: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct StackEntry {
+    /// A layer's id in the library, such as `music`
+    pub layer: String,
+    #[serde(default)]
+    pub priority: LayerPriority,
+    /// Off until the theme's controller turns it on; otherwise on whenever the theme is
+    #[serde(default)]
+    pub controlled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerPriority {
+    High,
+    #[default]
+    Normal,
+    Low,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -239,6 +281,7 @@ impl Theme {
             stream: None,
             widgets: Vec::new(),
             effect: Some(ThemeEffect { package: built_in_effect.to_owned(), options: Default::default() }),
+            stacks: ThemeStacks::default(),
         }
     }
 }
@@ -252,6 +295,10 @@ pub struct ThemePush {
     /// Package id to its files
     #[serde(default)]
     pub packages: std::collections::BTreeMap<String, PushedPackage>,
+    /// Layers the stacks use, by id: the path of each `.layer.json`, readable by glassdeckd. One
+    /// left out is taken as glassdeckd last kept it.
+    #[serde(default)]
+    pub layers: std::collections::BTreeMap<String, String>,
 }
 
 /// The paths of one package's files, readable by glassdeckd. The client makes the `.board` from the `.deck`.

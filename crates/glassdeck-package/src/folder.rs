@@ -84,7 +84,7 @@ pub fn new_manifest(id: &PackageId, title: &str, version: &Version, api: Option<
 }
 
 /// A script in a source folder; one that is missing or blank (only whitespace and comments) is `None`,
-/// so an empty `options.luau` or `host.luau` means the same as none.
+/// so an empty `config.luau` or `host.luau` means the same as none.
 pub fn read_script(folder: &Path, name: &str) -> Result<Option<String>> {
     let path = folder.join(name);
     if !path.is_file() {
@@ -307,7 +307,7 @@ mod tests {
 
     use super::*;
     use crate::tests::Scratch;
-    use crate::{HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT};
+    use crate::{HOST_SCRIPT, KEYBOARD_SCRIPT, CONFIG_SCRIPT};
     use crate::{Board, CANVAS_SOURCE, LICENSE};
     use crate::zip;
 
@@ -424,7 +424,7 @@ mod tests {
         let scratch = Scratch::new("widget-keyboard-copy");
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         fs::write(folder.join(HOST_SCRIPT), "script.every(1, function() end)").unwrap();
-        fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", field.toggle(true))"#).unwrap();
+        fs::write(folder.join(CONFIG_SCRIPT), r#"option("seconds", field.toggle(true))"#).unwrap();
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert!(package.runs_on_host());
         let copy = package.write_board(&scratch.0.join("clock.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
@@ -458,7 +458,7 @@ mod tests {
         type Files = &'static [(&'static str, &'static str)];
         let kinds: [(&str, &str, Files); 4] = [
             ("widget", widget, &[("keyboard.luau", "return 1"), ("host.luau", "return 2"), ("assets/keyboard/a/b.svg", "<svg/>"), ("assets/host/c.json", "{}")]),
-            ("background", r#"{ "format": 1, "content": "canvas" }"#, &[(CANVAS_SOURCE, "slang"), ("options.luau", "return 1"), ("bridge.luau", "type a = 1")]),
+            ("background", r#"{ "format": 1, "content": "canvas" }"#, &[(CANVAS_SOURCE, "slang"), ("config.luau", "return 1"), ("bridge.luau", "type a = 1")]),
             ("background", VIDEO, &[("video.mp4", "video")]),
             ("background", r#"{ "format": 2, "content": "image", "file": "image.png" }"#, &[("image.png", "png")]),
         ];
@@ -497,7 +497,7 @@ mod tests {
     fn blank_scripts_are_left_out() {
         let scratch = Scratch::new("blank-scripts");
         let folder = clock_folder(&scratch, "return {}", &[]);
-        write(&folder, &[("options.luau", ""), ("host.luau", "-- nothing yet\n")]);
+        write(&folder, &[("config.luau", ""), ("host.luau", "-- nothing yet\n")]);
         let package = pack_folder(&folder, &scratch.0.join("clock.deck")).unwrap();
         assert!(!package.runs_on_host());
         let mut names: Vec<&str> = package.entry_names().collect();

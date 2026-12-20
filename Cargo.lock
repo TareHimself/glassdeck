@@ -2035,6 +2035,7 @@ dependencies = [
  "glassdeck-api",
  "glassdeck-capture",
  "glassdeck-convert",
+ "glassdeck-key-layers",
  "glassdeck-luau",
  "glassdeck-luau-check",
  "glassdeck-package",
@@ -2126,6 +2127,7 @@ dependencies = [
  "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-host",
+ "glassdeck-key-layers",
  "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-luau-check",
@@ -2223,6 +2225,15 @@ dependencies = [
  "tungstenite",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "glassdeck-key-layers"
+version = "0.1.0"
+dependencies = [
+ "glassdeck-layout",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2326,8 +2337,10 @@ dependencies = [
  "fontdue",
  "glassdeck-draw",
  "glassdeck-gpu",
+ "glassdeck-key-layers",
  "glassdeck-layout",
  "glassdeck-luau",
+ "glassdeck-messages",
  "glassdeck-package",
  "glassdeck-proto",
  "glassdeck-scanner-proto",
@@ -2451,6 +2464,7 @@ dependencies = [
  "anyhow",
  "fontdue",
  "glassdeck-astc",
+ "glassdeck-key-layers",
  "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-messages",
@@ -2460,6 +2474,7 @@ dependencies = [
  "png",
  "resvg",
  "serde",
+ "serde_json",
  "taffy",
  "zstd",
 ]
@@ -2478,12 +2493,14 @@ dependencies = [
  "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-host",
+ "glassdeck-key-layers",
  "glassdeck-luau",
  "glassdeck-package",
  "glassdeck-paths",
  "glassdeck-platform",
  "glassdeck-proto",
  "glassdeck-stream",
+ "glassdeck-widget",
  "image",
  "mlua",
  "nusb",

@@ -1,7 +1,7 @@
-//! A widget's options panel, from its `options.luau` and the values chosen so far, as the app draws it.
+//! A package's options panel, from its `config.luau` and the values chosen so far, as the app draws it.
 
 use glassdeck_api::{OptionKind, OptionView, PanelItem, SecretView};
-use glassdeck_luau::options::{Item, Kind, OptionsScript, Panel, Values, format_color, read_values};
+use glassdeck_luau::options::{Item, Kind, KeySetScript, KeyValues, OptionsScript, Panel, Values, format_color, read_values};
 use serde::Serialize;
 use specta::Type;
 
@@ -9,7 +9,7 @@ use specta::Type;
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum OptionsPanel {
     Ready { items: Vec<PanelItem> },
-    /// `options.luau` didn't run; the message says why, for showing as it is
+    /// `config.luau` didn't run; the message says why, for showing as it is
     Failed { reason: String },
 }
 
@@ -69,9 +69,58 @@ pub fn options_panel(source: &str, chosen: &serde_json::Map<String, serde_json::
     }
 }
 
+/// A key set's options in one layer: the set's own, and one placed key's.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct KeySetOptions {
+    pub set: OptionsPanel,
+    /// Empty when no key was asked for
+    pub key: OptionsPanel,
+}
+
+type Chosen = serde_json::Map<String, serde_json::Value>;
+
+/// From the set's `config.luau`, its options with `set_chosen` and, for `key`, that key's with `key_chosen`.
+pub fn key_set_options(source: &str, set_chosen: &Chosen, key: Option<&str>, key_chosen: &Chosen) -> KeySetOptions {
+    let failed = |e: anyhow::Error| {
+        let reason = format!("{e:#}");
+        KeySetOptions { set: OptionsPanel::Failed { reason: reason.clone() }, key: OptionsPanel::Failed { reason } }
+    };
+    let no_secrets: &IsSet = &|_| Ok(false);
+    let shown = || -> anyhow::Result<KeySetOptions> {
+        let script = KeySetScript::new(source);
+        let first = script.first_pass()?;
+        let set_values = first.panel.resolve(&read_values("editor", &first.panel, set_chosen.iter())).values;
+        let mut keys = KeyValues::new();
+        if let Some(key) = key {
+            let panel = &first.key(key).ok_or_else(|| anyhow::anyhow!("the set declares no key {key}"))?.panel;
+            keys.insert(key.to_owned(), panel.resolve(&read_values("editor", panel, key_chosen.iter())).values);
+        }
+        let config = script.run(&first, &set_values, &keys)?;
+        let key_items = match key.and_then(|key| config.key(key).map(|k| (k, &keys[key]))) {
+            Some((declared, values)) => items_of(&declared.panel.items, values, no_secrets)?,
+            None => Vec::new(),
+        };
+        Ok(KeySetOptions { set: OptionsPanel::Ready { items: items_of(&config.panel.items, &set_values, no_secrets)? }, key: OptionsPanel::Ready { items: key_items } })
+    };
+    shown().unwrap_or_else(failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_sets_options_show_for_the_set_and_one_key() {
+        let source = r#"option("accent", field.text("blue")) key("scene", "Scene", nil, function() option("number", field.number(1)) end) key("record", "Record")"#;
+        let chosen = serde_json::json!({ "number": 4 });
+        let shown = key_set_options(source, &Chosen::new(), Some("scene"), chosen.as_object().unwrap());
+        let (OptionsPanel::Ready { items: set }, OptionsPanel::Ready { items: key }) = (&shown.set, &shown.key) else { panic!("didn't run: {shown:?}") };
+        let ([PanelItem::Option(accent)], [PanelItem::Option(number)]) = (set.as_slice(), key.as_slice()) else { panic!("one option each") };
+        assert_eq!((accent.value.clone(), number.value.clone()), (serde_json::json!("blue"), serde_json::json!(4.0)));
+        let record = key_set_options(source, &Chosen::new(), Some("record"), &Chosen::new());
+        assert!(matches!(record.key, OptionsPanel::Ready { ref items } if items.is_empty()));
+        assert!(matches!(key_set_options(source, &Chosen::new(), Some("gone"), &Chosen::new()).set, OptionsPanel::Failed { .. }));
+    }
 
     #[test]
     fn chosen_values_show_and_bad_scripts_say_why() {

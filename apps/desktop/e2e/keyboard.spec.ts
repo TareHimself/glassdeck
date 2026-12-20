@@ -68,7 +68,7 @@ test("on Glassdeck, the page shows the keyboard and asks before restoring", asyn
   await expect(section(page, "Details").getByText("5.5 GB")).toBeVisible();
   await expect(section(page, "Details").getByText("System")).toHaveCount(0);
   const order = await page.getByRole("region").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
-  expect(order).toEqual(["Software", "Details", "Backups", "Restore Flux software"]);
+  expect(order).toEqual(["Software", "Details", "Key actuation", "Backups", "Restore Flux software"]);
   await expect(page.getByRole("button", { name: "Back up" })).toHaveCount(0);
   const restore = section(page, "Restore Flux software");
   await expect(restore.getByText("Back up first")).toBeVisible();
@@ -104,7 +104,7 @@ test("a key scanner that stopped after crashing says where, and Restart brings i
   await expect(scanner.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
   await expect(section(page, "Details").getByText("In its boot ROM")).toBeVisible();
   const order = await page.getByRole("region").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
-  expect(order).toEqual(["Key scanner", "Software", "Details", "Backups", "Restore Flux software"]);
+  expect(order).toEqual(["Key scanner", "Software", "Details", "Key actuation", "Backups", "Restore Flux software"]);
   await scanner.getByRole("button", { name: "Restart key scanner" }).click();
   await expect(scanner.getByText("Crashed 3 times and stopped")).toHaveCount(0);
   await expect(scanner.getByText(MOCK_CRASH)).toBeVisible();

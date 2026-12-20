@@ -29,6 +29,29 @@ export const commands = {
 	libraryCopies: (ids: string[], options?: InvokeOptions) => typedError<{ [key in string]: LibraryCopy }, LibraryError>(__TAURI_INVOKE("library_copies", { ids }, options)),
 	listWidgets: (options?: InvokeOptions) => typedError<WidgetList, LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
+	listLayers: (options?: InvokeOptions) => typedError<LayerList, LibraryError>(__TAURI_INVOKE("list_layers", undefined, options)),
+	/**  Saves a layer, as a new one when `id` is null. Returns its id. */
+	saveLayer: (id: string | null, layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("save_layer", { id, layer }, options)),
+	deleteLayer: (id: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("delete_layer", { id }, options)),
+	listKeySets: (options?: InvokeOptions) => typedError<KeySetList, LibraryError>(__TAURI_INVOKE("list_key_sets", undefined, options)),
+	createKeySet: (keySet: NewKeySet, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("create_key_set", { keySet }, options)),
+	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
+	saveKeySet: (id: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit, designed }, options)),
+	drawSetKey: (id: string, key: string, w: number, h: number, pressed: boolean, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_set_key", { id, key, w, h, pressed }, options)),
+	/**  A key as a layer places it, drawn with its own options and the layer's for its set. */
+	drawPlacedKey: (id: string, key: string, options: { [key in string]: Value }, setOptions: { [key in string]: Value }, w: number, h: number, _options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_placed_key", { id, key, options, setOptions, w, h }, _options)),
+	/**  Every key of a saved key set as it draws itself, for the libraries and the layer editor. */
+	drawSetKeys: (id: string, w: number, h: number, options?: InvokeOptions) => typedError<DrawnKey[], LibraryError>(__TAURI_INVOKE("draw_set_keys", { id, w, h }, options)),
+	/**  A key set's options in a layer: the set's own, and `key`'s when one is picked. */
+	keySetOptions: (id: string, setValues: { [key in string]: Value }, key: string | null, keyValues: { [key in string]: Value }, options?: InvokeOptions) => typedError<KeySetOptions, LibraryError>(__TAURI_INVOKE("key_set_options", { id, setValues, key, keyValues }, options)),
+	/**  luau-check over a key set's scripts, typed as a key set's. */
+	checkKeySet: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_key_set", { id }, options)),
+	/**  A new controller, under the first free id. */
+	createController: (options?: InvokeOptions) => typedError<ControllerSummary, LibraryError>(__TAURI_INVOKE("create_controller", undefined, options)),
+	readController: (id: string, options?: InvokeOptions) => typedError<ControllerSource, LibraryError>(__TAURI_INVOKE("read_controller", { id }, options)),
+	saveController: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<ControllerSummary, LibraryError>(__TAURI_INVOKE("save_controller", { id, edit }, options)),
+	/**  luau-check over a controller's scripts, typed as a controller's. */
+	checkController: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_controller", { id }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
 	duplicatePackage: (id: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("duplicate_package", { id }, options)),
 	renamePackage: (id: string, title: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("rename_package", { id, title }, options)),
@@ -93,6 +116,7 @@ export const commands = {
 	/**  A shader effect copied from the built-in ring. */
 	copyRing: (options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("copy_ring", undefined, options)),
 	importEffect: (options?: InvokeOptions) => typedError<EffectSummary | null, LibraryError>(__TAURI_INVOKE("import_effect", undefined, options)),
+	importBackground: (options?: InvokeOptions) => typedError<BackgroundSummary | null, LibraryError>(__TAURI_INVOKE("import_background", undefined, options)),
 	/**  Starts drawing a key effect as presses arrive; frames arrive as `EffectPreviewUpdate`s. */
 	previewEffect: (run: PreviewRun, effect: PreviewedEffect, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_effect", { run, effect }, options)),
 	/**  A key of the layout going down or up, by its index, for the previewed effect. */
@@ -126,7 +150,7 @@ export const commands = {
 	setSpriteTiming: (id: string, half: Half, path: string, delays: number[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("set_sprite_timing", { id, half, path, delays }, options)),
 	/**  Makes the PNG at `path` a sprite, cut as `cutting` says. */
 	useAsSprite: (id: string, half: Half, path: string, cutting: Cutting, options?: InvokeOptions) => typedError<Renamed, LibraryError>(__TAURI_INVOKE("use_as_sprite", { id, half, path, cutting }, options)),
-	/**  Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones. */
+	/**  Type-checks the widget's `config.luau` and `host.luau` as saved, skipping blank ones. */
 	checkWidget: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_widget", { id }, options)),
 	/**  A Luau script formatted the repo's way, for the editors to save. */
 	formatLuau: (text: string, options?: InvokeOptions) => typedError<string, FormatError>(__TAURI_INVOKE("format_luau", { text }, options)),
@@ -176,6 +200,10 @@ export const commands = {
 	restoreFluxSoftware: (backup: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restore_flux_software", { backup }, options)),
 	/**  Restarts the key scanner from its boot ROM, and waits for its firmware to answer. */
 	restartKeyScanner: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restart_key_scanner", undefined, options)),
+	/**  Each key's travel, read from the key scanner's RAM. */
+	keyTravel: (options?: InvokeOptions) => typedError<TravelRead, KeyboardError>(__TAURI_INVOKE("key_travel", undefined, options)),
+	/**  Moves a key's actuation point, in the key scanner's RAM, or back to the keymap's with `None`. */
+	setKeyActuation: (key: number, to: number | null, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("set_key_actuation", { key, to }, options)),
 	/**
 	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 	 *  dialog is cancelled.
@@ -302,7 +330,9 @@ export type BackupSummary = {
 };
 
 /**  Which side of an incompatible Link needs updating. */
-export type Behind = "keyboard" | "glassdeck";
+export type Behind = "keyboard" | "glassdeck" | 
+/**  Both are from the same release, and a release's builds can't be put in order. */
+"unknown";
 
 /**
  *  A package that isn't run any more. It was made for an older API, with no promise that it would work
@@ -370,6 +400,17 @@ export type Computer = {
 	free_bytes: number,
 };
 
+export type ControllerSource = {
+	controller: ControllerSummary,
+	files: SourceFile[],
+};
+
+export type ControllerSummary = {
+	id: string,
+	title: string,
+	version: string,
+};
+
 export type ConversionState = { state: "converting"; fraction: number | null } | 
 /**  The log says why */
 { state: "failed" };
@@ -406,9 +447,22 @@ export type DeletedResource = {
 	list: ResourceList,
 };
 
+/**  A designed key as the editor saves it. */
+export type DesignedKeyEdit = {
+	id: string,
+	title: string,
+	design: KeyDesign,
+};
+
 export type Dims = {
 	w: number,
 	h: number,
+};
+
+/**  A key's look as its set draws it, as a `data:` PNG URL. */
+export type DrawnKey = {
+	key: string,
+	face: string,
 };
 
 /**  Where an effect draws each press, as the app shows it. */
@@ -614,6 +668,54 @@ export type InstalledGlassdeck = {
 	offer: GlassdeckOffer,
 };
 
+/**  A designed key's look: one of the set's keyboard resources, maybe tinted. */
+export type KeyDesign = {
+	/**  The resource's name, such as `icons/replay.svg` */
+	look: string,
+	/**  `#rrggbbaa` */
+	tint: string | null,
+};
+
+export type KeySetList = {
+	sets: KeySetSummary[],
+	unreadable: UnreadablePackage[],
+};
+
+/**  A key set's options in one layer: the set's own, and one placed key's. */
+export type KeySetOptions = {
+	set: OptionsPanel,
+	/**  Empty when no key was asked for */
+	key: OptionsPanel,
+};
+
+export type KeySetSource = {
+	key_set: KeySetSummary,
+	files: SourceFile[],
+};
+
+export type KeySetSummary = {
+	id: string,
+	title: string,
+	version: string,
+	keys: SetKey[],
+	/**  Why its keys can't be listed: its script failed before it declared them */
+	problem: string | null,
+};
+
+/**  One key's travel, in the units the keymap's actuation depths use. */
+export type KeyTravel = {
+	travel: number,
+	/**  The deepest travel since the last read. */
+	peak: number,
+	actuation: number,
+	/**  What `actuation` is when the user hasn't moved it. */
+	keymap_actuation: number,
+	release: Release,
+	pressed: boolean,
+	/**  The user moved `actuation` from the keymap's point. */
+	overridden: boolean,
+};
+
 /**
  *  The keyboard by what it runs, as far as the host can tell. `serial` is the key scanner's USB
  *  serial, which names the keyboard's backup folder.
@@ -637,6 +739,8 @@ export type KeyboardError =
 { kind: "packages_missing" } | { kind: "install_not_ready" } | 
 /**  The backup checked out, but restoring it isn't built yet. */
 { kind: "restore_not_ready" } | 
+/**  The key scanner's firmware has no way to move actuation points. */
+{ kind: "cant_move_actuation"; firmware: string } | 
 /**  What failed is in the log. */
 { kind: "failed" };
 
@@ -649,6 +753,27 @@ export type KeyboardLink = { state: "connected" } |
  *  its Link is from before receivers said theirs.
  */
 { state: "incompatible"; keyboard: string | null; host: string; behind: Behind };
+
+/**  A layer as the screens edit it: the file's fields, without its format. */
+export type Layer = {
+	name: string,
+	/**  Each key set the layer uses, with its settings in this layer */
+	sets: { [key in string]: { [key in string]: Value } },
+	/**  By slot name, as [`PanelLayout::slots`](crate::PanelLayout) names them */
+	slots: { [key in string]: Placed },
+};
+
+export type LayerItem = {
+	id: string,
+	layer: Layer,
+};
+
+export type LayerList = {
+	layers: LayerItem[],
+	unreadable: UnreadablePackage[],
+};
+
+export type LayerPriority = "high" | "normal" | "low";
 
 export type LibraryCopy = { state: "found"; content_hash: string } | 
 /**  It can't be packed as it is, so applying it says why */
@@ -668,7 +793,7 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 /**  A file to import that isn't a `.deck` this build reads; the log says why */
 { kind: "not_a_package" } | 
 /**  A `.deck` to import that holds another type of package */
-{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | 
+{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | { kind: "not_a_background"; reason: string } | 
 /**  A key effect setting out of range, such as its linger */
 { kind: "invalid_effect"; reason: string } | { kind: "invalid_version"; reason: string } | 
 /**  A preview time that isn't a number of seconds from 0 on */
@@ -765,6 +890,11 @@ export type NewEffect = {
 	program: Program,
 };
 
+export type NewKeySet = {
+	title: string,
+	id: string,
+};
+
 export type NewWidget = {
 	title: string,
 	id: string,
@@ -797,7 +927,7 @@ export type OptionView = {
 };
 
 export type OptionsPanel = { state: "ready"; items: PanelItem[] } | 
-/**  `options.luau` didn't run; the message says why, for showing as it is */
+/**  `config.luau` didn't run; the message says why, for showing as it is */
 { state: "failed"; reason: string };
 
 /**  What's known now about a package that's just been tried, which is newer than its summary. */
@@ -816,6 +946,8 @@ export type PanelLayout = {
 	keys: PanelRect[],
 	/**  Each key's label from the keymap's base layer, in the same order as `keys` */
 	labels: string[],
+	/**  Each key's name in a layer file, or null for a key that switches layers */
+	slots: (string | null)[],
 	widget_area: PanelRect,
 };
 
@@ -825,6 +957,12 @@ export type PanelRect = {
 	y: number | null,
 	w: number | null,
 	h: number | null,
+};
+
+export type Placed = {
+	set: string,
+	key: string,
+	options: { [key in string]: Value },
 };
 
 /**  One placed widget as the Overview's draft has it. */
@@ -893,6 +1031,13 @@ export type QuitState =
 /**  It didn't complete while the app waited, so the user decides whether to quit. */
 { state: "failed"; task: Task };
 
+/**  When a key lets go, in key travel units. */
+export type Release = 
+/**  Below this travel. */
+{ kind: "at"; travel: number } | 
+/**  Rapid trigger: this far back up from its deepest point. */
+{ kind: "sensitivity"; distance: number };
+
 export type Renamed = {
 	/**  The name it got, made plain */
 	path: string,
@@ -956,6 +1101,16 @@ export type SecretView = {
 	hint: string | null,
 };
 
+/**  One key a set offers, as the screens list it. */
+export type SetKey = {
+	id: string,
+	title: string,
+	/**  While it's shown, the slot's own code isn't sent */
+	prevents_default: boolean,
+	/**  What a designed key shows. None for a key its script declares. */
+	design: KeyDesign | null,
+};
+
 /**  Why they couldn't be read or saved. */
 export type SettingsError = { kind: "unreadable" } | { kind: "not_saved" };
 
@@ -1013,6 +1168,14 @@ export type SpriteView = { state: "ready"; cell_w: number; cell_h: number; parts
 delays: number[]; 
 /**  The delay most frames have, which the timing dialog edits as one */
 delay: number } | { state: "broken"; reason: string };
+
+export type StackEntry = {
+	/**  A layer's id in the library, such as `music` */
+	layer: string,
+	priority?: LayerPriority,
+	/**  Off until the theme's controller turns it on; otherwise on whenever the theme is */
+	controlled?: boolean,
+};
 
 export type Status = {
 	/**  The running glassdeckd's */
@@ -1081,6 +1244,8 @@ export type Theme = {
 	widgets?: ThemeWidget[],
 	/**  Drawn around each key press; none when left out */
 	effect?: ThemeEffect | null,
+	/**  The key layers over each firmware layer; none when left out */
+	stacks?: ThemeStacks,
 };
 
 /**  What `PUT /theme` did. */
@@ -1104,6 +1269,19 @@ export type ThemeEffect = {
 	options?: { [key in string]: Value },
 };
 
+/**  Each firmware layer's library layers, top first. Keyboard is under both and isn't listed. */
+export type ThemeStacks = {
+	/**  Fn up */
+	base?: StackEntry[],
+	/**  Fn down */
+	fn?: StackEntry[],
+	/**
+	 *  A controller's qualified id, such as `controller.local.user.my-keys`: the script that turns the
+	 *  Controlled layers on and off. Without one they stay off.
+	 */
+	controller?: string | null,
+};
+
 export type ThemeWidget = {
 	/**  A widget's qualified id, such as `widget.local.user.clock` */
 	package: string,
@@ -1114,6 +1292,10 @@ export type ThemeWidget = {
 	h: number,
 	options?: { [key in string]: Value },
 };
+
+export type TravelRead = 
+/**  In the order of `PanelLayout::keys`. */
+{ state: "keys"; keys: KeyTravel[]; actuation_mode: number } | { state: "not_reported"; firmware: string };
 
 /**  Why a library folder can't be opened as its package. */
 export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable";

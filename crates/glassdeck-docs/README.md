@@ -15,7 +15,7 @@ It only clears an `--out` folder it wrote itself, and stops with an error on any
 A page in `docs/` pulls in code from the repo with HTML comments, and links the reference with `ref:` and `page:` links.
 
 ```md
-<!-- sample content/widgets/clock/options.luau -->
+<!-- sample content/widgets/clock/config.luau -->
 <!-- sample content/widgets/clock/keyboard.luau script.on_draw -->
 <!-- package content/widgets/clock clock.png keyboard.luau -->
 <!-- luau -->

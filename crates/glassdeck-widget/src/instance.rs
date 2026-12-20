@@ -982,13 +982,13 @@ script.on_draw(function(ui) {call} end)"), *error)));
         end)";
         assert_eq!(errors("deepest", deepest), ["none", "none"]);
         let rows = "script.on_draw(function(ui) local function d() ui:row(nil, d) end d() end)";
-        assert!(errors("rows", rows).iter().all(|e| e.contains("can only be 32 deep")));
+        assert!(errors("deep-rows", rows).iter().all(|e| e.contains("can only be 32 deep")));
         let table = "local t = {} script.on_draw(function() for i = 1, 1e9 do t[i] = string.rep('x', 1e6) .. i end end)";
         for error in errors("table", table) {
             assert!(error.contains("memory"), "{error}");
         }
         let text = "script.on_draw(function(ui) ui:text('0', { font_size = 200000 }) end)";
-        assert!(errors("text", text).iter().all(|e| e.contains("200000 is more than 512")));
+        assert!(errors("huge-text", text).iter().all(|e| e.contains("200000 is more than 512")));
         let least = "script.on_draw(function(ui) ui:text('00000', { size = 1, overflow = 'shrink', min_font_size = 200000 }) end)";
         assert!(errors("least", least).iter().all(|e| e.contains("200000 is more than 512")));
         let fill = "script.on_draw(function(ui) ui:row({ size = 1e6 }, function() ui:text('0', { font_size = 'fill' }) end) end)";

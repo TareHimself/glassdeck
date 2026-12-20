@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
-use glassdeck_api::{THEME_FORMAT_VERSION, Theme};
+use glassdeck_api::{LayerPriority, THEME_FORMAT_VERSION, Theme, ThemeStacks};
+use glassdeck_key_layers::doc::{DeclaredKeys, EntryDoc, KeyLayersDoc, LayerFile, PriorityDoc, StacksDoc};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
 use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, RunsOn, WidgetSlot};
@@ -20,6 +22,9 @@ use crate::streams::StreamName;
 
 /// Chosen values by option path, as a theme entry stores them.
 pub type Chosen = Map<String, Json>;
+
+/// Key layers by their id in the app's library.
+pub type Layers = BTreeMap<String, LayerFile>;
 
 /// An installed package, and when its file was written, so a rewrite counts as a new version.
 pub struct Installed {
@@ -65,7 +70,7 @@ pub fn packages(folder: &Path) -> Result<Packages> {
 }
 
 /// A secret's value lives in the OS's secret store, so a pushed theme that holds one is refused
-/// before it reaches `theme.json`. A package whose `options.luau` fails is let through, as its
+/// before it reaches `theme.json`. A package whose `config.luau` fails is let through, as its
 /// host side reports that when it starts.
 pub fn refuse_secret_values(theme: &ActiveTheme, packages: &HashMap<QualifiedId, Installed>) -> Result<()> {
     for entry in theme.entries().filter(|entry| !entry.options.is_empty()) {
@@ -104,6 +109,10 @@ pub struct ActiveTheme {
     pub stream: Option<StreamName>,
     pub widgets: Vec<(Placement, Entry)>,
     pub effect: Option<Entry>,
+    /// Turns the Controlled layers on and off; it has no options
+    pub controller: Option<Entry>,
+    /// The layers the stacks use, the stacks, and what the key sets they use declare, as the keyboard is sent them
+    pub key_layers: KeyLayersDoc,
 }
 
 impl ActiveTheme {
@@ -117,12 +126,14 @@ impl ActiveTheme {
             stream: None,
             widgets: Vec::new(),
             effect: Some(Entry { package: effect, options: Chosen::new() }),
+            controller: None,
+            key_layers: KeyLayersDoc::default(),
         }
     }
 
     /// Parses `theme` at the edge: ids, the stream name, a background that's a background, a widget
-    /// layout the keyboard will accept, and an effect that's a key effect.
-    pub fn check(theme: &Theme, packages: &HashMap<QualifiedId, Installed>) -> Result<Self> {
+    /// layout the keyboard will accept, an effect that's a key effect, and stacks whose `layers` check out.
+    pub fn check(theme: &Theme, packages: &HashMap<QualifiedId, Installed>, layers: &Layers) -> Result<Self> {
         if theme.format != THEME_FORMAT_VERSION {
             return Err(bad_request(format!("theme format {} is not the {THEME_FORMAT_VERSION} this build reads", theme.format)));
         }
@@ -149,12 +160,17 @@ impl ActiveTheme {
             Some(effect) => Some(Entry { package: held_entry(&effect.package, PackageType::Effect, packages)?, options: effect.options.clone() }),
             None => None,
         };
-        Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, runs_on, stream, widgets, effect })
+        let controller = match &theme.stacks.controller {
+            Some(controller) => Some(Entry { package: held_entry(controller, PackageType::Controller, packages)?, options: Chosen::new() }),
+            None => None,
+        };
+        let key_layers = key_layers(&theme.stacks, layers, packages)?;
+        Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, runs_on, stream, widgets, effect, controller, key_layers })
     }
 
-    /// The background, then the widgets in order, then the key effect.
+    /// The background, then the widgets in order, then the key effect, then the controller.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
-        std::iter::once(&self.background).chain(self.widgets.iter().map(|(_, entry)| entry)).chain(&self.effect)
+        std::iter::once(&self.background).chain(self.widgets.iter().map(|(_, entry)| entry)).chain(&self.effect).chain(&self.controller)
     }
 
     /// The key effect's id for the Link, or none.
@@ -162,10 +178,10 @@ impl ActiveTheme {
         self.effect.as_ref().map(|effect| effect.package.to_string())
     }
 
-    /// The ids of every package the theme uses, the built-in background and effect aside.
+    /// The ids of every package the theme uses, the built-in background and effect aside, and the key sets its layers use.
     pub fn package_ids(&self) -> BTreeSet<QualifiedId> {
-        let entries = std::iter::once(&self.background).chain(self.widgets.iter().map(|(_, e)| e)).chain(&self.effect);
-        entries.map(|entry| &entry.package).filter(|id| !is_built_in(id)).cloned().collect()
+        let key_sets = self.key_layers.key_sets.keys().map(|set| QualifiedId::parse(set).expect("checked when the theme was"));
+        self.entries().map(|entry| &entry.package).filter(|id| !is_built_in(id)).cloned().chain(key_sets).collect()
     }
 
     /// The layout as the Link carries it.
@@ -194,8 +210,8 @@ pub enum Current {
 
 impl Current {
     /// The theme kept from last time, whether or not it can be shown: it's the user's only copy.
-    pub fn restored(theme: Theme, packages: &Packages, held: &ActivePackages) -> Self {
-        match ActiveTheme::check(&theme, &packages.installed) {
+    pub fn restored(theme: Theme, packages: &Packages, held: &ActivePackages, layers: &Layers) -> Self {
+        match ActiveTheme::check(&theme, &packages.installed, layers) {
             Ok(active) => match boards_problem(&active, held) {
                 None => Self::Shown { theme, active },
                 Some(problem) => Self::Unusable { theme, problem },
@@ -233,10 +249,11 @@ impl Current {
     }
 }
 
-/// The packages `theme` names, before they're checked: its background, widgets and key effect.
+/// The packages `theme` names, before they're checked: its background, widgets, key effect and controller.
 fn named_in(theme: &Theme) -> BTreeSet<&str> {
     let widgets = theme.widgets.iter().map(|w| w.package.as_str());
-    std::iter::once(theme.background.package.as_str()).chain(widgets).chain(theme.effect.as_ref().map(|e| e.package.as_str())).collect()
+    let effect = theme.effect.as_ref().map(|e| e.package.as_str());
+    std::iter::once(theme.background.package.as_str()).chain(widgets).chain(effect).chain(theme.stacks.controller.as_deref()).collect()
 }
 
 /// Why the theme's packages don't open. None if they all do.
@@ -266,6 +283,8 @@ fn a_kind_of(package_type: PackageType) -> &'static str {
         PackageType::Background => "a background",
         PackageType::Widget => "a widget",
         PackageType::Effect => "a key effect",
+        PackageType::KeySet => "a key set",
+        PackageType::Controller => "a controller",
     }
 }
 
@@ -285,6 +304,74 @@ fn by_reason(problems: impl Iterator<Item = (String, String)>) -> Option<String>
     }
     let problems: Vec<String> = reasons.into_iter().map(|(reason, ids)| format!("{}: {reason}", ids.join(", "))).collect();
     (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+/// The layers `stacks` use, from `layers`, with the stacks and the keys of the key sets they use, once they check out.
+fn key_layers(stacks: &ThemeStacks, layers: &Layers, packages: &HashMap<QualifiedId, Installed>) -> Result<KeyLayersDoc> {
+    let stacks_controller = &stacks.controller;
+    let entries = |stack: &[glassdeck_api::StackEntry]| -> Vec<EntryDoc> {
+        stack
+            .iter()
+            .map(|e| EntryDoc {
+                layer: e.layer.clone(),
+                priority: match e.priority {
+                    LayerPriority::High => PriorityDoc::High,
+                    LayerPriority::Normal => PriorityDoc::Normal,
+                    LayerPriority::Low => PriorityDoc::Low,
+                },
+                controlled: e.controlled,
+            })
+            .collect()
+    };
+    let stacks = StacksDoc { base: entries(&stacks.base), fn_: entries(&stacks.fn_) };
+    let used: BTreeSet<&String> = stacks.base.iter().chain(&stacks.fn_).map(|e| &e.layer).collect();
+    let layers = used
+        .into_iter()
+        .map(|id| {
+            let file = layers.get(id).ok_or_else(|| bad_request(format!("the stacks use the layer {id}; push its .layer.json with the theme")))?;
+            Ok((id.clone(), file.clone()))
+        })
+        .collect::<Result<_>>()?;
+    let mut doc = KeyLayersDoc { layers, stacks, key_sets: BTreeMap::new(), controller: stacks_controller.clone() };
+    let sets: BTreeSet<&String> = doc.layers.values().flat_map(|layer| layer.sets.keys()).collect();
+    let key_sets = sets.into_iter().map(|set| Ok((set.clone(), declared_keys(set, packages)?))).collect::<Result<_>>()?;
+    doc.key_sets = key_sets;
+    doc.check().map_err(|e| bad_request(format!("{e:#}")))?;
+    Ok(doc)
+}
+
+/// What a held key set's script declares, from its first run.
+fn declared_keys(set: &str, packages: &HashMap<QualifiedId, Installed>) -> Result<DeclaredKeys> {
+    let id = held_entry(set, PackageType::KeySet, packages)?;
+    let installed = &packages[&id];
+    let path = installed.package.path().with_context(|| format!("{id} has no file"))?;
+    let deck = Rc::new(Deck::open(path)?);
+    glassdeck_widget::key_set::declare(&deck).map_err(|e| bad_request(format!("{id}'s keyboard.luau: {e:#}")))
+}
+
+/// The layer files a push names, by id.
+pub fn read_layers(pushed: &BTreeMap<String, String>) -> Result<Layers> {
+    pushed
+        .iter()
+        .map(|(id, path)| {
+            let text = fs::read_to_string(path).with_context(|| format!("reading the layer {id} at {path}"))?;
+            let file: LayerFile = serde_json::from_str(&text).map_err(|e| bad_request(format!("the layer {id} at {path}: {e}")))?;
+            Ok((id.clone(), file))
+        })
+        .collect()
+}
+
+/// The layers kept from last time, or none on a fresh install.
+pub fn load_layers(path: &Path) -> Result<Layers> {
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Layers::new()),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+pub fn save_layers(path: &Path, layers: &Layers) -> Result<()> {
+    Ok(glassdeck_paths::write_atomically(path, &serde_json::to_vec_pretty(layers)?)?)
 }
 
 /// Placements are checked to fit the 1920x1080 panel, so they always fit a u16.
@@ -310,41 +397,139 @@ mod tests {
     use super::*;
     use glassdeck_api::{ThemeBackground, ThemeEffect, ThemeWidget};
 
+    fn music_layer() -> LayerFile {
+        serde_json::from_str(r#"{ "format": 1, "name": "Music", "sets": {}, "slots": {} }"#).unwrap()
+    }
+
+    #[test]
+    fn the_stacks_layers_must_come_with_the_theme_and_check_out() {
+        let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
+        let entry = glassdeck_api::StackEntry { layer: "music".into(), priority: LayerPriority::High, controlled: true };
+        theme.stacks = ThemeStacks { base: vec![entry.clone()], fn_: vec![entry], controller: None };
+        let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &Layers::new()).unwrap_err());
+        assert!(refused.contains("the layer music"), "{refused}");
+
+        let layers = Layers::from([("music".to_owned(), music_layer()), ("unused".to_owned(), music_layer())]);
+        let active = ActiveTheme::check(&theme, &HashMap::new(), &layers).unwrap();
+        assert_eq!(active.key_layers.layers.keys().collect::<Vec<_>>(), ["music"], "only what the stacks use is kept");
+        assert_eq!(active.key_layers.stacks.base[0].priority, PriorityDoc::High);
+        assert!(active.key_layers.stacks.fn_[0].controlled);
+    }
+
+    #[test]
+    fn a_layers_key_set_must_be_held_and_declare_the_keys_it_places() {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-key-set-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let source = folder.join("source");
+        fs::create_dir_all(&source).unwrap();
+        let manifest = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "key_set", "details": { "format": 1 } }"#;
+        fs::write(source.join("manifest.json"), manifest).unwrap();
+        fs::write(source.join("config.luau"), r#"key("play", "Play", { prevents_default = true })"#).unwrap();
+        let path = folder.join("key_set.local.user.test.deck");
+        glassdeck_package::pack_folder(&source, &path).unwrap();
+        let set = "key_set.local.user.test";
+        let layer = |key: &str| -> LayerFile {
+            serde_json::from_str(&format!(r#"{{ "format": 1, "name": "Keys", "sets": {{ "{set}": {{}} }}, "slots": {{ "KC_F8": {{ "set": "{set}", "key": "{key}" }} }} }}"#)).unwrap()
+        };
+        let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
+        theme.stacks.base = vec![glassdeck_api::StackEntry { layer: "keys".into(), priority: LayerPriority::High, controlled: false }];
+        let layers = Layers::from([("keys".to_owned(), layer("play"))]);
+
+        let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &layers).unwrap_err());
+        assert!(refused.contains("isn't held"), "{refused}");
+
+        let installed = Installed { package: Deck::open(&path).unwrap(), modified: SystemTime::now() };
+        let packages = HashMap::from([(QualifiedId::parse(set).unwrap(), installed)]);
+        let active = ActiveTheme::check(&theme, &packages, &layers).unwrap();
+        assert_eq!(active.key_layers.key_sets[set]["play"].title, "Play");
+        assert_eq!(active.package_ids().into_iter().map(|id| id.as_str().to_owned()).collect::<Vec<_>>(), [set], "the set goes to the keyboard");
+
+        let refused = format!("{:#}", ActiveTheme::check(&theme, &packages, &Layers::from([("keys".to_owned(), layer("pause"))])).unwrap_err());
+        assert!(refused.contains("pause"), "{refused}");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_controller_must_be_a_held_controller_and_goes_to_the_keyboard_with_the_layers() {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-controller-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let source = folder.join("source");
+        fs::create_dir_all(&source).unwrap();
+        let manifest = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.keys", "title": "Keys", "version": "1.0.0", "type": "controller", "details": { "format": 1 } }"#;
+        fs::write(source.join("manifest.json"), manifest).unwrap();
+        fs::write(source.join("keyboard.luau"), "layers.controlled.Music:set_active(true)").unwrap();
+        let path = folder.join("controller.local.user.keys.deck");
+        glassdeck_package::pack_folder(&source, &path).unwrap();
+        let id = "controller.local.user.keys";
+        let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
+        theme.stacks.controller = Some(id.into());
+
+        let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &Layers::new()).unwrap_err());
+        assert!(refused.contains("isn't held"), "{refused}");
+        theme.stacks.controller = Some("widget.local.user.keys".into());
+        let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &Layers::new()).unwrap_err());
+        assert!(refused.contains("is a widget, not a controller"), "{refused}");
+
+        theme.stacks.controller = Some(id.into());
+        let installed = Installed { package: Deck::open(&path).unwrap(), modified: SystemTime::now() };
+        let packages = HashMap::from([(QualifiedId::parse(id).unwrap(), installed)]);
+        let active = ActiveTheme::check(&theme, &packages, &Layers::new()).unwrap();
+        assert_eq!(active.key_layers.controller.as_deref(), Some(id));
+        assert_eq!(active.package_ids().into_iter().map(|id| id.as_str().to_owned()).collect::<Vec<_>>(), [id]);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn kept_layers_load_back_and_none_kept_is_none() {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-layers-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("key-layers.json");
+        assert!(load_layers(&path).unwrap().is_empty());
+        let layers = Layers::from([("music".to_owned(), music_layer())]);
+        save_layers(&path, &layers).unwrap();
+        assert_eq!(load_layers(&path).unwrap(), layers);
+        let pushed = BTreeMap::from([("music".to_owned(), path.display().to_string())]);
+        assert!(read_layers(&pushed).is_err(), "a kept map isn't a layer file");
+        fs::write(&path, serde_json::to_vec(&music_layer()).unwrap()).unwrap();
+        assert_eq!(read_layers(&pushed).unwrap(), layers);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn a_themes_effect_must_be_a_held_key_effect_or_the_ring() {
         let packages = HashMap::new();
         let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
-        let active = ActiveTheme::check(&theme, &packages).unwrap();
+        let active = ActiveTheme::check(&theme, &packages, &Layers::new()).unwrap();
         assert_eq!(active.effect_name().as_deref(), Some(BUILT_IN_EFFECT));
         assert!(active.package_ids().is_empty(), "the ring is built in");
         for (package, why) in [("effect.local.user.sparkle", "isn't held"), ("widget.local.user.clock", "is a widget, not a key effect")] {
             theme.effect = Some(ThemeEffect { package: package.into(), options: Map::new() });
-            assert!(format!("{:?}", ActiveTheme::check(&theme, &packages).err().expect("refused")).contains(why), "{package}");
+            assert!(format!("{:?}", ActiveTheme::check(&theme, &packages, &Layers::new()).err().expect("refused")).contains(why), "{package}");
         }
         theme.effect = None;
-        assert_eq!(ActiveTheme::check(&theme, &packages).unwrap().effect_name(), None);
+        assert_eq!(ActiveTheme::check(&theme, &packages, &Layers::new()).unwrap().effect_name(), None);
     }
 
     #[test]
     fn a_theme_must_name_installed_packages_of_the_right_type() {
         let packages = HashMap::new();
         let starting = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
-        let active = ActiveTheme::check(&starting, &packages).unwrap();
+        let active = ActiveTheme::check(&starting, &packages, &Layers::new()).unwrap();
         assert_eq!(active.background.package.as_str(), BUILT_IN_BACKGROUND);
         assert!(active.slots().is_empty());
 
         let background = |package: &str, runs_on| ThemeBackground { package: package.into(), options: Map::new(), runs_on };
         let missing = Theme { background: background("background.local.converted.nope", glassdeck_api::RunsOn::Keyboard), ..starting.clone() };
-        assert!(format!("{:#}", ActiveTheme::check(&missing, &packages).unwrap_err()).contains("isn't held"));
+        assert!(format!("{:#}", ActiveTheme::check(&missing, &packages, &Layers::new()).unwrap_err()).contains("isn't held"));
         let widget = ThemeWidget { package: "widget.local.user.clock".into(), x: 0, y: 0, w: 8, h: 8, options: Map::new() };
         let unknown_widget = Theme { widgets: vec![widget], ..starting.clone() };
-        assert!(format!("{:#}", ActiveTheme::check(&unknown_widget, &packages).unwrap_err()).contains("no widget"));
+        assert!(format!("{:#}", ActiveTheme::check(&unknown_widget, &packages, &Layers::new()).unwrap_err()).contains("no widget"));
         let widget_as_background = Theme { background: background("widget.local.user.clock", glassdeck_api::RunsOn::Keyboard), ..starting.clone() };
-        assert!(format!("{:#}", ActiveTheme::check(&widget_as_background, &packages).unwrap_err()).contains("not a background"));
+        assert!(format!("{:#}", ActiveTheme::check(&widget_as_background, &packages, &Layers::new()).unwrap_err()).contains("not a background"));
         let gradient_on_the_host = Theme { background: background(BUILT_IN_BACKGROUND, glassdeck_api::RunsOn::Host), ..starting.clone() };
-        assert!(format!("{:#}", ActiveTheme::check(&gradient_on_the_host, &packages).unwrap_err()).contains("isn't a canvas"));
+        assert!(format!("{:#}", ActiveTheme::check(&gradient_on_the_host, &packages, &Layers::new()).unwrap_err()).contains("isn't a canvas"));
         let bad_stream = Theme { stream: Some("Big Screen".into()), ..starting };
-        assert!(ActiveTheme::check(&bad_stream, &packages).is_err());
+        assert!(ActiveTheme::check(&bad_stream, &packages, &Layers::new()).is_err());
     }
 
     #[test]
@@ -354,7 +539,7 @@ mod tests {
         let theme = Theme { widgets: vec![widget(weather, 0), widget(clock, 64)], ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
 
         let held = none_held("kept");
-        let missing = Current::restored(theme.clone(), &Packages::default(), &held.1);
+        let missing = Current::restored(theme.clone(), &Packages::default(), &held.1, &Layers::new());
         assert_eq!((missing.theme(), missing.active()), (&theme, None));
         assert!(missing.problem().unwrap().contains("no widget"), "{:?}", missing.problem());
 
@@ -366,7 +551,7 @@ mod tests {
         let packages = packages(&folder).unwrap();
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(packages.unreadable.len(), 3);
-        let unreadable = Current::restored(theme.clone(), &packages, &held.1);
+        let unreadable = Current::restored(theme.clone(), &packages, &held.1, &Layers::new());
         assert_eq!((unreadable.theme(), unreadable.active()), (&theme, None));
         let problem = unreadable.problem().unwrap();
         let reason = problem.strip_prefix(&format!("{clock}, {weather}: ")).expect(problem);
@@ -382,7 +567,7 @@ mod tests {
         fs::write(folder.join(format!("{sparkle}.deck")), "not a package").unwrap();
         let packages = packages(&folder).unwrap();
         fs::remove_dir_all(&folder).unwrap();
-        let current = Current::restored(theme, &packages, &none_held("unreadable-effect").1);
+        let current = Current::restored(theme, &packages, &none_held("unreadable-effect").1, &Layers::new());
         assert!(current.problem().unwrap().starts_with(&format!("{sparkle}: ")), "{:?}", current.problem());
     }
 
@@ -409,7 +594,7 @@ mod tests {
         held.take_in(&id, &pushed).unwrap();
         let widget = ThemeWidget { package: clock.into(), x: 0, y: 0, w: 64, h: 32, options: Map::new() };
         let theme = Theme { widgets: vec![widget], ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
-        let restored = |held: &ActivePackages| Current::restored(theme.clone(), &packages(held.folder()).unwrap(), held);
+        let restored = |held: &ActivePackages| Current::restored(theme.clone(), &packages(held.folder()).unwrap(), held, &Layers::new());
         assert!(restored(&held).active().is_some());
 
         let (board, _) = held.board(&id).unwrap();
@@ -432,7 +617,7 @@ mod tests {
 
     #[test]
     fn a_theme_that_can_be_shown_is() {
-        let shown = Current::restored(Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT), &Packages::default(), &none_held("shown").1);
+        let shown = Current::restored(Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT), &Packages::default(), &none_held("shown").1, &Layers::new());
         assert_eq!((shown.active(), shown.problem()), (Some(&ActiveTheme::starting()), None));
     }
 

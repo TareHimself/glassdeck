@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use glassdeck_luau_check::LuauChecker;
-use glassdeck_package::{Board, Deck, pack_folder};
+use glassdeck_package::{Board, Deck, ScriptFile, pack_folder};
 use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
 use glassdeck_slang::pack::{is_canvas_folder, is_shader_effect_folder, pack_canvas, pack_shader_effect};
 
@@ -27,7 +27,7 @@ pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
     if is_shader_effect_folder(folder) {
         return pack_shader_effect(&compilers()?, &checker()?, folder, out);
     }
-    if [glassdeck_package::OPTIONS_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
+    if ScriptFile::ALL.iter().any(|script| folder.join(script.name()).is_file()) {
         glassdeck_slang::pack::check_package_scripts(&checker()?, folder)?;
     }
     pack_folder(folder, out)

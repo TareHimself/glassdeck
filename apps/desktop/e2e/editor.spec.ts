@@ -9,6 +9,8 @@ const COLOURS = {
   string: "rgb(159, 224, 168)",
   number: "rgb(245, 182, 120)",
   identifier: "rgb(214, 220, 230)",
+  call: "rgb(141, 188, 255)",
+  punctuation: "rgb(152, 162, 179)",
 } as const;
 
 /** Waits for Monaco to draw the first token whose text is `text` in `colour`; it tokenizes after the first paint. */
@@ -24,7 +26,9 @@ test("Luau highlights keywords, annotations, strings and method calls", async ({
   await expectColour(page, "Current", COLOURS.type);
   await expectColour(page, "boolean", COLOURS.type);
   await expectColour(page, "Ui", COLOURS.type);
-  await expectColour(page, "text", COLOURS.identifier);
+  await expectColour(page, "text", COLOURS.call);
+  await expectColour(page, "label", COLOURS.identifier);
+  await expectColour(page, "(", COLOURS.punctuation);
   await expectColour(page, '"%H:%M:%S"', COLOURS.string);
   await expectColour(page, "0.5", COLOURS.number);
   await expectColour(page, "--[[ Draws the time ]]", COLOURS.comment);
@@ -48,4 +52,22 @@ test("each file tab says what it's for on hover", async ({ page }) => {
   await page.goto("/backgrounds/background.local.user.aurora");
   await page.getByRole("tab", { name: "canvas.slang" }).hover();
   await expect(page.getByRole("tooltip")).toHaveText("Shader");
+});
+
+test("the debug log doesn't scroll the page when an editor opens", async ({ page }) => {
+  await page.goto("/key-sets/key_set.local.user.obs", { waitUntil: "networkidle" });
+  await expect(page.getByLabel("Debug log")).toBeAttached();
+  await expect(page.getByRole("link", { name: "← Key sets" })).toBeInViewport();
+});
+
+test("an editor shows its own package's files after another package's editor", async ({ page }) => {
+  const code = page.locator(".view-lines");
+  await page.goto("/widgets/widget.local.user.clock");
+  await expect(code).toContainText("Draws the time");
+  await page.getByRole("tab", { name: "config.luau" }).click();
+  await expect(code).not.toContainText("Draws the time");
+  await page.getByRole("link", { name: "← Widgets" }).click();
+  await page.getByRole("link", { name: /Pomodoro/ }).first().click();
+  await expect(code).toContainText("nil.label");
+  await expect(code).not.toContainText("Draws the time");
 });

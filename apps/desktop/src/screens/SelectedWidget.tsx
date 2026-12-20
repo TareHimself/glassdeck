@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
 import { describeLibraryError } from "../library";
 import { chooseSecret, useSecrets } from "../secrets";
-import { OptionControls } from "./OptionControls";
-import styles from "./SelectedWidget.module.css";
+import { OptionControls } from "../components/OptionControls";
+import { Button, ButtonLink, Card, Inline, Text, Title } from "../ui";
+import { editorClass } from "../components/EditorParts";
 
-const OPTIONS_SCRIPT = "options.luau";
+const CONFIG_SCRIPT = "config.luau";
 
-/** The selected widget's `options.luau`, read once per widget. */
+/** The selected widget's `config.luau`, read once per widget. */
 function useOptionsSource(id: string): { state: "loading" } | { state: "ready"; source: string } | { state: "failed"; reason: string } {
   const [source, setSource] = useState<ReturnType<typeof useOptionsSource>>({ state: "loading" });
   useEffect(() => {
@@ -18,7 +18,7 @@ function useOptionsSource(id: string): { state: "loading" } | { state: "ready"; 
     void commands.readWidget(id).then((result) => {
       if (!current) return;
       if (result.status === "error") return setSource({ state: "failed", reason: describeLibraryError(result.error) });
-      setSource({ state: "ready", source: result.data.files.find((f) => f.name === OPTIONS_SCRIPT)?.text ?? "" });
+      setSource({ state: "ready", source: result.data.files.find((f) => f.name === CONFIG_SCRIPT)?.text ?? "" });
     });
     return () => {
       current = false;
@@ -42,10 +42,10 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, chosenKey, secretsChosen]);
 
-  if (source.state === "failed") return <div className={styles.failed}>{source.reason}</div>;
+  if (source.state === "failed") return <Text className={editorClass.failed}>{source.reason}</Text>;
   if (!panel) return null;
-  if (panel.state === "failed") return <div className={styles.failed}>{panel.reason}</div>;
-  if (panel.items.length === 0) return <div className={styles.none}>This widget has no options.</div>;
+  if (panel.state === "failed") return <Text className={editorClass.failed}>{panel.reason}</Text>;
+  if (panel.items.length === 0) return <NoOptions />;
   return (
     <OptionControls
       items={panel.items}
@@ -53,6 +53,14 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
       onChange={(path, value) => onChange({ ...chosen, [path]: value })}
       onSecret={(path, value) => void chooseSecret(id, path, value)}
     />
+  );
+}
+
+function NoOptions() {
+  return (
+    <Text size="sm" tone="muted">
+      This widget has no options.
+    </Text>
   );
 }
 
@@ -68,27 +76,27 @@ export function SelectedWidget({
   onRemove: () => void;
 }) {
   return (
-    <section className={styles.card}>
-      <div className={styles.head}>
-        <div className={styles.names}>
-          <h2 className={styles.title}>{summary?.title ?? widget.package}</h2>
-        </div>
-        <button type="button" className={styles.remove} onClick={onRemove}>
+    <Card>
+      <Inline gap="md">
+        <Title level={2} className="flex-1 min-w-0 text-lg font-semibold">
+          {summary?.title ?? widget.package}
+        </Title>
+        <Button size="compact" variant="danger" onClick={onRemove}>
           Remove
-        </button>
+        </Button>
         {summary && (
-          <Link className={styles.edit} to={`/widgets/${widget.package}`} state={BACK_TO_OVERVIEW}>
+          <ButtonLink size="compact" to={`/widgets/${widget.package}`} state={BACK_TO_OVERVIEW}>
             Edit
-          </Link>
+          </ButtonLink>
         )}
-      </div>
+      </Inline>
       {!summary ? (
-        <div className={styles.failed}>{widget.package} isn't in the library</div>
+        <Text className={editorClass.failed}>{widget.package} isn't in the library</Text>
       ) : summary.has_options ? (
         <Options id={widget.package} chosen={widget.options ?? {}} onChange={onOptions} />
       ) : (
-        <div className={styles.none}>This widget has no options.</div>
+        <NoOptions />
       )}
-    </section>
+    </Card>
   );
 }

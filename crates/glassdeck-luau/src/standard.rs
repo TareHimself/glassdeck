@@ -52,14 +52,14 @@ pub const REMOVED: &[&str] = &[
     "rawequal", "rawget", "rawlen", "rawset", "require", "setfenv", "setmetatable", "unpack", "xpcall",
 ];
 
-/// What `options.luau` doesn't get either: each run must depend only on `current`.
+/// What `config.luau` doesn't get either: each run must depend only on `current`.
 const UNREPEATABLE_LIBRARY: &str = "os";
 const UNREPEATABLE_MATH: [&str; 2] = ["random", "randomseed"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standard {
     All,
-    /// For `options.luau`
+    /// For `config.luau`
     Repeatable,
 }
 

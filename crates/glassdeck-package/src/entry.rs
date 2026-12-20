@@ -2,7 +2,7 @@ use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use crate::{BRIDGE_SCRIPT, CANVAS_SOURCE, EFFECT_SOURCE, HOST_SCRIPT, KEYBOARD_SCRIPT, MANIFEST, OPTIONS_SCRIPT, Resource};
+use crate::{BRIDGE_SCRIPT, CANVAS_SOURCE, EFFECT_SOURCE, HOST_SCRIPT, KEYBOARD_SCRIPT, MANIFEST, CONFIG_SCRIPT, Resource};
 
 /// The scripts a package can hold, each in its own file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,7 +21,7 @@ impl ScriptFile {
         match self {
             Self::Keyboard => KEYBOARD_SCRIPT,
             Self::Host => HOST_SCRIPT,
-            Self::Options => OPTIONS_SCRIPT,
+            Self::Options => CONFIG_SCRIPT,
             Self::Bridge => BRIDGE_SCRIPT,
         }
     }

@@ -4,8 +4,7 @@ import { convertedPercent, type Converting } from "../conversions";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { Button } from "./Button";
-import { classes } from "./classes";
+import { Button, classes } from "../ui";
 import styles from "./ApplyToKeyboard.module.css";
 
 type Props = {

@@ -4,13 +4,13 @@ sidebar:
   order: 4
 ---
 
-Options are the settings people can change for your widget or effect in the app, like a colour or a city. You declare them in `options.luau`, and the app makes the controls. The `pomodoro` sample has two sliders, one for the work time and one for breaks.
+Options are the settings people can change for your widget or effect in the app, like a colour or a city. You declare them in `config.luau`, and the app makes the controls. The `pomodoro` sample has two sliders, one for the work time and one for breaks.
 
-<!-- package content/widgets/pomodoro pomodoro.png options.luau -->
+<!-- package content/widgets/pomodoro pomodoro.png config.luau -->
 
 ## Declaring options
 
-<!-- sample content/widgets/pomodoro/options.luau -->
+<!-- sample content/widgets/pomodoro/config.luau -->
 
 [`option`](ref:option) takes a key, a label and a field. Your scripts read the value by its key, and the app shows the label. If you leave the label out, the app makes one from the key, so `drift_speed` shows as "Drift speed".
 
@@ -20,7 +20,7 @@ If you have a lot of options, [`section`](ref:section) groups them under a headi
 
 ## Options that depend on each other
 
-`options.luau` runs again every time a value changes, with the values so far in `current`. You can use that to hide an option that doesn't apply, with [`:visible(...)`](ref:OptionHandle:visible). Each run has to declare the same options, and only `current` can change what they show, so `options.luau` can't use `os` or `math.random`.
+`config.luau` runs again every time a value changes, with the values so far in `current`. You can use that to hide an option that doesn't apply, with [`:visible(...)`](ref:OptionHandle:visible). Each run has to declare the same options, and only `current` can change what they show, so `config.luau` can't use `os` or `math.random`.
 
 ## Where the values go
 
@@ -45,7 +45,7 @@ secret("token", "API token")
 
 A secret has no default. The app shows it as Not set or Set, with a Replace button, and never shows the value once it's typed. A new value takes effect when you apply, like any other change. Glassdeck keeps it in Windows Credential Manager, not in the theme, so it isn't in theme files or exported packages. Secrets need Windows, and on other systems a package with one doesn't run.
 
-Only your `host.luau` can read a secret. It arrives in `script.on_options` with the other options, so here it's `options.token`, and it's `nil` until someone sets it. `options.luau` and `keyboard.luau` can't read it, and changing only a secret doesn't run `keyboard.luau`'s `script.on_options`. That's why a package with a secret needs a `host.luau`. Without one, Glassdeck won't pack it or run it.
+Only your `host.luau` can read a secret. It arrives in `script.on_options` with the other options, so here it's `options.token`, and it's `nil` until someone sets it. `config.luau` and `keyboard.luau` can't read it, and changing only a secret doesn't run `keyboard.luau`'s `script.on_options`. That's why a package with a secret needs a `host.luau`. Without one, Glassdeck won't pack it or run it.
 
 When an error or a `print` from `host.luau` contains the secret, Glassdeck shows `***` instead. Anything `host.luau` sends on purpose goes as it is, so send the token only to the service that needs it.
 

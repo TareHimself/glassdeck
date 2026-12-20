@@ -1,0 +1,46 @@
+.tile {
+  flex: none;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--cap-top), var(--cap-bottom));
+  border: 1px solid var(--cap-edge);
+  color: var(--cap-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-xs);
+  text-align: center;
+  overflow: hidden;
+}
+
+.tile[data-size="big"] {
+  width: 56px;
+  height: 56px;
+  font-size: var(--text-xs);
+}
+
+.tile[data-drawn] {
+  background: var(--cap-drawn);
+  border-color: var(--line-strong);
+}
+
+.more {
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  text-decoration: none;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.more:hover {
+  color: var(--ink);
+  border-color: var(--muted);
+}

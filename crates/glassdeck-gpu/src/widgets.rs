@@ -270,10 +270,11 @@ void main() {
         float weighted = abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0);
         color = fill_at(first) * clamp(max(weighted, min(abs(xcov), abs(ycov))), 0.0, 1.0);
     } else {
-        // a: where the bitmap goes; b.x: corner radius, b.yz: the part's size in texels, b.w: its filter
+        // a: where the bitmap goes; b.x: corner radius, b.yz: the part's size in texels, b.w: its filter;
+        // first: the tint, premultiplied
         vec2 q = filtered((p - a.xy) / a.zw * b.yz, b.yz, a.zw / b.yz, b.w);
         float mask = b.x > 0.0 ? coverage(round_box(p - a.xy - a.zw * 0.5, a.zw * 0.5, b.x)) : 1.0;
-        color = texture(image, mix(colour_at.xy, colour_at.zw, q / b.yz)) * mask;
+        color = texture(image, mix(colour_at.xy, colour_at.zw, q / b.yz)) * first * mask;
     }
 }
 ";
@@ -839,7 +840,7 @@ impl ShapePainter {
                 };
                 (draw, Needs { data: Some((Data::Points, texels)), ..Needs::default() })
             }
-            Shape::Bitmap { bitmap, part, area, radius, filter, clip } => {
+            Shape::Bitmap { bitmap, part, area, radius, filter, clip, tint } => {
                 let (x, y) = (ox + area.x, oy + area.y);
                 let (mut left, mut right) = (x, x + area.w);
                 if let Some((from, to)) = clip {
@@ -855,7 +856,7 @@ impl ShapePainter {
                     quad: [left, y, right - left, area.h],
                     a: [x, y, area.w, area.h],
                     b: [*radius, texels.0 as f32, texels.1 as f32, filter_code(*filter)],
-                    first: none,
+                    first: tint.map_or(UNTINTED, premultiplied),
                     second: none,
                     paint_kind: PaintKind::Solid,
                     paint: none,
@@ -1072,6 +1073,9 @@ unsafe fn bind_changes(gl: &glow::Context, bound: Bound, wanted: Bound) {
         gl.active_texture(glow::TEXTURE0);
     }
 }
+
+/// What `shadeBitmap` multiplies a bitmap by when it has no tint
+const UNTINTED: [f32; 4] = [1.0; 4];
 
 fn premultiplied(color: Color) -> [f32; 4] {
     let a = f32::from(color.a) / 255.0;
@@ -1357,7 +1361,7 @@ mod tests {
     fn red_then_blue(width: f32, filter: Filter) -> Vec<u32> {
         let bitmap = Arc::new(Bitmap { key: 78, width: 2, height: 1, pixels: Pixels::Rgba(vec![255, 0, 0, 255, 0, 0, 255, 255]) });
         let area = Area { x: 10.0, y: 10.0, w: width, h: 4.0 };
-        let drawn = gpu_drawing(&[Shape::Bitmap { bitmap, part: None, area, radius: 0.0, filter, clip: None }], false);
+        let drawn = gpu_drawing(&[Shape::Bitmap { bitmap, part: None, area, radius: 0.0, filter, clip: None, tint: None }], false);
         let row = 11 * SIZE.0 as usize;
         drawn[row + 10..row + 10 + width.ceil() as usize].to_vec()
     }
@@ -1379,10 +1383,19 @@ mod tests {
     }
 
     #[test]
+    fn a_tint_multiplies_a_bitmaps_colours() {
+        let white = Arc::new(Bitmap { key: 79, width: 2, height: 2, pixels: Pixels::Rgba(vec![255; 16]) });
+        let area = Area { x: 10.0, y: 10.0, w: 8.0, h: 8.0 };
+        let tint = Color { r: 255, g: 0, b: 0, a: 255 };
+        let drawn = gpu_drawing(&[Shape::Bitmap { bitmap: white, part: None, area, radius: 0.0, filter: Filter::Nearest, clip: None, tint: Some(tint) }], false);
+        assert_eq!(drawn.iter().filter(|&&p| p == RED).count(), 64, "{:x?}", drawn.iter().filter(|&&p| p != 0).collect::<std::collections::BTreeSet<_>>());
+    }
+
+    #[test]
     fn part_of_a_bitmap_is_drawn_without_the_rest() {
         let blue = BitmapPart { x: 7, y: 1, w: 4, h: 4 };
         for (area, pixels) in [(Area { x: 10.0, y: 10.0, w: 48.0, h: 48.0 }, Some(48 * 48)), (Area { x: 70.25, y: 10.25, w: 13.0, h: 30.0 }, None)] {
-            let shapes = [Shape::Bitmap { bitmap: red_and_blue_cells(), part: Some(blue), area, radius: 0.0, filter: Filter::Linear, clip: None }];
+            let shapes = [Shape::Bitmap { bitmap: red_and_blue_cells(), part: Some(blue), area, radius: 0.0, filter: Filter::Linear, clip: None, tint: None }];
             for turned in [false, true] {
                 let drawn = gpu_drawing(&shapes, turned);
                 assert!(drawn.iter().all(|p| p >> 16 & 0xff == 0), "some of the red cell was drawn");

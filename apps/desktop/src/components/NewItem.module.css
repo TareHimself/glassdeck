@@ -1,0 +1,80 @@
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xl);
+  align-items: flex-start;
+}
+
+.preview {
+  flex: 999 1 420px;
+  min-width: 0;
+}
+
+.form {
+  flex: 1 1 260px;
+  max-width: 300px;
+}
+
+.id {
+  overflow-wrap: anywhere;
+}
+
+.stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--frame);
+  background: var(--stage);
+  overflow: hidden;
+}
+
+.fill {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.fill[data-hidden] {
+  visibility: hidden;
+}
+
+.wallpaper {
+  background:
+    radial-gradient(circle at 25% 10%, var(--wall-warm), transparent 60%),
+    radial-gradient(circle at 85% 90%, var(--wall-cool), transparent 55%),
+    linear-gradient(180deg, var(--wall-top), var(--wall-bottom));
+}
+
+.strip {
+  height: 280px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--frame);
+}
+
+.sizes {
+  position: relative;
+  container-type: inline-size;
+}
+
+.bound,
+.box {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 0.5cqw;
+}
+
+.bound {
+  border: 1px dashed var(--bound);
+}
+
+.box {
+  background: var(--box-fill);
+  border: 1px solid var(--accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 1.6cqw;
+  overflow: hidden;
+  white-space: nowrap;
+}

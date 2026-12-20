@@ -43,7 +43,7 @@ Each script has a tab in the editor.
 | `keyboard.luau` | Draws on the keyboard |
 | `host.luau` | Runs on your PC, when the package needs it |
 | `bridge.luau` | The messages `keyboard.luau` and `host.luau` send each other |
-| `options.luau` | Settings people can change in the app, like a colour or a city |
+| `config.luau` | Settings people can change in the app, like a colour or a city |
 | `canvas.slang` | The shader that draws a canvas background |
 | `effect.slang` | The shader that draws a shader key effect |
 

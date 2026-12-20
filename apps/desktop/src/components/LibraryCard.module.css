@@ -5,7 +5,7 @@
 .card {
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   border: 1px solid var(--line);
   overflow: hidden;
@@ -23,27 +23,27 @@
 }
 
 .body {
-  padding: 12px 14px;
+  padding: var(--space-md) var(--space-lg);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 
 .nameRow {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .name {
   flex: 1;
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--text-lg);
 }
 
 .small {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -51,19 +51,20 @@
 .tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 2px;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
 }
 
 .more {
   position: absolute;
   right: 8px;
   top: 8px;
+  z-index: 3;
   width: 40px;
   height: 40px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 0;
-  background: rgba(8, 10, 14, 0.72);
+  background: var(--badge-scrim);
   color: var(--ink);
   cursor: pointer;
   display: flex;

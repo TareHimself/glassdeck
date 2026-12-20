@@ -1,26 +1,26 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type BackgroundSummary, type LibraryError, type UnreadablePackage } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, Segments, Stack } from "../ui";
 import { IncompatibleSign } from "../components/Incompatible";
+import { BackgroundBadges, ConvertingCover } from "../components/BackgroundBadges";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
+import { LibraryGrid, NewTile, previewClass } from "../components/LibraryGrid";
 import { BackgroundThumb } from "../components/Thumbs";
 import { DropOverlay } from "../components/DropOverlay";
 import { useFileDrop, type DroppedFile } from "../fileDrop";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
-import { Segments } from "../components/Segments";
 import { setDraft, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
 import { describeLibraryError, describeUnreadable, useBuiltInBackground } from "../library";
-import { convertedPercent, useConverting, type Converting } from "../conversions";
+import { useConverting } from "../conversions";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
-import styles from "./Backgrounds.module.css";
 
 type Library = { state: "loading" } | { state: "ready"; backgrounds: BackgroundSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
 type Filter = "all" | BackgroundKind;
@@ -33,18 +33,6 @@ const FILTERS: { value: Filter; name: string }[] = [
   { value: "video", name: KIND_NAMES.video },
   { value: "image", name: KIND_NAMES.image },
 ];
-
-function ConvertingCover({ converting }: { converting: Converting }) {
-  const percent = convertedPercent(converting);
-  return (
-    <div className={styles.converting} role="status">
-      <span className={styles.convertingLabel}>{percent ? `Converting ${percent}` : "Converting"}</span>
-      <div className={styles.bar}>
-        <div className={styles.barFill} style={{ width: `${(converting.fraction ?? 0) * 100}%` }} />
-      </div>
-    </div>
-  );
-}
 
 /** A background's card; a video that's converting shows how far it is, and `use` while it isn't. */
 function BackgroundCard({ background, inUse, use, useWhileConverting }: { background: BackgroundSummary; inUse: string | null; use: CardUse; useWhileConverting: CardUse }) {
@@ -59,14 +47,9 @@ function BackgroundCard({ background, inUse, use, useWhileConverting }: { backgr
       inUseTag="preview"
       use={converting ? useWhileConverting : use}
       preview={(live) => (
-        <BackgroundThumb className={styles.thumb} background={background} live={live && !incompatible && !converting} quiet={incompatible} covered={converting !== null} badge>
+        <BackgroundThumb className={previewClass.panel} background={background} live={live && !incompatible && !converting} quiet={incompatible} covered={converting !== null} badge>
           {converting && <ConvertingCover converting={converting} />}
-          <div className={styles.badges}>
-            <span className={styles.kind} data-kind={background.kind}>
-              {KIND_NAMES[background.kind]}
-            </span>
-            {inUse && <span className={styles.inUse}>{inUse}</span>}
-          </div>
+          <BackgroundBadges kind={background.kind} name={KIND_NAMES[background.kind]} inUse={inUse} />
           <IncompatibleSign pkg={background} badge />
         </BackgroundThumb>
       )}
@@ -100,22 +83,30 @@ function useShown(backgrounds: BackgroundSummary[]) {
 
 /** The background library: each one to open in its editor, and new ones made here. */
 export function Backgrounds() {
+  const navigate = useNavigate();
   const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useBackgrounds();
-  const { problem, actions } = usePackageActions(reload);
+  const { problem, run, actions } = usePackageActions(reload);
   const [creating, setCreating] = useState<Creating>({ state: "closed" });
   const drag = useFileDrop((file) => setCreating({ state: "open", file, opened: Date.now() }));
   const { shown, search } = useShown(library.state === "ready" ? library.backgrounds : []);
   const openNew = () => setCreating({ state: "open", file: undefined, opened: Date.now() });
+  const importDeck = async () => {
+    const imported = await run(commands.importBackground());
+    if (imported) void navigate(`/backgrounds/${imported.id}`);
+  };
 
   return (
-    <div className={styles.page}>
+    <Stack gap="lg">
       <PageHeader
         title="Backgrounds"
         actions={
-          <Button variant="primary" onClick={openNew}>
-            New background
-          </Button>
+          <>
+            <Button onClick={() => void importDeck()}>Import .deck</Button>
+            <Button variant="primary" onClick={openNew}>
+              New background
+            </Button>
+          </>
         }
       />
       {search}
@@ -125,21 +116,16 @@ export function Backgrounds() {
       {library.state === "ready" &&
         library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
-      <div className={styles.grid}>
+      <LibraryGrid minColWidth={280}>
         {shown.map((background) => {
           const edit: CardUse = { kind: "edit", href: `/backgrounds/${background.id}`, actions };
           return <BackgroundCard key={background.id} background={background} inUse={theme?.background.package === background.id ? "Active" : null} use={edit} useWhileConverting={edit} />;
         })}
-        <button type="button" className={styles.newTile} onClick={openNew}>
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M14 6v16M6 14h16" />
-          </svg>
-          New background
-        </button>
-      </div>
+        <NewTile label="New background" tall onClick={openNew} />
+      </LibraryGrid>
       {creating.state === "open" && <NewBackgroundDialog key={creating.opened} file={creating.file} onClose={() => setCreating({ state: "closed" })} />}
       <DropOverlay drag={drag} />
-    </div>
+    </Stack>
   );
 }
 
@@ -158,11 +144,11 @@ export function ChooseBackground() {
   };
 
   return (
-    <div className={styles.page}>
+    <Stack gap="lg">
       <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a background" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
-      <div className={styles.grid}>
+      <LibraryGrid minColWidth={280}>
         {shown.map((background) => (
           <BackgroundCard
             key={background.id}
@@ -172,7 +158,7 @@ export function ChooseBackground() {
             useWhileConverting={{ kind: "unavailable" }}
           />
         ))}
-      </div>
-    </div>
+      </LibraryGrid>
+    </Stack>
   );
 }

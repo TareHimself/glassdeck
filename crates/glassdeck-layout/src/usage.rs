@@ -85,6 +85,39 @@ pub fn usage(code: &str) -> Option<Usage> {
     Some(Usage::Key(key))
 }
 
+/// What a script or a Send key can make the keyboard send the PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendUsage {
+    /// A keyboard-page usage, modifiers as 0xE0 to 0xE7
+    Key(u8),
+    /// A consumer-page usage: a media key
+    Consumer(u16),
+}
+
+/// What a QMK code such as `KC_F13` or `KC_MEDIA_PLAY_PAUSE` sends: a plain key, a modifier or a media key.
+pub fn send_usage(code: &str) -> Option<SendUsage> {
+    let name = code.strip_prefix("KC_")?;
+    let consumer = match name {
+        "MEDIA_PLAY_PAUSE" => 0xcd,
+        "MEDIA_NEXT_TRACK" => 0xb5,
+        "MEDIA_PREV_TRACK" => 0xb6,
+        "MEDIA_STOP" => 0xb7,
+        "AUDIO_MUTE" => 0xe2,
+        "AUDIO_VOL_UP" => 0xe9,
+        "AUDIO_VOL_DOWN" => 0xea,
+        "BRIGHTNESS_UP" => 0x6f,
+        "BRIGHTNESS_DOWN" => 0x70,
+        "SYSTEM_SLEEP" => 0x32,
+        _ => {
+            return usage(code).map(|usage| match usage {
+                Usage::Key(key) => SendUsage::Key(key),
+                Usage::Modifier(bit) => SendUsage::Key(0xe0 + bit),
+            });
+        }
+    };
+    Some(SendUsage::Consumer(consumer))
+}
+
 /// The keys that send each usage on a keymap's base layer. Usually one, but ISO's tall Enter is two
 /// keys of the layout, and the key scanner's report can't tell keys with the same code apart.
 pub struct KeysByUsage(HashMap<Usage, Vec<usize>>);
@@ -132,6 +165,16 @@ mod tests {
         }
         for code in ["KC_NO", "KC_TRANSPARENT", "KC_F25", "KC_MEDIA_PLAY_PAUSE"] {
             assert_eq!(usage(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn scripts_send_keys_modifiers_and_media_keys_by_code() {
+        assert_eq!(send_usage("KC_F13"), Some(SendUsage::Key(0x68)));
+        assert_eq!(send_usage("KC_LEFT_GUI"), Some(SendUsage::Key(0xe3)));
+        assert_eq!(send_usage("KC_MEDIA_PLAY_PAUSE"), Some(SendUsage::Consumer(0xcd)));
+        for code in ["F13", "KC_NO", "KC_FN", "kc_a"] {
+            assert_eq!(send_usage(code), None, "{code}");
         }
     }
 

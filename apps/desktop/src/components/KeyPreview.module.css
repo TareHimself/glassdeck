@@ -1,0 +1,84 @@
+.panel {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-xxl);
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px solid var(--frame);
+  box-shadow: 0 0 0 6px var(--surface);
+  background: radial-gradient(circle 50cqw at 30% 40%, var(--wall-warm), transparent), radial-gradient(circle 56cqw at 80% 70%, var(--wall-cool), transparent), linear-gradient(180deg, var(--wall-top), var(--wall-bottom));
+}
+
+.key {
+  position: absolute;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 0.7cqw;
+  background: var(--key-glass);
+  border: 1px solid var(--cap-edge);
+  color: var(--cap-ink);
+  font-family: var(--font);
+  font-size: 0.9cqw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.4cqw;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.corner {
+  position: absolute;
+  left: 0.45cqw;
+  top: 0.25cqw;
+  font-size: 0.55cqw;
+  opacity: 0.6;
+}
+
+.face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2cqw;
+}
+
+.caption {
+  font-size: 0.6cqw;
+  opacity: 0.8;
+}
+
+.mini {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px solid var(--frame);
+  background: linear-gradient(180deg, var(--wall-top), var(--wall-bottom));
+}
+
+.miniKey {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 0.7cqw;
+  background: var(--key-glass);
+  border: 1px solid var(--cap-edge);
+  color: var(--cap-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.miniKey[data-placed] {
+  background: var(--key-pressed);
+  border: 1px solid var(--key-pressed-line);
+}
+
+.drawn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

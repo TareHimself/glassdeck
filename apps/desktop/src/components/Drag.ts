@@ -1,0 +1,40 @@
+import { closestCenter, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors, type Active, type Announcements, type CollisionDetection, type DragMoveEvent, type Modifier } from "@dnd-kit/core";
+
+/** A press moves this far before it becomes a drag, so a click on a drag handle stays a click. */
+const DRAG_START_PX = 4;
+
+export function useDragSensors() {
+  return useSensors(useSensor(PointerSensor, { activationConstraint: { distance: DRAG_START_PX } }), useSensor(KeyboardSensor));
+}
+
+/** The target under the pointer; a keyboard drag has no pointer, so it takes the nearest target. */
+export const underPointer: CollisionDetection = (args) => (args.pointerCoordinates ? pointerWithin(args) : closestCenter(args));
+
+/** What a screen reader hears during a drag, from each draggable's and drop target's `name` data. */
+export function announcements(verb: string): Announcements {
+  const named = (item: { data: { current?: Record<string, unknown> } } | null) => String(item?.data.current?.name ?? "");
+  return {
+    onDragStart: ({ active }) => `Picked up ${named(active)}.`,
+    onDragOver: ({ active, over }) => (over ? `${named(active)} is over ${named(over)}.` : `${named(active)} is over nothing.`),
+    onDragEnd: ({ active, over }) => (over ? `${named(active)} ${verb} ${named(over)}.` : `${named(active)} put back.`),
+    onDragCancel: ({ active }) => `${named(active)} put back.`,
+  };
+}
+
+/** Keeps a DragOverlay's middle on the pointer, wherever the drag was grabbed. */
+export const centerOnPointer: Modifier = ({ activatorEvent, activeNodeRect, overlayNodeRect, transform }) => {
+  if (!activeNodeRect || !overlayNodeRect || !(activatorEvent instanceof MouseEvent)) return transform;
+  return { ...transform, x: transform.x + activatorEvent.clientX - activeNodeRect.left - overlayNodeRect.width / 2, y: transform.y + activatorEvent.clientY - activeNodeRect.top - overlayNodeRect.height / 2 };
+};
+
+/** Where the dragged thing is now: the pointer for a mouse drag, the moved handle's middle for a keyboard one. */
+export function dragPoint(event: Pick<DragMoveEvent, "activatorEvent" | "delta" | "active">): { x: number; y: number } | null {
+  const start = event.activatorEvent;
+  if (start instanceof PointerEvent || start instanceof MouseEvent) return { x: start.clientX + event.delta.x, y: start.clientY + event.delta.y };
+  return middleOf(event.active);
+}
+
+function middleOf(active: Active): { x: number; y: number } | null {
+  const rect = active.rect.current.translated;
+  return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+}

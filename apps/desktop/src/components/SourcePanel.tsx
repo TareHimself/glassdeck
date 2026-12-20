@@ -5,10 +5,11 @@ import type { LogLevel, LogSource, MessageProblem, ScriptError } from "../bindin
 import { useLanguageServers, type LanguageSupport } from "../lsp/useLanguageServers";
 import { isBlankScript } from "../messageTypes";
 import { languageOf, THEME } from "../monaco";
+import type { LineRange } from "../keyLines";
 import { errorLine, type RunStatus } from "../runStatus";
-import { classes } from "./classes";
+import { classes, Tooltip } from "../ui";
 import styles from "./SourcePanel.module.css";
-import { Tooltip } from "./Tooltip";
+import tokens from "../tokens.json";
 
 const LOG_LIMIT = 500;
 
@@ -86,6 +87,8 @@ type Props = {
   problems?: { file: string; items: MessageProblem[] };
   /** A tab after the files that shows something else in the code's place; it stays mounted while hidden */
   extra?: { name: string; content: ReactNode };
+  /** Lines of the open file that belong to what is picked elsewhere */
+  highlighted?: LineRange[];
   /** What a file is for, where this editor says it differently from `TAB_TIPS` */
   tips?: Record<string, string>;
 };
@@ -119,12 +122,32 @@ function useRunErrorMarker(error: ScriptError | null, tab: string) {
   }, [error, tab]);
 }
 
+/** Monaco keeps a file's text by its name alone, so without this the next package's `keyboard.luau` would open with this one's. */
+function useForgetFilesOnLeaving() {
+  useEffect(
+    () => () => {
+      for (const model of monaco.editor.getModels()) model.dispose();
+    },
+    [],
+  );
+}
+
+const NO_LINES: LineRange[] = [];
+
+function useHighlightedLines(lines: LineRange[], editor: monaco.editor.IStandaloneCodeEditor | null, tab: string) {
+  useEffect(() => {
+    if (!editor) return;
+    const marks = editor.createDecorationsCollection(lines.map(({ from, to }) => ({ range: new monaco.Range(from, 1, to, 1), options: { isWholeLine: true, className: styles.highlighted, marginClassName: styles.highlighted } })));
+    return () => marks.clear();
+  }, [lines, editor, tab]);
+}
+
 /** An editor's source: one tab per file, the code, the check's status, and the debug log. */
 /** What each file is for, shown when hovering its tab */
 const TAB_TIPS: Record<string, string> = {
   "canvas.slang": "Shader",
   "keyboard.luau": "Runs on the keyboard",
-  "options.luau": "Options",
+  "config.luau": "Options",
   "host.luau": "Runs on this device",
   "bridge.luau": "Messages",
 };
@@ -142,19 +165,22 @@ function EmptyRing() {
   );
 }
 
-export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status, log, onClearLog, language, runError = null, problems, extra, tips }: Props) {
-  const logEnd = useRef<HTMLDivElement>(null);
-  const [editorMounted, setEditorMounted] = useState(false);
+export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status, log, onClearLog, language, runError = null, problems, extra, highlighted = NO_LINES, tips }: Props) {
+  const logLines = useRef<HTMLDivElement>(null);
+  const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const editorMounted = editor !== null;
   const languageUnavailable = useLanguageServers(language, tab, editorMounted);
+  useForgetFilesOnLeaving();
   useRunErrorMarker(runError, `${tab}:${editorMounted}`);
   useProblemMarkers(problems, `${tab}:${editorMounted}`);
+  useHighlightedLines(highlighted, editor, tab);
 
   useEffect(() => {
     void document.fonts.ready.then(() => monaco.editor.remeasureFonts());
   }, []);
 
   useEffect(() => {
-    void logEnd.current?.scrollIntoView({ block: "nearest" });
+    logLines.current?.scrollTo({ top: logLines.current.scrollHeight });
   }, [log]);
 
   return (
@@ -198,19 +224,20 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
           language={languageOf(tab)}
           theme={THEME}
           onChange={(text) => onEdit(tab, text ?? "")}
-          onMount={() => setEditorMounted(true)}
+          onMount={setEditor}
           options={{
             fontFamily: "'JetBrains Mono Variable', 'Cascadia Mono', monospace",
-            fontSize: 13,
+            fontSize: tokens.fontSize.sm,
             lineHeight: 21,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
-            padding: { top: 14, bottom: 14 },
+            padding: { top: tokens.space.lg, bottom: tokens.space.lg },
             renderLineHighlight: "none",
             automaticLayout: true,
             // Hovers and suggestions draw above the page, so the panel's rounded clip can't cut them off
             fixedOverflowWidgets: true,
             lineNumbersMinChars: 4,
+            lineDecorationsWidth: tokens.space.lg,
             glyphMargin: false,
             folding: false,
             overviewRulerLanes: 0,
@@ -238,7 +265,7 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
             Clear
           </button>
         </div>
-        <div className={styles.logLines} role="log">
+        <div className={styles.logLines} role="log" ref={logLines}>
           {log.length === 0 && <div className={styles.logEmpty}>No output</div>}
           {log.map((line) => (
             <div key={line.n} className={styles.logLine} data-level={line.level}>
@@ -249,7 +276,6 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
               <span className={styles.logText}>{line.text}</span>
             </div>
           ))}
-          <div ref={logEnd} />
         </div>
       </div>
     </section>

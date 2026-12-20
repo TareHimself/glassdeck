@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { BackgroundSummary, Value, WidgetSummary } from "../bindings";
 import { pngUrl, useLivePackageCanvas, useStill, useStreamSnapshot, useStreamVideo, useVideoSource, useWidgetPreview, type LiveStatus, type Thumbnail } from "../previews";
-import { classes } from "./classes";
+import { classes } from "../ui";
 import { CanvasIcon, ImageIcon, VideoIcon } from "../screens/backgroundKinds";
 import { PreviewBadge, PreviewProblem } from "./PreviewBadge";
 import styles from "./Thumbs.module.css";
@@ -24,7 +24,7 @@ const STARTING: LiveStatus = { state: "starting" };
 export function Ring() {
   return (
     <span className={styles.loading} role="status" aria-label="Loading the thumbnail">
-      <svg className={styles.ring} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="#8dbcff" strokeWidth="1.8">
+      <svg className={styles.ring} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--accent-soft)" strokeWidth="1.8">
         <circle cx="11" cy="11" r="9" opacity="0.18" />
         <path d="M11 2a9 9 0 0 1 9 9" strokeLinecap="round" />
       </svg>
@@ -237,3 +237,4 @@ export function WidgetThumb({
     </div>
   );
 }
+export const thumbClass = { small: styles.small };

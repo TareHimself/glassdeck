@@ -3,7 +3,7 @@ import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands, PANEL_SIZE, type CanvasCheck, type InputReading, type PanelLayout, type PanelRect, type Value } from "../bindings";
 import { useLiveCanvas } from "../previews";
-import { Button } from "../components/Button";
+import { Button, Card, Inline, Stack, Text } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
@@ -13,13 +13,16 @@ import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
-import { OptionControls, type Chosen } from "./OptionControls";
+import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret } from "../secrets";
-import styles from "./CanvasEditor.module.css";
+import { CardSideNote, editorClass } from "../components/EditorParts";
+import pageStyles from "../components/Page.module.css";
+import { MediaStage, PlayButton, mediaClass } from "../components/MediaParts";
+import { LiveInputs } from "../components/LiveInputs";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
-const FILES = ["canvas.slang", "keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
-const OPTIONS_SCRIPT = "options.luau";
+const FILES = ["canvas.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
+const CONFIG_SCRIPT = "config.luau";
 /** How long the button says the preview was set */
 const PREVIEW_SET_SHOWN_MS = 1500;
 
@@ -67,19 +70,6 @@ function isColor(input: InputReading): boolean {
   return input.values.length === 3 || input.values.length === 4;
 }
 
-function PlayIcon({ playing }: { playing: boolean }) {
-  return playing ? (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-      <rect x="3" y="2" width="3.5" height="12" rx="1" />
-      <rect x="9.5" y="2" width="3.5" height="12" rx="1" />
-    </svg>
-  ) : (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-      <path d="M4 2.5v11l9-5.5z" />
-    </svg>
-  );
-}
-
 export function CanvasEditor({ id }: { id: string }) {
   const back = useBack(LIBRARY);
   const applying = useApplyTheme();
@@ -106,7 +96,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const messageTypes = useMessageTypes(id, files, loaded.state === "ready");
   const definitions = useMemo(() => (check.state === "checking" ? null : { check, messages: messageTypes.version }), [check, messageTypes.version]);
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
-  const panel = useOptionsPanel(id, files[OPTIONS_SCRIPT], chosen);
+  const panel = useOptionsPanel(id, files[CONFIG_SCRIPT], chosen);
   const started = useRef(false);
 
   useEffect(() => {
@@ -173,7 +163,7 @@ export function CanvasEditor({ id }: { id: string }) {
 
   if (loaded.state === "failed")
     return (
-      <div className={styles.page}>
+      <div className={pageStyles.page}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
@@ -186,7 +176,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const hasOptions = panel !== null && !(panel.state === "ready" && panel.items.length === 0);
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={background.title}
@@ -205,9 +195,9 @@ export function CanvasEditor({ id }: { id: string }) {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
-      <div className={styles.columns}>
+      <div className={editorClass.columns}>
         <SourcePanel
-          className={styles.source}
+          className={editorClass.codeSide}
           tabs={FILES}
           tab={tab}
           onTab={setTab}
@@ -221,69 +211,47 @@ export function CanvasEditor({ id }: { id: string }) {
           runError={markedError(runStatus)}
         />
 
-        <div className={styles.side}>
-          <section aria-label="Preview" className={styles.preview}>
-            <div className={styles.stage}>
-              <canvas ref={live.ref} className={styles.frame} aria-label={`${background.title} preview`} data-hidden={frame.state !== "frame" || undefined} />
-              {showArea && layout && <div className={styles.area} style={placed(layout.widget_area)} />}
-              {showKeys && layout?.keys.map((key, i) => <div key={i} className={styles.key} style={placed(key)} />)}
+        <div className={editorClass.previewSide}>
+          <Stack as="section" gap="md" aria-label="Preview">
+            <MediaStage tone="sunken">
+              <canvas ref={live.ref} className={mediaClass.fill} aria-label={`${background.title} preview`} data-hidden={frame.state !== "frame" || undefined} />
+              {showArea && layout && <div className={mediaClass.areaOutline} style={placed(layout.widget_area)} />}
+              {showKeys && layout?.keys.map((key, i) => <div key={i} className={mediaClass.keyOutline} style={placed(key)} />)}
               <RunNote status={runStatus} />
-            </div>
-            <div className={styles.controls}>
-              <button type="button" className={styles.play} aria-label={playing ? "Pause" : "Play"} onClick={togglePlay}>
-                <PlayIcon playing={playing} />
-              </button>
-              <button type="button" className={styles.control} onClick={() => void commands.restartCanvas()}>
-                Restart
-              </button>
-              <span className={styles.time}>frame.time {frame.state === "frame" ? frame.time.toFixed(2) : "0.00"} s</span>
-              <button type="button" className={styles.control} disabled={frame.state !== "frame"} onClick={() => frame.state === "frame" && void choosePreviewFrame(frame.time)}>
+            </MediaStage>
+            <Inline gap="sm" wrap>
+              <PlayButton playing={playing} disabled={false} onClick={togglePlay} />
+              <Button onClick={() => void commands.restartCanvas()}>Restart</Button>
+              <Text mono size="sm" tone="muted" className="px-sm" style={{ whiteSpace: "nowrap" }}>
+                frame.time {frame.state === "frame" ? frame.time.toFixed(2) : "0.00"} s
+              </Text>
+              <Button disabled={frame.state !== "frame"} onClick={() => frame.state === "frame" && void choosePreviewFrame(frame.time)}>
                 {previewSet ? "Preview set" : "Use this frame"}
-              </button>
-              <div className={styles.spacer} />
-              <button type="button" className={styles.control} aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)}>
+              </Button>
+              <div className="flex-1" />
+              <Button aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)}>
                 Keys
-              </button>
-              <button type="button" className={styles.control} aria-pressed={showArea} onClick={() => setShowArea(!showArea)}>
+              </Button>
+              <Button aria-pressed={showArea} onClick={() => setShowArea(!showArea)}>
                 Widget area
-              </button>
-            </div>
-          </section>
+              </Button>
+            </Inline>
+          </Stack>
 
-          <section aria-label="Inputs" className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Inputs, live</h2>
-              <span className={styles.note}>set by keyboard.luau</span>
-            </div>
-            <div className={styles.inputs}>
-              {colors.map((input) => (
-                <div key={input.name} className={styles.input}>
-                  <span className={styles.swatch} style={{ background: hexOf(input.values) }} />
-                  <span className={styles.inputName}>{input.name}</span>
-                  <span className={styles.muted}>{hexOf(input.values)}</span>
-                </div>
-              ))}
-              {numbers.map((input) => (
-                <div key={input.name} className={styles.input} data-wide={input.values.length > VECTOR_WIDTH || undefined}>
-                  <span className={styles.inputName}>{input.name}</span>
-                  <span className={styles.number}>{numbersOf(input.values)}</span>
-                </div>
-              ))}
-            </div>
-          </section>
+          <Card label="Inputs" title="Inputs, live" side={<CardSideNote>set by keyboard.luau</CardSideNote>}>
+            <LiveInputs colors={colors.map((input) => ({ name: input.name, hex: hexOf(input.values) }))} numbers={numbers.map((input) => ({ name: input.name, text: numbersOf(input.values), wide: input.values.length > VECTOR_WIDTH }))} />
+          </Card>
 
           {hasOptions && (
-            <section aria-label="Options" className={styles.card}>
-              <div className={styles.cardHead}>
-                <h2 className={styles.cardTitle}>Options</h2>
-                <span className={styles.note}>from options.luau</span>
-              </div>
+            <Card label="Options" title="Options" side={<CardSideNote>from config.luau</CardSideNote>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <div className={styles.failed}>{panel.reason}</div>
+                <Text mono size="xs" tone="danger" style={{ overflowWrap: "anywhere" }}>
+                  {panel.reason}
+                </Text>
               )}
-            </section>
+            </Card>
           )}
         </div>
       </div>

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId, SourceCanvas,
+    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageId, PackageType, QualifiedId, SourceCanvas,
     new_manifest, pack_folder, write_details,
 };
 use glassdeck_slang::pack::CANVAS_SOURCE;
@@ -15,7 +15,7 @@ use glassdeck_slang::types::ScriptTypes;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::library::{LibraryError, PackageFolder, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, write_sources};
+use crate::library::{LibraryError, PackageFolder, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, unpack_into_library, write_sources};
 use crate::videos::{self, Conversion, VideoCut, VideoRecord};
 
 /// What marks a folder as a video background: where its video came from and how it was cut.
@@ -109,7 +109,7 @@ fn starting_files(new: &ValidNewBackground) -> Vec<(&'static str, String)> {
         ValidContent::Canvas => files.extend([
             (CANVAS_SOURCE, CANVAS_TEMPLATE.to_owned()),
             (KEYBOARD_SCRIPT, CANVAS_SCRIPT_TEMPLATE.to_owned()),
-            (OPTIONS_SCRIPT, String::new()),
+            (CONFIG_SCRIPT, String::new()),
             (HOST_SCRIPT, String::new()),
         ]),
         ValidContent::Video { record, .. } => files.push((VIDEO_RECORD, videos::record_text(record))),
@@ -187,6 +187,16 @@ pub fn create_background(root: &Path, new: NewBackground) -> Result<(BackgroundS
 }
 
 /// The summary of a folder known to hold a background.
+/// Copies a background's `.deck` into the library, as Pack .deck made it.
+pub fn import_background(root: &Path, deck: &Path) -> Result<BackgroundSummary, LibraryError> {
+    let package = Deck::open(deck).map_err(crate::library::not_a_package)?;
+    if !matches!(package.manifest().kind, Kind::Background(_)) {
+        return Err(LibraryError::NotABackground { reason: format!("{} isn't a background", package.manifest().id) });
+    }
+    let folder = unpack_into_library(root, &package)?;
+    background_summary(&folder)
+}
+
 pub fn background_summary(folder: &Path) -> Result<BackgroundSummary, LibraryError> {
     summarize(folder)?.ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("it isn't a background")))
 }
@@ -198,7 +208,7 @@ pub fn typed_background(root: &Path, id: &QualifiedId, kind: BackgroundKind) -> 
 }
 
 /// The files the canvas editor shows, in tab order.
-pub const CANVAS_FILES: [&str; 5] = [CANVAS_SOURCE, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
+pub const CANVAS_FILES: [&str; 5] = [CANVAS_SOURCE, KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
 
 /// A canvas as the editor opens it: its summary and every file, a missing one as empty.
 #[derive(Clone, Debug, Serialize, Type)]
@@ -239,7 +249,7 @@ pub fn set_preview_time(root: &Path, id: &QualifiedId, at: f32) -> Result<Backgr
 
 /// The files a new canvas starts with, for previewing it before it exists.
 pub fn canvas_template() -> Vec<SourceFile> {
-    [(CANVAS_SOURCE, CANVAS_TEMPLATE), (KEYBOARD_SCRIPT, CANVAS_SCRIPT_TEMPLATE), (OPTIONS_SCRIPT, ""), (HOST_SCRIPT, "")]
+    [(CANVAS_SOURCE, CANVAS_TEMPLATE), (KEYBOARD_SCRIPT, CANVAS_SCRIPT_TEMPLATE), (CONFIG_SCRIPT, ""), (HOST_SCRIPT, "")]
         .into_iter()
         .map(|(name, text)| SourceFile { name: name.into(), text: text.into() })
         .collect()
@@ -265,7 +275,7 @@ pub fn check_canvas(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Can
         shader,
         path: CANVAS_SOURCE,
         keyboard: text(KEYBOARD_SCRIPT),
-        options: text(OPTIONS_SCRIPT),
+        options: text(CONFIG_SCRIPT),
         host: text(HOST_SCRIPT),
         messages: text(glassdeck_package::BRIDGE_SCRIPT),
     };
@@ -340,11 +350,24 @@ mod tests {
         assert!(conversion.is_none());
         assert_eq!((made.id.as_str(), made.kind), ("background.local.user.aurora", BackgroundKind::Canvas));
         let folder = root.join("background.local.user.aurora");
-        for name in [CANVAS_SOURCE, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT] {
+        for name in [CANVAS_SOURCE, KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT] {
             assert!(folder.join(name).is_file(), "{name}");
         }
         assert!(matches!(create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)), Err(LibraryError::AlreadyExists { .. })));
         assert!(list_widgets(&root).unwrap().widgets.is_empty(), "a background isn't a widget");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn importing_a_widget_as_a_background_is_refused() {
+        let root = scratch("import-widget");
+        let widget = crate::library::NewWidget { title: "Clock".into(), id: "local.user.clock".into(), sizing: crate::library::Sizing::Fixed { size: crate::library::Dims { w: 64, h: 32 } } };
+        crate::library::create_widget(&root, widget).unwrap();
+        let deck = root.join("clock.deck");
+        crate::library::export_widget(&root.join("widget.local.user.clock"), &deck).unwrap();
+        let elsewhere = root.join("elsewhere");
+        assert!(matches!(import_background(&elsewhere, &deck), Err(LibraryError::NotABackground { .. })));
+        assert!(!elsewhere.exists(), "nothing is written for a refused .deck");
         fs::remove_dir_all(&root).unwrap();
     }
 

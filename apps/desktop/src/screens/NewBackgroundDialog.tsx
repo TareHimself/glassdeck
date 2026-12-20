@@ -3,26 +3,40 @@ import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type LibraryError, type NewContent, type VideoFacts } from "../bindings";
 import type { DroppedFile } from "../fileDrop";
 import { useLiveCanvas } from "../previews";
-import { Button } from "../components/Button";
-import { Dialog, DialogActions } from "../components/Dialog";
-import { Field, Input } from "../components/Input";
+import { Button, ButtonRow, Dialog, Field, Inline, Input, Segments, Stack, Surface, Text } from "../ui";
 import { Loading } from "../components/Loading";
+import { ItemId, NewItemColumns, PreviewStage, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
-import { Segments } from "../components/Segments";
 import { describeLibraryError, slug } from "../library";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
 import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "./backgroundKinds";
-import { VideoCutter, type Chosen, type Cut } from "./VideoCutter";
-import styles from "./NewBackgroundDialog.module.css";
+import { VideoCutter, type Chosen, type Cut } from "../components/VideoCutter";
 
 const ID_PREFIX = "local.user";
+
+function FilePicker({ label, path, choose, children }: { label: string; path?: string; choose: ReactNode; children?: ReactNode }) {
+  return (
+    <Surface className="rounded-lg bg-sunken p-md">
+      <Stack gap="sm">
+        <Text weight="medium">{label}</Text>
+        <Inline gap="md">
+          <Text mono size="xs" className="flex-1 min-w-0" style={{ overflowWrap: "anywhere" }}>
+            {path}
+          </Text>
+          {choose}
+        </Inline>
+        {children}
+      </Stack>
+    </Surface>
+  );
+}
 
 const KINDS: { value: BackgroundKind; name: ReactNode }[] = [
   {
     value: "canvas",
     name: (
       <>
-        <CanvasIcon />
+        <CanvasIcon size={16} />
         {KIND_NAMES.canvas}
       </>
     ),
@@ -31,7 +45,7 @@ const KINDS: { value: BackgroundKind; name: ReactNode }[] = [
     value: "video",
     name: (
       <>
-        <VideoIcon />
+        <VideoIcon size={16} />
         {KIND_NAMES.video}
       </>
     ),
@@ -40,7 +54,7 @@ const KINDS: { value: BackgroundKind; name: ReactNode }[] = [
     value: "image",
     name: (
       <>
-        <ImageIcon />
+        <ImageIcon size={16} />
         {KIND_NAMES.image}
       </>
     ),
@@ -132,24 +146,25 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
 
   return (
     <Dialog title="New background" width={880} onClose={onClose} header={<Segments compact label="Type" options={KINDS} value={kind} onChange={setKind} />}>
-      <div className={styles.body}>
-        <div className={styles.preview}>
-          {kind === "canvas" && (
-            <div className={styles.stage}>
-              <canvas ref={canvasFrame.ref} className={styles.canvas} data-hidden={!canvasFrame.drawing || undefined} />
-            </div>
-          )}
-          {kind === "canvas" && canvasFrame.error && <Problem>{canvasFrame.error}</Problem>}
-          {kind === "video" && (chosenVideo ? <VideoCutter video={chosenVideo} onCut={setCut} /> : <div className={styles.stage} />)}
-          {kind === "image" && (
-            <div className={styles.stage}>
-              {picture && <img className={styles.canvas} alt="How the picture fills the keyboard" src={`data:image/jpeg;base64,${picture.value}`} />}
-              {pictures.picking.state === "loading" && <Loading label="Fitting the picture to the keyboard" />}
-            </div>
-          )}
-        </div>
-
-        <div className={styles.form}>
+      <NewItemColumns
+        preview={
+          <>
+            {kind === "canvas" && (
+              <PreviewStage>
+                <canvas ref={canvasFrame.ref} className={newItemClass.fill} data-hidden={!canvasFrame.drawing || undefined} />
+              </PreviewStage>
+            )}
+            {kind === "canvas" && canvasFrame.error && <Problem>{canvasFrame.error}</Problem>}
+            {kind === "video" && (chosenVideo ? <VideoCutter video={chosenVideo} onCut={setCut} /> : <PreviewStage />)}
+            {kind === "image" && (
+              <PreviewStage>
+                {picture && <img className={newItemClass.fill} alt="How the picture fills the keyboard" src={`data:image/jpeg;base64,${picture.value}`} />}
+                {pictures.picking.state === "loading" && <Loading label="Fitting the picture to the keyboard" />}
+              </PreviewStage>
+            )}
+          </>
+        }
+      >
           <Field label="Title" htmlFor="nb-title">
             <Input
               id="nb-title"
@@ -161,59 +176,63 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
                 setProblem(null);
               }}
             />
-            <span className={styles.id}>background.{id}</span>
+            <ItemId>background.{id}</ItemId>
           </Field>
 
           {kind === "image" && (
-            <div className={styles.file}>
-              <span className={styles.label}>Picture</span>
-              <div className={styles.fileRow}>
-                <span className={styles.path}>{pictures.picking.state === "loading" ? pictures.picking.path : picture?.path}</span>
-                <Button className={styles.choose} disabled={pictures.busy} onClick={() => void pictures.choose()}>
+            <FilePicker
+              label="Image file"
+              path={pictures.picking.state === "loading" ? pictures.picking.path : picture?.path}
+              choose={
+                <Button size="sm" disabled={pictures.busy} onClick={() => void pictures.choose()}>
                   {chooseLabel(pictures.picking, "Choose")}
                 </Button>
-              </div>
-            </div>
+              }
+            />
           )}
 
           {kind === "video" && (
-            <div className={styles.file}>
-              <span className={styles.label}>Video file</span>
-              <div className={styles.fileRow}>
-                <span className={styles.path}>{video?.path}</span>
-                <Button className={styles.choose} onClick={() => void chooseVideo()}>
+            <FilePicker
+              label="Video file"
+              path={video?.path}
+              choose={
+                <Button size="sm" onClick={() => void chooseVideo()}>
                   Choose
                 </Button>
-              </div>
+              }
+            >
               {video && (
                 <>
-                  <div className={styles.facts}>
+                  <Inline wrap className="gap-x-md gap-y-xs text-xs text-muted">
                     <span>{video.facts.codec}</span>
                     <span>
                       {video.facts.width} × {video.facts.height}
                     </span>
                     <span>{Math.round(video.facts.fps ?? 0)} fps</span>
                     {video.facts.length !== null && <span>{clock(video.facts.length)}</span>}
-                  </div>
-                  {cut && reencodes(video.facts, cut) && <span className={styles.note}>Cropped and re-encoded on create</span>}
+                  </Inline>
+                  {cut && reencodes(video.facts, cut) && (
+                    <Text size="xs" className="text-note">
+                      Cropped and re-encoded on create
+                    </Text>
+                  )}
                 </>
               )}
-            </div>
+            </FilePicker>
           )}
-        </div>
-      </div>
+      </NewItemColumns>
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {kind === "image" && pictures.problem && <Problem>{describeLibraryError(pictures.problem)}</Problem>}
 
-      <DialogActions>
+      <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" disabled={creating || content() === null} onClick={() => void create()}>
           {kind === "video" ? "Convert" : "Create"}
         </Button>
-      </DialogActions>
+      </ButtonRow>
     </Dialog>
   );
 }

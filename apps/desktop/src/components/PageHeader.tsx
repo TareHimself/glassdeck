@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Link, useLocation } from "react-router";
-import styles from "./PageHeader.module.css";
+import { useLocation } from "react-router";
+import { Inline, Text, TextLink, Title } from "../ui";
 
 export type Back = { to: string; label: string };
 
@@ -21,17 +21,21 @@ export const BACK_TO_OVERVIEW = { back: { to: "/", label: "Overview" } satisfies
 
 export function PageHeader(props: { title: ReactNode; back?: Back; id?: string; actions?: ReactNode }) {
   return (
-    <header className={styles.header}>
-      <div className={styles.heading}>
+    <Inline gap="md" wrap as="header">
+      <div style={{ flex: "1 1 280px" }}>
         {props.back && (
-          <Link className={styles.back} to={props.back.to}>
+          <TextLink to={props.back.to} className="text-sm no-underline">
             ← {props.back.label}
-          </Link>
+          </TextLink>
         )}
-        <h1 className={styles.title}>{props.title}</h1>
-        {props.id && <div className={styles.subtitle}>{props.id}</div>}
+        <Title>{props.title}</Title>
+        {props.id && (
+          <Text mono size="xs" tone="muted" className="mt-xs">
+            {props.id}
+          </Text>
+        )}
       </div>
       {props.actions}
-    </header>
+    </Inline>
   );
 }

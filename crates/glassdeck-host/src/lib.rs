@@ -1,4 +1,4 @@
-//! A package's host half: its options (from `options.luau`) and its `host.luau`, which talks to the
+//! A package's host half: its options (from `config.luau`) and its `host.luau`, which talks to the
 //! keyboard half over `bridge`. Each half hears the options in its own `script.on_options`, and only
 //! `host.luau` gets the secrets. glassdeckd runs these for the active setup and sends what they make over
 //! the Link; the desktop app runs one in each preview.
@@ -63,6 +63,7 @@ struct HostVm {
     /// What `keyboard.connected()` answers; every script starts as if the keyboard were there.
     keyboard: Rc<Cell<bool>>,
     on_keyboard: Event,
+    on_focused_app: Event,
 }
 
 /// A package's host side: what it declares the user can set, and who turns that into data.
@@ -103,7 +104,7 @@ impl Scrub {
     }
 }
 
-/// A package's `options.luau`, and what it last sent the keyboard half.
+/// A package's `config.luau`, and what it last sent the keyboard half.
 pub struct PackageOptions {
     script: OptionsScript,
     first: Panel,
@@ -115,7 +116,7 @@ pub struct PackageOptions {
 impl PackageOptions {
     pub fn new(source: &str) -> Result<Self> {
         let script = OptionsScript::new(source);
-        let first = script.first_pass().context("options.luau")?;
+        let first = script.first_pass().context("config.luau")?;
         Ok(Self { script, first, encoder: Vm::new()?, for_keyboard: Slot::default() })
     }
 
@@ -123,7 +124,7 @@ impl PackageOptions {
         &self.first
     }
 
-    /// Runs `options.luau` on `values` (resolved by `first`), and gives `keyboard.luau` its
+    /// Runs `config.luau` on `values` (resolved by `first`), and gives `keyboard.luau` its
     /// `{ options, changed }` without the secrets. A change to secrets alone gives it nothing.
     pub fn apply(&self, values: &Values, changed: Option<&BTreeSet<String>>) -> Result<()> {
         self.script.run(&self.first, values)?;
@@ -196,6 +197,13 @@ impl HostSide {
         host.keyboard.set(connected);
         let Some(on_keyboard) = host.on_keyboard.callback() else { return Ok(()) };
         self.scrub.result(host.vm.run(&on_keyboard, connected).context("in script.on_keyboard"))
+    }
+
+    /// A different app came to the front of the PC, for `script.on_focused_app`.
+    pub fn set_focused_app(&self, app: Option<&str>) -> Result<()> {
+        let Some(host) = &self.host else { return Ok(()) };
+        let Some(on_focused_app) = host.on_focused_app.callback() else { return Ok(()) };
+        self.scrub.result(host.vm.run(&on_focused_app, app).context("in script.on_focused_app"))
     }
 
     pub fn first(&self) -> &Panel {
@@ -299,14 +307,14 @@ impl HostVm {
         if let Some(resources) = &resources {
             vm.install_resources(&api, ResourceKind::Host, &[ResourceKind::Keyboard], resources)?;
         }
-        let (on_options, on_keyboard) = (Event::new("options"), Event::new("keyboard"));
-        install_events(lua, &api, &[&on_options, &on_keyboard])?;
+        let (on_options, on_keyboard, on_focused_app) = (Event::new("options"), Event::new("keyboard"), Event::new("focused_app"));
+        install_events(lua, &api, &[&on_options, &on_keyboard, &on_focused_app])?;
         let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Host, Sending::Messages { limit: message_limit })?;
         let keyboard = Rc::new(Cell::new(true));
         install_connected(lua, &keyboard)?;
         vm.seal()?;
         vm.load::<()>(script, "host.luau")?;
-        Ok(Self { messages, net, sockets, waits, vm, live, on_options, keyboard, on_keyboard })
+        Ok(Self { messages, net, sockets, waits, vm, live, on_options, keyboard, on_keyboard, on_focused_app })
     }
 }
 
@@ -495,6 +503,16 @@ mod tests {
         let heard: Vec<bool> = global::<Table>(&side, "heard").sequence_values().map(|v| v.unwrap()).collect();
         assert_eq!(heard, [false, true]);
         assert!(global::<bool>(&side, "seen"));
+    }
+
+    #[test]
+    fn on_focused_app_hears_each_app_that_comes_to_the_front() {
+        let side = host("heard = {}\nscript.on_focused_app(function(app) table.insert(heard, app or 'none') end)");
+        for app in [Some("Spotify"), None, Some("Code")] {
+            side.set_focused_app(app).unwrap();
+        }
+        let heard: Vec<String> = global::<Table>(&side, "heard").sequence_values().map(|v| v.unwrap()).collect();
+        assert_eq!(heard, ["Spotify", "none", "Code"]);
     }
 
     #[test]

@@ -32,6 +32,10 @@ pub enum Command {
     GetPressRefinement = 114,
     /// The crash sector's bytes, a `crash::CrashRecord` or erased flash.
     GetLastCrash = 115,
+    /// Each key's travel and the depths it's judged against, from RAM.
+    GetKeyTravel = 116,
+    /// Moves one key's actuation point in RAM, until the scanner restarts. Never saved.
+    SetKeyActuation = 117,
 }
 
 impl Command {
@@ -53,6 +57,8 @@ impl Command {
             113 => PutPressRefinement,
             114 => GetPressRefinement,
             115 => GetLastCrash,
+            116 => GetKeyTravel,
+            117 => SetKeyActuation,
             _ => return None,
         })
     }
@@ -62,9 +68,13 @@ impl Command {
     fn takes_payload(code: u8, bytes: u32, max: usize) -> bool {
         match Self::from_code(code) {
             Some(Self::PutPressRefinement) => bytes as usize == REFINEMENT_RECORD_LEN,
-            Some(Self::PressRefinementStatus | Self::GetPressRefinement | Self::GetLastCrash) => {
-                false
-            }
+            Some(Self::SetKeyActuation) => bytes as usize == ActuationOverride::LEN,
+            Some(
+                Self::PressRefinementStatus
+                | Self::GetPressRefinement
+                | Self::GetLastCrash
+                | Self::GetKeyTravel,
+            ) => false,
             _ => bytes as usize <= max,
         }
     }
@@ -502,6 +512,169 @@ fn words<const N: usize, const BYTES: usize>(values: [u32; N]) -> [u8; BYTES] {
     out
 }
 
+/// When a key lets go: below a fixed depth, or a distance back up from its deepest point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Release {
+    At(u16),
+    /// Rapid trigger.
+    Sensitivity(u16),
+}
+
+/// One key in the `GET_KEY_TRAVEL` answer, in the units the keymap's actuation depths use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyTravel {
+    pub travel: u16,
+    /// The deepest travel since the last `GET_KEY_TRAVEL`.
+    pub peak: u16,
+    /// After position gain, as the scan compares it.
+    pub actuation: u16,
+    /// What `actuation` is when no `SET_KEY_ACTUATION` moves it.
+    pub keymap_actuation: u16,
+    pub release: Release,
+    pub pressed: bool,
+    /// `actuation` comes from `SET_KEY_ACTUATION`, not the keymap.
+    pub overridden: bool,
+}
+
+const PRESSED: u8 = 1;
+const RAPID: u8 = 2;
+const OVERRIDDEN: u8 = 4;
+
+impl KeyTravel {
+    pub const LEN: usize = 11;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let (release, rapid) = match self.release {
+            Release::At(depth) => (depth, 0),
+            Release::Sensitivity(distance) => (distance, RAPID),
+        };
+        let mut out = [0; Self::LEN];
+        out[0..2].copy_from_slice(&self.travel.to_le_bytes());
+        out[2..4].copy_from_slice(&self.peak.to_le_bytes());
+        out[4..6].copy_from_slice(&self.actuation.to_le_bytes());
+        out[6..8].copy_from_slice(&self.keymap_actuation.to_le_bytes());
+        out[8..10].copy_from_slice(&release.to_le_bytes());
+        out[10] = rapid
+            | if self.pressed { PRESSED } else { 0 }
+            | if self.overridden { OVERRIDDEN } else { 0 };
+        out
+    }
+
+    fn parse(p: &[u8; Self::LEN]) -> Option<Self> {
+        let half = |at: usize| u16::from_le_bytes([p[at], p[at + 1]]);
+        let flags = p[10];
+        if flags & !(PRESSED | RAPID | OVERRIDDEN) != 0 {
+            return None;
+        }
+        Some(Self {
+            travel: half(0),
+            peak: half(2),
+            actuation: half(4),
+            keymap_actuation: half(6),
+            release: if flags & RAPID != 0 {
+                Release::Sensitivity(half(8))
+            } else {
+                Release::At(half(8))
+            },
+            pressed: flags & PRESSED != 0,
+            overridden: flags & OVERRIDDEN != 0,
+        })
+    }
+}
+
+pub const KEY_TRAVEL_FORMAT: u8 = 1;
+const KEY_TRAVEL_HEADER_LEN: usize = 2;
+
+/// The `GET_KEY_TRAVEL` answer: the format, the key count, then each key in keymap order.
+pub struct KeyTravelAnswer<'a> {
+    keys: &'a [[u8; KeyTravel::LEN]],
+}
+
+impl<'a> KeyTravelAnswer<'a> {
+    pub const fn len(keys: usize) -> usize {
+        KEY_TRAVEL_HEADER_LEN + keys * KeyTravel::LEN
+    }
+
+    /// Writes the answer for `keys` to `out`; the bytes written, or `None` when they don't fit.
+    pub fn encode(keys: impl ExactSizeIterator<Item = KeyTravel>, out: &mut [u8]) -> Option<usize> {
+        let len = Self::len(keys.len());
+        let count = u8::try_from(keys.len()).ok()?;
+        let out = out.get_mut(..len)?;
+        out[0] = KEY_TRAVEL_FORMAT;
+        out[1] = count;
+        let slots = out[KEY_TRAVEL_HEADER_LEN..]
+            .as_chunks_mut::<{ KeyTravel::LEN }>()
+            .0;
+        for (slot, key) in slots.iter_mut().zip(keys) {
+            *slot = key.encode();
+        }
+        Some(len)
+    }
+
+    pub fn parse(payload: &'a [u8]) -> Option<Self> {
+        let (&[format, count], rest) = payload.split_first_chunk::<KEY_TRAVEL_HEADER_LEN>()?;
+        if format != KEY_TRAVEL_FORMAT || rest.len() != count as usize * KeyTravel::LEN {
+            return None;
+        }
+        let (keys, _) = rest.as_chunks::<{ KeyTravel::LEN }>();
+        keys.iter()
+            .all(|k| KeyTravel::parse(k).is_some())
+            .then_some(Self { keys })
+    }
+
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = KeyTravel> + 'a {
+        self.keys
+            .iter()
+            .map(|k| KeyTravel::parse(k).expect("checked in parse"))
+    }
+}
+
+/// An actuation point a key may be moved to: deep enough that a key at rest never reaches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverrideDepth(u16);
+
+impl OverrideDepth {
+    pub const MIN: u16 = 200;
+
+    pub fn new(depth: u16) -> Option<Self> {
+        (depth >= Self::MIN).then_some(Self(depth))
+    }
+
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+/// A `SET_KEY_ACTUATION` request: the key, in keymap order, and its new actuation point after
+/// position gain, or `None` to go back to the keymap's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActuationOverride {
+    pub key: u8,
+    pub to: Option<OverrideDepth>,
+}
+
+const KEYMAP_DEPTH: u16 = 0;
+
+impl ActuationOverride {
+    pub const LEN: usize = 3;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let depth = self.to.map_or(KEYMAP_DEPTH, OverrideDepth::get).to_le_bytes();
+        [self.key, depth[0], depth[1]]
+    }
+
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        let &[key, low, high] = payload else {
+            return None;
+        };
+        let to = match u16::from_le_bytes([low, high]) {
+            KEYMAP_DEPTH => None,
+            depth => Some(OverrideDepth::new(depth)?),
+        };
+        Some(Self { key, to })
+    }
+}
+
 pub const REFINEMENT_FORMAT: u32 = 1;
 pub const REFINEMENT_HEADER_LEN: usize = 16;
 pub const REFINEMENT_PAYLOAD_LEN: usize = 1456;
@@ -900,6 +1073,47 @@ mod tests {
                 Some(refinement)
             );
         }
+        let keys = [
+            KeyTravel {
+                travel: 612,
+                peak: 640,
+                actuation: 650,
+                keymap_actuation: 571,
+                release: Release::At(434),
+                pressed: false,
+                overridden: true,
+            },
+            KeyTravel {
+                travel: 900,
+                peak: 1010,
+                actuation: 336,
+                keymap_actuation: 336,
+                release: Release::Sensitivity(254),
+                pressed: true,
+                overridden: false,
+            },
+        ];
+        let mut out = [0; 64];
+        let len = KeyTravelAnswer::encode(keys.into_iter(), &mut out).unwrap();
+        assert_eq!(len, KeyTravelAnswer::len(2));
+        let answer = KeyTravelAnswer::parse(&out[..len]).unwrap();
+        assert!(answer.keys().eq(keys));
+        assert!(KeyTravelAnswer::parse(&out[..len - 1]).is_none());
+        out[len - 1] |= 8;
+        assert!(KeyTravelAnswer::parse(&out[..len]).is_none());
+        assert_eq!(
+            KeyTravelAnswer::encode(keys.into_iter(), &mut out[..12]),
+            None
+        );
+        let moved = ActuationOverride {
+            key: 55,
+            to: OverrideDepth::new(400),
+        };
+        assert_eq!(ActuationOverride::parse(&moved.encode()), Some(moved));
+        let back = ActuationOverride { key: 55, to: None };
+        assert_eq!(ActuationOverride::parse(&back.encode()), Some(back));
+        assert_eq!(ActuationOverride::parse(&[55, 199, 0]), None);
+        assert_eq!(ActuationOverride::parse(&[55, 200]), None);
         assert_eq!(u32_argument(&[1, 0, 0, 0, 9]), Some(1));
         assert_eq!(u32_argument(&[1, 0]), None);
     }

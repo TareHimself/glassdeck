@@ -1,0 +1,51 @@
+<!-- @dsCard group="Actions" height=1000 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+body { margin: 0; background: var(--bg); }
+.sheet { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xl); padding: var(--space-lg); overflow-x: auto; }
+table { border-collapse: collapse; }
+caption { padding-bottom: var(--space-sm); text-align: left; font-size: var(--text-lg); font-weight: 600; }
+th { text-align: left; font-size: var(--text-sm); font-weight: 500; white-space: nowrap; }
+thead th { padding: 0 var(--space-lg) var(--space-sm) 0; color: var(--muted); }
+tbody th { min-width: 150px; padding-right: var(--space-xl); }
+td { padding: var(--space-sm) var(--space-lg) var(--space-sm) 0; }
+code { display: block; color: var(--muted); font: var(--text-xs) / 1.45 var(--mono); }
+</style>
+</head>
+<body>
+<div class="ui sheet">
+<table>
+<caption>Variants</caption>
+<thead><tr><th></th><th scope="col">Default</th><th scope="col">Hover</th><th scope="col">Focus</th><th scope="col">Disabled</th></tr></thead>
+<tbody>
+  <tr><th scope="row">Primary<code>btn filled</code></th><td><button type="button" class="btn filled">Save</button></td><td><button type="button" class="btn filled" style="background: var(--accent-soft)">Save</button></td><td><button type="button" class="btn filled" style="outline: 2px solid var(--accent); outline-offset: 2px">Save</button></td><td><button type="button" class="btn filled" disabled>Save</button></td></tr>
+  <tr><th scope="row">Secondary<code>btn</code></th><td><button type="button" class="btn">Check</button></td><td><button type="button" class="btn" style="background: var(--raised)">Check</button></td><td><button type="button" class="btn" style="outline: 2px solid var(--accent); outline-offset: 2px">Check</button></td><td><button type="button" class="btn" disabled>Check</button></td></tr>
+  <tr><th scope="row">Quiet<code>btn quiet</code></th><td><button type="button" class="btn quiet">Cancel</button></td><td><button type="button" class="btn quiet" style="background: var(--raised)">Cancel</button></td><td><button type="button" class="btn quiet" style="outline: 2px solid var(--accent); outline-offset: 2px">Cancel</button></td><td><button type="button" class="btn quiet" disabled>Cancel</button></td></tr>
+  <tr><th scope="row">Danger<code>btn danger</code></th><td><button type="button" class="btn danger">Delete</button></td><td><button type="button" class="btn danger" style="background: var(--danger-bg)">Delete</button></td><td><button type="button" class="btn danger" style="outline: 2px solid var(--accent); outline-offset: 2px">Delete</button></td><td><button type="button" class="btn danger" disabled>Delete</button></td></tr>
+</tbody>
+</table>
+<table>
+<caption>Sizes</caption>
+<thead><tr><th></th><th scope="col">Primary</th><th scope="col">Secondary</th><th scope="col">Quiet</th><th scope="col">Danger</th></tr></thead>
+<tbody>
+  <tr><th scope="row">Default<code>btn</code></th><td><button type="button" class="btn filled">Save</button></td><td><button type="button" class="btn">Check</button></td><td><button type="button" class="btn quiet">Cancel</button></td><td><button type="button" class="btn danger">Delete</button></td></tr>
+  <tr><th scope="row">Compact<code>btn compact</code></th><td><button type="button" class="btn filled compact">Save</button></td><td><button type="button" class="btn compact">Check</button></td><td><button type="button" class="btn quiet compact">Cancel</button></td><td><button type="button" class="btn danger compact">Delete</button></td></tr>
+  <tr><th scope="row">Small<code>btn small</code></th><td><button type="button" class="btn filled small">Save</button></td><td><button type="button" class="btn small">Check</button></td><td><button type="button" class="btn quiet small">Cancel</button></td><td><button type="button" class="btn danger small">Delete</button></td></tr>
+</tbody>
+</table>
+<table>
+<caption>Status looks</caption>
+<tbody>
+  <tr><th scope="row">Saved<code>btn filled saved</code></th><td><button type="button" class="btn filled saved">Saved</button></td></tr>
+  <tr><th scope="row">Finished<code>btn done</code></th><td><button type="button" class="btn done" disabled>Keyboard up to date</button></td></tr>
+  <tr><th scope="row">Update waiting<code>btn attention</code></th><td><button type="button" class="btn attention">Update</button></td></tr>
+  <tr><th scope="row">Warning<code>btn warn-outline</code></th><td><button type="button" class="btn warn-outline">Keep anyway</button></td></tr>
+  <tr><th scope="row">Confirm delete<code>btn danger solid</code></th><td><button type="button" class="btn danger solid">Delete layer</button></td></tr>
+</tbody>
+</table>
+</div>
+</body>
+</html>

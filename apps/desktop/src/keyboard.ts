@@ -114,6 +114,8 @@ export function describeKeyboardError(error: KeyboardError | string): string {
       return "Installing from the app isn't ready yet";
     case "restore_not_ready":
       return "The backup checked out, but restoring isn't ready yet";
+    case "cant_move_actuation":
+      return `The key scanner's firmware (${error.firmware}) can't move actuation points.`;
     case "failed":
       return "Something went wrong. The app log has the details.";
   }
@@ -252,4 +254,11 @@ export async function importBackup(folder: boolean): Promise<string | null> {
   if (result.status === "error") return describeKeyboardError(result.error);
   await refreshBackups();
   return null;
+}
+
+/** Why the keyboard's logs can't be downloaded, or null when they can. They come over its computer's bridge, from Glassdeck. */
+export function keyboardLogsBlocked(keyboard: Keyboard | null): string | null {
+  if (keyboard?.software === "flux") return "Set up Glassdeck on the keyboard to download them";
+  if (keyboard?.software === "glassdeck" && keyboard.computer !== null) return null;
+  return "Connect the keyboard to download them";
 }

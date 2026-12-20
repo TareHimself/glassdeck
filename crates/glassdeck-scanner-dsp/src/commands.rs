@@ -5,8 +5,8 @@
 use glassdeck_scanner_proto::crash::RECORD_LEN;
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
-    Command, CommandCode, REFINEMENT_RECORD_LEN, RefinementRecord, RefinementState, Reply,
-    RuntimeState, u32_argument,
+    ActuationOverride, Command, CommandCode, KeyTravelAnswer, REFINEMENT_RECORD_LEN, RefinementRecord,
+    RefinementState, Reply, RuntimeState, u32_argument,
 };
 
 use crate::scanner::Runtime;
@@ -189,6 +189,20 @@ pub fn answer<const MAX: usize>(
             Answer::ack(RuntimeState::LEN)
         }
         Command::GetRuntimeState => Answer::NAK,
+        Command::GetKeyTravel if payload.is_empty() => {
+            match KeyTravelAnswer::encode(rt.key_travel(), out) {
+                Some(len) => {
+                    rt.restart_travel_peaks();
+                    Answer::ack(len)
+                }
+                None => Answer::NAK,
+            }
+        }
+        Command::GetKeyTravel => Answer::NAK,
+        Command::SetKeyActuation => match ActuationOverride::parse(payload) {
+            Some(o) if rt.set_key_actuation(o.key as usize, o.to) => Answer::ack(0),
+            _ => Answer::NAK,
+        },
     }
 }
 
@@ -238,7 +252,7 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    #[derive(Default)]
+    #[derive(Clone, Debug, Default, PartialEq)]
     struct Flash {
         keymap: Option<Vec<u8>>,
         profiles: Option<Vec<u8>>,
@@ -392,6 +406,26 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn key_travel_without_a_frame_has_no_keys_and_takes_no_payload() {
+        let mut s = Scanner::new();
+        assert_eq!(s.request(Command::GetKeyTravel, &[]), ack(&[1, 0]));
+        assert_eq!(s.request(Command::GetKeyTravel, &[1]), nak());
+    }
+
+    #[test]
+    fn a_key_actuation_override_stays_in_ram() {
+        let mut s = Scanner::new();
+        let flash = s.flash.clone();
+        assert_eq!(s.request(Command::SetKeyActuation, &[55, 0x90, 0x01]), ack(&[]));
+        assert_eq!(s.rt.actuation_overrides[55].map(|d| d.get()), Some(400));
+        assert_eq!(s.request(Command::SetKeyActuation, &[55, 0, 0]), ack(&[]));
+        assert_eq!(s.rt.actuation_overrides[55], None);
+        assert_eq!(s.request(Command::SetKeyActuation, &[55, 100, 0]), nak());
+        assert_eq!(s.request(Command::SetKeyActuation, &[255, 0x90, 0x01]), nak());
+        assert_eq!(s.flash, flash);
     }
 
     #[test]

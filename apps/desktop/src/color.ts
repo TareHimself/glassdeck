@@ -6,7 +6,7 @@ const byte = (channel: number) =>
     .toString(16)
     .padStart(2, "0");
 
-/** `#rgb`, `#rrggbb` or `#rrggbbaa` as `#rrggbbaa`, as `options.luau` takes them; null if it's none of them. */
+/** `#rgb`, `#rrggbb` or `#rrggbbaa` as `#rrggbbaa`, as `config.luau` takes them; null if it's none of them. */
 export function parseColor(text: string): string | null {
   const digits = /^#([0-9a-f]+)$/i.exec(text)?.[1]?.toLowerCase();
   switch (digits?.length) {
