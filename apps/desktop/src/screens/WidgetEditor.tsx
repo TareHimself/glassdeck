@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { commands, events, PANEL_SIZE, type Dims, type PreviewRun, type Sizing, type Value, type WidgetCheck } from "../bindings";
+import { commands, events, PANEL_SIZE, type Dims, type PreviewRun, type Sizing, type Value } from "../bindings";
 import { nextPreviewRun } from "../previews";
 import { Button, Card, classes } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
@@ -9,9 +9,9 @@ import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { IncompatibleNote } from "../components/Incompatible";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
+import { SourcePanel, useDebugLog, useSavedRunErrors } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
-import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
+import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, luauStatus, CONFIG_SCRIPT } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { useChooseSecret } from "../secrets";
 import { ResourceGallery } from "../components/ResourceGallery";
@@ -20,7 +20,6 @@ import pageStyles from "../components/Page.module.css";
 
 const LIBRARY = { to: "/widgets", label: "Widgets" };
 const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
-const CONFIG_SCRIPT = "config.luau";
 const RESOURCES_TAB = "Resources";
 const PREVIEW_ROOM = { w: 300, h: 200 };
 
@@ -41,20 +40,6 @@ function sizesOf(sizing: Sizing): { name: string; dims: Dims }[] {
         { name: "Default", dims: sizing.size },
         { name: "Max", dims: PANEL_SIZE },
       ];
-  }
-}
-
-function checkLine(check: Check<WidgetCheck>): string {
-  switch (check.state) {
-    case "checking":
-      return "luau-check: checking…";
-    case "unavailable":
-      return `luau-check didn't run: ${check.reason}`;
-    case "done": {
-      const { problems, checked } = check.result;
-      if (problems.length > 0) return `luau-check: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}`;
-      return `luau-check: no problems in ${checked} ${checked === 1 ? "file" : "files"}`;
-    }
   }
 }
 
@@ -160,7 +145,6 @@ export function WidgetEditor() {
 
   const { summary: widget } = loaded;
   const scale = size ? Math.min(1, PREVIEW_ROOM.w / size.w, PREVIEW_ROOM.h / size.h) : 1;
-  const tone: StatusTone = check.state === "done" ? (check.result.problems.length > 0 ? "problem" : "ok") : check.state === "unavailable" ? "problem" : undefined;
 
   return (
     <div className={pageStyles.page}>
@@ -190,7 +174,7 @@ export function WidgetEditor() {
           onTab={setTab}
           files={files}
           onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
-          status={{ tone, line: checkLine(check), details: check.state === "done" ? check.result.problems : [] }}
+          status={luauStatus(check)}
           log={log.lines}
           onClearLog={log.clear}
           language={{ packageId: id, definitions }}

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { commands, type LibraryError, type OptionsPanel, type SourceEdit, type SourceFile } from "./bindings";
+import { commands, type LibraryError, type OptionsPanel, type SourceEdit, type SourceFile, type WidgetCheck } from "./bindings";
 import { checkLibrary } from "./applying";
 import { askLater } from "./askLater";
-import { useSaveShortcut } from "./components/SourcePanel";
+import { useSaveShortcut, type StatusTone } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { describeLibraryError, type Answer } from "./library";
 import { useSecrets } from "./secrets";
@@ -14,6 +14,8 @@ export const EDIT_SETTLE_MS = 400;
 export type Files = Record<string, string>;
 
 export type Loaded<S> = { state: "loading" } | { state: "ready"; summary: S; savedFiles: Files } | { state: "failed"; error: LibraryError };
+
+export const CONFIG_SCRIPT = "config.luau";
 
 export type Check<C> = { state: "checking" } | { state: "done"; result: C } | { state: "unavailable"; reason: string };
 
@@ -124,6 +126,21 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   };
 
   return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, save, pack };
+}
+
+/** What a source panel's status line says about a package's Luau check. */
+export function luauStatus(check: Check<WidgetCheck>): { tone: StatusTone; line: string; details: string[] } {
+  switch (check.state) {
+    case "checking":
+      return { tone: undefined, line: "luau-check: checking…", details: [] };
+    case "unavailable":
+      return { tone: "problem", line: `luau-check didn't run: ${check.reason}`, details: [] };
+    case "done": {
+      const { problems, checked } = check.result;
+      if (problems.length > 0) return { tone: "problem", line: `luau-check: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}`, details: problems };
+      return { tone: "ok", line: `luau-check: no problems in ${checked} ${checked === 1 ? "file" : "files"}`, details: [] };
+    }
+  }
 }
 
 /** The panel package `id`'s `config.luau` makes with `chosen`, made again a moment after the script is edited. */

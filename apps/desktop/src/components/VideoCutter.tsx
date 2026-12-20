@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { clock } from "../clock";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { askLater } from "../askLater";
 import { commands, type VideoFacts } from "../bindings";
@@ -16,11 +17,6 @@ const TRIM_STEP = 0.1;
 const MIN_LOOP = 1;
 /** Seeking to the loop's very end shows a frame past it in some files, so its frame is shown this much before. */
 const END_FRAME_LEAD = 0.05;
-
-function clock(seconds: number): string {
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
 
 /** Where the panel-shaped crop sits in the frame, as percentages of it. */
 function cropBox(aspect: number, crop: number) {

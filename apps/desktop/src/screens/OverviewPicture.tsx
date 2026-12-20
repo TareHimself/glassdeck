@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
+import { usePanelLayout } from "../panelLayout";
 import {
   BUILT_IN_BACKGROUND,
   commands,
@@ -149,10 +150,7 @@ function useLibrary() {
 /** Everything the Overview's tabs draw the keyboard from. */
 export function useOverviewPicture(draft: Theme | null) {
   const library = useLibrary();
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
+  const layout = usePanelLayout();
 
   const streams = useGlassdeckd((s) => s.streams);
   const streamStatus = useGlassdeckd((s) => (s.connection.state === "connected" ? s.connection.status.stream : null));

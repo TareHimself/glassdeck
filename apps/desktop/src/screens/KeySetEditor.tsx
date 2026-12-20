@@ -1,16 +1,16 @@
 import { forgetFaces, panelKeySize } from "../keyLayers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey, type WidgetCheck } from "../bindings";
+import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey } from "../bindings";
 import { AddButton } from "../components/AddButton";
 import { ClearTint, KeyRow, KeySetKeyFace, LookPicker, PressStage, keySetClass, lookName } from "../components/KeySetParts";
 import { Button, Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMediaQuery } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
+import { SourcePanel, useDebugLog } from "../components/SourcePanel";
 import { keyLines, type LineRange } from "../keyLines";
 import { describeLibraryError } from "../library";
-import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
+import { openedAs, useSourceEditor, luauStatus } from "../sourceEditor";
 import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
 
 const LIBRARY = { to: "/key-sets", label: "Key sets" };
@@ -27,20 +27,6 @@ type KeyKind = "scripted" | "designed";
 type Picked = { kind: KeyKind; id: string };
 /** A scripted key's look as the saved set draws it, up and pressed */
 type Drawn = { up: string; down: string | null };
-
-function checkLine(check: Check<WidgetCheck>): string {
-  switch (check.state) {
-    case "checking":
-      return "luau-check: checking…";
-    case "unavailable":
-      return `luau-check didn't run: ${check.reason}`;
-    case "done": {
-      const { problems, checked } = check.result;
-      if (problems.length > 0) return `luau-check: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}`;
-      return `luau-check: no problems in ${checked} ${checked === 1 ? "file" : "files"}`;
-    }
-  }
-}
 
 /** What `ui:image` and `ui:sprite` can draw: a keyboard PNG, SVG or sprite. */
 const isLook = (file: ResourceFile) => file.half === "keyboard" && (file.sprite?.state === "ready" || /\.(svg|png)$/i.test(file.path));
@@ -170,7 +156,6 @@ export function KeySetEditor() {
     );
 
   const keySet = loaded.summary;
-  const tone: StatusTone = check.state === "done" ? (check.result.problems.length > 0 ? "problem" : "ok") : check.state === "unavailable" ? "problem" : undefined;
   const takenIds = [...scripted.map((k) => k.id), ...designed.map((k) => k.id)];
   const designedKey = picked?.kind === "designed" ? designed.find((k) => k.id === picked.id) : undefined;
   const scriptedKey = picked?.kind === "scripted" ? scripted.find((k) => k.id === picked.id) : undefined;
@@ -314,7 +299,7 @@ export function KeySetEditor() {
               onTab={setTab}
               files={files}
               onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
-              status={{ tone, line: checkLine(check), details: check.state === "done" ? check.result.problems : [] }}
+              status={luauStatus(check)}
               log={log.lines}
               onClearLog={log.clear}
               language={{ packageId: id, definitions }}

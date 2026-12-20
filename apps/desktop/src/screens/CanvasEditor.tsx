@@ -1,7 +1,8 @@
 import { useApplyTheme } from "../applying";
+import { usePanelLayout } from "../panelLayout";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { commands, PANEL_SIZE, type CanvasCheck, type InputReading, type PanelLayout, type PanelRect, type Value } from "../bindings";
+import { commands, PANEL_SIZE, type CanvasCheck, type InputReading, type PanelRect, type Value } from "../bindings";
 import { useLiveCanvas } from "../previews";
 import { Button, Card, Inline, Stack, Text } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
@@ -12,7 +13,7 @@ import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
-import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
+import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check, CONFIG_SCRIPT } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { useChooseSecret } from "../secrets";
 import { CardSideNote, editorClass } from "../components/EditorParts";
@@ -22,7 +23,6 @@ import { LiveInputs } from "../components/LiveInputs";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 const FILES = ["canvas.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
-const CONFIG_SCRIPT = "config.luau";
 /** How long the button says the preview was set */
 const PREVIEW_SET_SHOWN_MS = 1500;
 
@@ -80,7 +80,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const [playing, setPlaying] = useState(true);
   const [showKeys, setShowKeys] = useState(true);
   const [showArea, setShowArea] = useState(false);
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
+  const layout = usePanelLayout();
   const [chosen, setChosen] = useState<Chosen>({});
   const log = useDebugLog();
   const runLog = useSavedRunErrors(log.add);
@@ -99,9 +99,6 @@ export function CanvasEditor({ id }: { id: string }) {
   const panel = useOptionsPanel(id, files[CONFIG_SCRIPT], chosen);
   const started = useRef(false);
 
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
 
   const [previewSet, setPreviewSet] = useState(false);
   useEffect(() => {

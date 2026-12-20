@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { clock } from "../clock";
 import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type LibraryError, type NewContent, type VideoFacts } from "../bindings";
 import type { DroppedFile } from "../fileDrop";
@@ -246,9 +247,4 @@ function reencodes(facts: VideoFacts, cut: Cut): boolean {
 /** A file's name without its folder or extension, as a starting title. */
 function fileTitle(path: string): string {
   return path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
-}
-
-function clock(seconds: number): string {
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }

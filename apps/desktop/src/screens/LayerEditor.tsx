@@ -1,7 +1,8 @@
 import { DndContext, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core";
+import { usePanelLayout } from "../panelLayout";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { commands, type KeySetOptions, type KeySetSummary, type Layer, type LibraryError, type OptionsPanel, type PanelLayout, type Placed, type Value } from "../bindings";
+import { commands, type KeySetOptions, type KeySetSummary, type Layer, type LibraryError, type OptionsPanel, type Placed, type Value } from "../bindings";
 import { OptionControls, type OptionsLayout } from "../components/OptionControls";
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
@@ -85,7 +86,7 @@ export function LayerEditor() {
   const [handed] = useState(() => layerDraftOf(location.state));
   const sets = itemsOf(useKeySets());
   const faceOf = useFaces(sets);
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
+  const layout = usePanelLayout();
   const [loaded, setLoaded] = useState<Loaded>(id ? { state: "loading" } : { state: "ready" });
   const [layer, setLayer] = useState<Layer>(handed?.layer ?? EMPTY_LAYER);
   const [saved, setSaved] = useState<string | null>(null);
@@ -99,9 +100,6 @@ export function LayerEditor() {
   const pickedName = layout && slot !== null ? (layout.slots[slot] ?? null) : null;
   const options = useLayerOptions(layer, pickedName ? layer.slots[pickedName] : undefined);
 
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
 
   useEffect(() => {
     if (!id) return;

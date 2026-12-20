@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
-import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
+import { commands, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
 import { describeLibraryError } from "../library";
-import { useChooseSecret, useSecrets } from "../secrets";
+import { useChooseSecret } from "../secrets";
 import { OptionControls } from "../components/OptionControls";
 import { Button, ButtonLink, Card, Inline, Text, Title } from "../ui";
 import { editorClass } from "../components/EditorParts";
+import { CONFIG_SCRIPT, useOptionsPanel } from "../sourceEditor";
 
-const CONFIG_SCRIPT = "config.luau";
 
 /** The selected widget's `config.luau`, read once per widget. */
 function useOptionsSource(id: string): { state: "loading" } | { state: "ready"; source: string } | { state: "failed"; reason: string } {
@@ -29,21 +29,14 @@ function useOptionsSource(id: string): { state: "loading" } | { state: "ready"; 
 
 function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, Value>; onChange: (chosen: Record<string, Value>) => void }) {
   const source = useOptionsSource(id);
-  const [panel, setPanel] = useState<OptionsPanel | null>(null);
-  const chosenKey = JSON.stringify(chosen);
-  const secretsChosen = useSecrets((s) => s.chosen);
-  const secret = useChooseSecret(id);
-  useEffect(() => {
-    if (source.state !== "ready") return;
-    let current = true;
-    void commands.widgetOptions(id, source.source, chosen).then((p) => current && setPanel(p));
-    return () => {
-      current = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, chosenKey, secretsChosen]);
-
   if (source.state === "failed") return <Text className={editorClass.failed}>{source.reason}</Text>;
+  if (source.state !== "ready") return null;
+  return <ReadOptions id={id} source={source.source} chosen={chosen} onChange={onChange} />;
+}
+
+function ReadOptions({ id, source, chosen, onChange }: { id: string; source: string; chosen: Record<string, Value>; onChange: (chosen: Record<string, Value>) => void }) {
+  const panel = useOptionsPanel(id, source, chosen);
+  const secret = useChooseSecret(id);
   if (!panel) return null;
   if (panel.state === "failed") return <Text className={editorClass.failed}>{panel.reason}</Text>;
   if (panel.items.length === 0) return <NoOptions />;

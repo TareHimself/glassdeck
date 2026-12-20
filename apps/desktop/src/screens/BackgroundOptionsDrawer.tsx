@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { CloseBox } from "../components/AddButton";
-import { commands, type BackgroundSummary, type OptionsPanel, type Value } from "../bindings";
+import { commands, type BackgroundSummary, type Value } from "../bindings";
 import { Button, Inline, Stack, Surface, Text } from "../ui";
 import { BackgroundThumb, thumbClass } from "../components/Thumbs";
 import { OptionControls, type Chosen } from "../components/OptionControls";
-import { useChooseSecret, useSecrets } from "../secrets";
+import { useChooseSecret } from "../secrets";
+import { CONFIG_SCRIPT, useOptionsPanel } from "../sourceEditor";
 
-const CONFIG_SCRIPT = "config.luau";
 
 /** The canvas background's `config.luau`, or null when it has none (or isn't a canvas). */
 export function useBackgroundOptionsSource(background: Pick<BackgroundSummary, "id" | "kind">): string | null {
@@ -44,18 +44,8 @@ export function BackgroundOptionsDrawer({
   onChange: (chosen: Chosen) => void;
   onClose: () => void;
 }) {
-  const [panel, setPanel] = useState<OptionsPanel | null>(null);
-  const chosenKey = JSON.stringify(chosen);
-  const secretsChosen = useSecrets((s) => s.chosen);
+  const panel = useOptionsPanel(background.id, source, chosen);
   const secret = useChooseSecret(background.id);
-  useEffect(() => {
-    let current = true;
-    void commands.widgetOptions(background.id, source, chosen).then((p) => current && setPanel(p));
-    return () => {
-      current = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, chosenKey, secretsChosen]);
 
   return (
     <Surface as="section" aria-label={`${background.title} options`} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>

@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { usePanelLayout } from "../panelLayout";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { commands, type KeySetSummary, type LayerItem, type LibraryError, type PanelLayout } from "../bindings";
 import { setDraft, useSeededDraft } from "../draft";
@@ -76,14 +77,6 @@ function LayerGrid({ children }: { children: ReactNode }) {
   return (
     <CardGrid>{children}</CardGrid>
   );
-}
-
-function usePanelLayout(): PanelLayout | null {
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
-  return layout;
 }
 
 function useLayerSearch(layers: LayerItem[]) {
