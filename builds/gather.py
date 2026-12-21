@@ -5,12 +5,15 @@ Build first, as builds.yml does.
     python builds/gather.py desktop --label main.abc1234
     python builds/gather.py packages target/builds/glassdeck-desktop-<version>+main.abc1234 target/builds/glassdeck-keyboard-<id>
     python builds/gather.py scanner --label main.abc1234
+    python builds/gather.py installer target/builds/glassdeck-desktop-<version>+main.abc1234
 
 `packages` is its own step so CI can build the desktop without waiting for the keyboard.
+`installer` makes target/builds/<name>-setup.exe, which installs exactly the files in that folder.
 """
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -21,6 +24,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 NATIVE = REPO / "target" / "native"
 PACKAGES = REPO / "target" / "packages"
+DESKTOP = REPO / "apps" / "desktop"
+APP = "glassdeck-desktop.exe"
 
 
 @dataclass(frozen=True)
@@ -74,8 +79,8 @@ def gather(artifact: str, build: Build) -> None:
 
 
 def carry_packages(desktop_build: Path, keyboard_build: Path) -> None:
-    if not (desktop_build / "glassdeck-desktop.exe").is_file():
-        raise Missing(f"{desktop_build} has no glassdeck-desktop.exe: gather the desktop build first")
+    if not (desktop_build / APP).is_file():
+        raise Missing(f"{desktop_build} has no {APP}: gather the desktop build first")
     ipks = sorted(keyboard_build.glob("*.ipk"))
     if not ipks:
         raise Missing(f"{keyboard_build} has no .ipk: gather the keyboard build first")
@@ -89,6 +94,35 @@ def carry_packages(desktop_build: Path, keyboard_build: Path) -> None:
         shutil.copy2(file, packages / file.name)
 
 
+def installer(desktop_build: Path) -> Path:
+    if not (desktop_build / APP).is_file():
+        raise Missing(f"{desktop_build} has no {APP}: gather the desktop build first")
+    if not (desktop_build / "packages").is_dir():
+        raise Missing(f"{desktop_build} has no packages/: put the keyboard build in it first")
+    # Tauri takes the app from the target folder and stamps it, so it gets its own copy.
+    target = REPO / "target" / "installer"
+    shutil.rmtree(target, ignore_errors=True)
+    (target / "release").mkdir(parents=True)
+    shutil.copy2(desktop_build / APP, target / "release" / APP)
+    beside = {str(file.resolve()): file.relative_to(desktop_build).as_posix() for file in sorted(desktop_build.rglob("*")) if file.is_file() and file.name != APP}
+    config = target / "tauri.json"
+    config.write_text(json.dumps({"bundle": {"resources": beside}}), "utf-8")
+    pnpm = shutil.which("pnpm")
+    if pnpm is None:
+        raise Missing("pnpm isn't installed")
+    subprocess.run(
+        [pnpm, "tauri", "bundle", "--bundles", "nsis", "--config", str(config)],
+        cwd=DESKTOP,
+        env={**os.environ, "CARGO_TARGET_DIR": str(target)},
+        check=True,
+        stdout=sys.stderr,
+    )
+    [made] = (target / "release" / "bundle" / "nsis").glob("*-setup.exe")
+    out = REPO / "target" / "builds" / f"{desktop_build.resolve().name}-setup.exe"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    return Path(shutil.move(made, out))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Gather one build's files for upload")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -99,11 +133,16 @@ def main() -> None:
     carry = commands.add_parser("packages", help="put a gathered keyboard build in a gathered desktop build's packages/")
     carry.add_argument("desktop_build", type=Path)
     carry.add_argument("keyboard_build", type=Path)
+    install = commands.add_parser("installer", help="make the Windows installer from a gathered desktop build that has its packages/")
+    install.add_argument("desktop_build", type=Path)
     arguments = parser.parse_args()
     try:
         match arguments.command:
             case "packages":
                 carry_packages(arguments.desktop_build, arguments.keyboard_build)
+                return
+            case "installer":
+                print(installer(arguments.desktop_build).name)
                 return
             case "desktop":
                 build = desktop(arguments.label)

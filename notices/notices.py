@@ -94,6 +94,8 @@ ARTIFACTS = {
 }
 
 VENDORED = {
+    "apps/desktop/src-tauri/windows/LICENSE.nsis": "NSIS",
+    "apps/desktop/src-tauri/windows/LICENSE.nsis-tauri-utils": "nsis-tauri-utils",
     "crates/glassdeck-astc/LICENSE.astcenc": "astcenc",
     "crates/glassdeck-layout/LICENSE.keyglass": "Keyglass",
     "crates/glassdeck-scanner-dsp/LICENSE.keyglass": "Keyglass",

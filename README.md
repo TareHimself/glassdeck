@@ -60,14 +60,20 @@ The [docs site](https://tarehimself.github.io/glassdeck/) shows how to write you
 
 There's no release yet. Every push to this repo builds Glassdeck, and each run of the [builds workflow](https://github.com/TareHimself/glassdeck/actions/workflows/builds.yml) keeps its downloads for 7 days. You need a Windows PC, a Flux keyboard and a GitHub account.
 
-1. Open the newest run on `main` and download `glassdeck-desktop`. It has the app, glassdeckd and the `glassdeck` CLI, and in `packages` the keyboard build from the same commit.
-2. Unzip it and start `glassdeck-desktop.exe`. The app starts glassdeckd for you.
-3. Before you change anything, back up the keyboard from the app's Keyboard page. The page takes you through installing the driver the key scanner needs.
-4. The app's Install Glassdeck button doesn't work yet, so install from a terminal in the unzipped folder, then restart the keyboard.
+1. Open the newest run on `main` and download the file ending in `-setup.exe`.
+2. Run it. It installs the app, glassdeckd, the `glassdeck` CLI and the keyboard build from the same commit, for your Windows account only, so it doesn't ask for admin rights. The installer isn't signed yet, so Windows may warn you about it.
+3. Open Glassdeck from the Start menu. The app starts glassdeckd for you.
+4. Before you change anything, back up the keyboard from the app's Keyboard page. The page takes you through installing the driver the key scanner needs.
+5. The app's Install Glassdeck button doesn't work yet, so install from PowerShell, then restart the keyboard.
 
    ```powershell
+   cd "$env:LOCALAPPDATA\Glassdeck"
    .\glassdeck.exe keyboard install packages\glassdeck-bootstrap.ipk
    ```
+
+To update, run a newer installer. It closes Glassdeck first. Uninstalling Glassdeck from Windows Settings leaves your library and keyboard backups in `%APPDATA%\Glassdeck`.
+
+If you'd rather not install it, the same run has the same files as a zip, `glassdeck-desktop`.
 
 To build Glassdeck yourself, see [Development](#development).
 
@@ -151,7 +157,7 @@ Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ig
 | `device/` | The keyboard's hardware and safety rules, its build scripts and `.ipk` packaging |
 | `firmware/` | The key scanner's firmware, its own Cargo workspace |
 | `notices/` | Each build's third-party notices, and the check that keeps their licences to an accepted list |
-| `builds/` | Puts each CI build's files together for download |
+| `builds/` | Puts each CI build's files together for download, and makes the Windows installer |
 | `content/` | Sample widgets, canvases and key effects, and a theme that uses them |
 
 ## License
@@ -166,6 +172,7 @@ Glassdeck is under the [MIT License](LICENSE). Code and files from other project
 | Linux and Arm kernel headers: definitions in Murrine and the receiver | In the comments beside them |
 | PCG3D: the canvases' random values | [LICENSE.pcg3d](crates/glassdeck-slang/slang/LICENSE.pcg3d) |
 | littlefs: the key scanner's file system | [LICENSE.md](firmware/littlefs/LICENSE.md) |
+| NSIS and Tauri's plugin for it: the Windows installer | [LICENSE.nsis](apps/desktop/src-tauri/windows/LICENSE.nsis) and [LICENSE.nsis-tauri-utils](apps/desktop/src-tauri/windows/LICENSE.nsis-tauri-utils) |
 | Noto Sans JP: the widgets' built-in font | [OFL.txt](crates/glassdeck-widget/fonts/OFL.txt) |
 
 Libraries downloaded by the builds have their own licenses too. [notices](notices/README.md) lists them for each build.
