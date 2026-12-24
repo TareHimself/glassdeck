@@ -193,7 +193,7 @@ fn run() -> Result<()> {
     }
     let start = last_starts.start();
     let effects = Arc::new(KeyEffectSlot::start_saved(
-        key_effect::Config {
+        key_effect::Parts {
             registrar: compositor.effects_registrar(),
             feed: Arc::clone(&effect_feed),
             packages: cli.packages.clone(),
@@ -252,7 +252,7 @@ fn run() -> Result<()> {
     let uploads = Arc::new(UploadProgress::new(compositor.doorbell()));
     let (on_screen, screen_owners) = mpsc::channel();
     let director = Director::start(
-        director::Config {
+        director::Parts {
             packages: cli.packages,
             state: cli.state,
             blocked: Arc::clone(&blocked),

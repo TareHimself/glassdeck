@@ -52,8 +52,8 @@ pub fn keyboard_is_there(link: &KeyboardLink) -> bool {
     matches!(link, KeyboardLink::Connected)
 }
 
-/// What the module host starts with.
-pub struct Config {
+/// The parts of glassdeckd the module host works with.
+pub struct Parts {
     pub packages: PathBuf,
     /// Where each package's `store` is kept
     pub stores: PathBuf,
@@ -64,8 +64,8 @@ pub struct Config {
 }
 
 /// `commands` is the sender of `inbox`, for `net` answers to wake the loop.
-pub fn start(config: Config, commands: Sender<HostCommand>, inbox: Receiver<HostCommand>) -> Result<()> {
-    let Config { packages, stores, theme, uplink, blocked, media } = config;
+pub fn start(parts: Parts, commands: Sender<HostCommand>, inbox: Receiver<HostCommand>) -> Result<()> {
+    let Parts { packages, stores, theme, uplink, blocked, media } = parts;
     let wake: Wake = Arc::new(move || drop(commands.send(HostCommand::Answered)));
     thread::Builder::new()
         .name("module host".into())

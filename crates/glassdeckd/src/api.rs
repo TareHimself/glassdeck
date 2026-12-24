@@ -623,7 +623,7 @@ mod tests {
         let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
         let (events, inbox) = mpsc::channel();
         let (feeds, attachments) = (Feeds::new(String::new()), Attachments::new(String::new(), mpsc::channel().0));
-        let config = runner::Config {
+        let parts = runner::Parts {
             uplink: Arc::clone(&uplink),
             token: String::new(),
             status: Arc::new(StatusBoard::new(|_| {})),
@@ -631,7 +631,7 @@ mod tests {
             attachments: Arc::clone(&attachments),
             canvas_frames: Arc::default(),
         };
-        let runner = Runner::start(config, events, inbox).unwrap();
+        let runner = Runner::start(parts, events, inbox).unwrap();
         let (module_host, commands) = mpsc::channel();
         let api = Api {
             token: String::new(),

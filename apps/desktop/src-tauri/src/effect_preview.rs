@@ -279,8 +279,56 @@ struct Running {
     /// The effect's host.luau, run as glassdeckd runs it; `None` without one, or once it stops
     host: Option<HostSide>,
     presses: Presses,
+    /// When the next frame is
+    due: Instant,
     /// A frame has gone out since the last `Cleared`
     shown: bool,
+}
+
+impl Running {
+    fn new(run: PreviewRun, effect: PreviewEffect, host: Option<HostSide>) -> Self {
+        let presses = Presses::new(effect.lifetime());
+        Self { run, effect, host, presses, due: Instant::now(), shown: false }
+    }
+
+    /// When one of its timers or a frame is due.
+    fn next_wake(&self) -> Option<Instant> {
+        let frame = (!self.presses.is_empty()).then_some(self.due);
+        let host_timer = self.host.as_ref().and_then(HostSide::next_timer);
+        [host_timer, self.effect.next_timer(), frame].into_iter().flatten().min()
+    }
+
+    /// Key `key` went down, `at` this place; its press is drawn at once.
+    fn press(&mut self, key: u16, at: PanelRect) -> Result<()> {
+        self.effect.deliver_key(key, true)?;
+        let now = Instant::now();
+        self.presses.down(key, at, now);
+        self.due = now;
+        Ok(())
+    }
+
+    fn release(&mut self, key: u16) -> Result<()> {
+        self.effect.deliver_key(key, false)?;
+        self.presses.up(key, Instant::now());
+        Ok(())
+    }
+
+    /// Runs what's due in its scripts, then draws a frame if it's time for one. Gives what changed.
+    fn step(&mut self, canvas: &mut Canvas, log: &dyn Fn(String)) -> Result<Option<EffectPreviewChange>> {
+        self.effect.run_due_timers(Instant::now())?;
+        step_host(&self.effect, &mut self.host, log)?;
+        let now = Instant::now();
+        if now < self.due {
+            return Ok(None);
+        }
+        self.due = (self.due + FRAME).max(now);
+        let picture = self.effect.frame(&mut self.presses, canvas, now)?;
+        let was_shown = std::mem::replace(&mut self.shown, picture.is_some());
+        Ok(match picture {
+            Some(picture) => Some(EffectPreviewChange::Frame { picture }),
+            None => was_shown.then_some(EffectPreviewChange::Cleared),
+        })
+    }
 }
 
 /// Makes the boards previews draw from: each in its own slot of a scratch folder, compiled when it's a
@@ -459,7 +507,7 @@ fn run(app: AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: Wa
     }
 }
 
-/// What the preview thread keeps from one command to the next.
+/// Starts and stops the one effect being previewed, and draws stills.
 struct PreviewThread {
     app: AppHandle,
     services: Services,
@@ -469,8 +517,6 @@ struct PreviewThread {
     canvas: Option<Canvas>,
     running: Option<Running>,
     shown: ShownRun,
-    /// When the next frame is
-    due: Instant,
 }
 
 impl PreviewThread {
@@ -485,17 +531,12 @@ impl PreviewThread {
             canvas: None,
             running: None,
             shown: ShownRun::default(),
-            due: Instant::now(),
         }
     }
 
     /// The next command, or a timeout when a timer or a frame is due first.
     fn next_command(&self, rx: &Receiver<Command>) -> Result<Command, RecvTimeoutError> {
-        let running = self.running.as_ref();
-        let frame = running.filter(|r| !r.presses.is_empty()).map(|_| self.due);
-        let host_timer = running.and_then(|r| r.host.as_ref()).and_then(HostSide::next_timer);
-        let effect_timer = running.and_then(|r| r.effect.next_timer());
-        match [host_timer, effect_timer, frame].into_iter().flatten().min() {
+        match self.running.as_ref().and_then(Running::next_wake) {
             Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
         }
@@ -514,8 +555,7 @@ impl PreviewThread {
                     emit(&self.app, run, EffectPreviewChange::Log { text: format!("{e:#}; host.luau didn't start") });
                     None
                 });
-                let presses = Presses::new(effect.lifetime());
-                self.running = Some(Running { run, effect, host: host.flatten(), presses, shown: false });
+                self.running = Some(Running::new(run, effect, host.flatten()));
             }
             Err(e) => emit(&self.app, run, EffectPreviewChange::Failed { error: failed(&e) }),
         }
@@ -523,22 +563,17 @@ impl PreviewThread {
     }
 
     fn press(&mut self, key: u16) {
-        let (Some(r), Some(at)) = (self.running.as_mut(), key_at(&self.layout, key)) else { return };
-        if let Err(e) = r.effect.deliver_key(key, true) {
-            self.fail(&e);
-            return;
+        let (Some(running), Some(at)) = (self.running.as_mut(), key_at(&self.layout, key)) else { return };
+        match running.press(key, at) {
+            Ok(()) => self.step(),
+            Err(e) => self.fail(&e),
         }
-        let now = Instant::now();
-        r.presses.down(key, at, now);
-        self.due = now;
-        self.step();
     }
 
     fn release(&mut self, key: u16) {
-        let Some(r) = self.running.as_mut() else { return };
-        match r.effect.deliver_key(key, false) {
-            Ok(()) => r.presses.up(key, Instant::now()),
-            Err(e) => self.fail(&e),
+        let Some(running) = self.running.as_mut() else { return };
+        if let Err(e) = running.release(key) {
+            self.fail(&e);
         }
     }
 
@@ -550,30 +585,13 @@ impl PreviewThread {
         drawn
     }
 
-    /// Runs what's due in the running effect's scripts, then draws a frame if it's time for one.
+    /// Moves the running effect on, and tells the app what changed.
     fn step(&mut self) {
-        let (Some(r), Some(canvas)) = (self.running.as_mut(), self.canvas.as_mut()) else { return };
-        let (app, run) = (&self.app, r.run);
+        let (Some(running), Some(canvas)) = (self.running.as_mut(), self.canvas.as_mut()) else { return };
+        let (app, run) = (&self.app, running.run);
         let log = |text| emit(app, run, EffectPreviewChange::Log { text });
-        let stepped = r.effect.run_due_timers(Instant::now()).and_then(|()| step_host(&r.effect, &mut r.host, &log));
-        if let Err(e) = stepped {
-            self.fail(&e);
-            return;
-        }
-        let now = Instant::now();
-        if now < self.due {
-            return;
-        }
-        self.due = (self.due + FRAME).max(now);
-        match r.effect.frame(&mut r.presses, canvas, now) {
-            Ok(Some(picture)) => {
-                r.shown = true;
-                emit(app, run, EffectPreviewChange::Frame { picture });
-            }
-            Ok(None) if r.shown => {
-                r.shown = false;
-                emit(app, run, EffectPreviewChange::Cleared);
-            }
+        match running.step(canvas, &log) {
+            Ok(Some(change)) => emit(app, run, change),
             Ok(None) => {}
             Err(e) => self.fail(&e),
         }

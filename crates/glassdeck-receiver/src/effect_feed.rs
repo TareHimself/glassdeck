@@ -14,6 +14,13 @@ pub enum EffectFrame {
     Off,
 }
 
+pub struct EffectTiming {
+    /// When the key press this picture is the first to show went down, in Unix microseconds
+    pub pressed_us: Option<u64>,
+    /// When the picture was handed over
+    pub handed_us: u64,
+}
+
 /// The newest frame wins; one that's replaced before the compose loop takes it is never shown.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard's renderers show key effects"))]
 pub struct EffectFeed {
@@ -49,16 +56,15 @@ impl EffectFeed {
         self.lock().pressed_us.get_or_insert(at_us);
     }
 
-    /// The newest frame, if there's one, with the time of the key press it's the first to show and when
-    /// it was handed over.
-    pub fn take(&self) -> Option<(EffectFrame, Option<u64>, u64)> {
+    /// The newest frame, if there's one.
+    pub fn take(&self) -> Option<(EffectFrame, EffectTiming)> {
         let mut slot = self.lock();
         let (frame, handed_us) = slot.frame.take()?;
         let pressed_us = match frame {
             EffectFrame::Show(_) => slot.pressed_us.take(),
             EffectFrame::Off => None,
         };
-        Some((frame, pressed_us, handed_us))
+        Some((frame, EffectTiming { pressed_us, handed_us }))
     }
 
     #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard's renderers show key effects"))]

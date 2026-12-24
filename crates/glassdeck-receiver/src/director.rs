@@ -107,8 +107,8 @@ impl Fed for Playing {
     }
 }
 
-/// What the director works with for as long as it runs.
-pub struct Config {
+/// The parts of the receiver the director works with.
+pub struct Parts {
     pub packages: PathBuf,
     /// Where the keyboard keeps its own state: the chosen background, here
     pub state: PathBuf,
@@ -121,7 +121,7 @@ pub struct Config {
 }
 
 pub struct Director {
-    config: Config,
+    parts: Parts,
     screen: Screen,
     /// What's on screen, or was last, which runs until what replaces it has a picture up, and what's
     /// starting to take its place
@@ -140,11 +140,11 @@ pub struct Director {
 
 impl Director {
     /// `on_screen` hears each feed whose first picture has gone up, replacing what was there.
-    pub fn start(config: Config, on_screen: Receiver<FeedId>, start: Start) -> Result<SharedDirector> {
-        fs::create_dir_all(&config.packages).with_context(|| format!("creating the packages folder {}", config.packages.display()))?;
-        fs::create_dir_all(&config.state).with_context(|| format!("creating the state folder {}", config.state.display()))?;
+    pub fn start(parts: Parts, on_screen: Receiver<FeedId>, start: Start) -> Result<SharedDirector> {
+        fs::create_dir_all(&parts.packages).with_context(|| format!("creating the packages folder {}", parts.packages.display()))?;
+        fs::create_dir_all(&parts.state).with_context(|| format!("creating the state folder {}", parts.state.display()))?;
         let remembered = match start {
-            Start::Remembered => read_recent(&config.state).unwrap_or_else(|e| {
+            Start::Remembered => read_recent(&parts.state).unwrap_or_else(|e| {
                 eprintln!("error: forgetting the remembered background: {e:#}");
                 None
             }),
@@ -153,7 +153,7 @@ impl Director {
         let (screen, effects) = Screen::at_boot(remembered);
         let (stopped, reports) = mpsc::channel::<Stopped>();
         let director = Arc::new(Mutex::new(Self {
-            config,
+            parts,
             screen,
             playing: Handover::default(),
             background_data: None,
@@ -205,8 +205,8 @@ impl Director {
             println!("Background selected: the built-in canvas");
             return self.handle(Event::BackgroundSelected(selection));
         };
-        let path = self.config.packages.join(chosen.name.file_name());
-        ensure!(path.is_file(), "{} is not in the packages folder {}", chosen.name, self.config.packages.display());
+        let path = self.parts.packages.join(chosen.name.file_name());
+        ensure!(path.is_file(), "{} is not in the packages folder {}", chosen.name, self.parts.packages.display());
         println!("Background selected: {selection}");
         self.background_data = None;
         self.background_states.clear();
@@ -303,7 +303,7 @@ impl Director {
     /// Stops a background whose package is blocked now. The built-in canvas shows instead.
     pub fn stop_blocked(&mut self) -> Result<()> {
         if let Some(HostScript { name, board, .. }) = &self.script
-            && let Some(error) = self.config.blocked.error(board)
+            && let Some(error) = self.parts.blocked.error(board)
         {
             eprintln!("error: the script of {name} is stopped, because it crashed: {error}");
             let owned_the_screen = matches!(&self.screen, Screen::Host { background, .. } if background == name);
@@ -331,7 +331,7 @@ impl Director {
     fn blocked_error(&self, playing: Option<&Playing>) -> Option<(FeedId, String)> {
         let playing = playing?;
         let Source::Background { board, .. } = &playing.source else { return None };
-        let error = self.config.blocked.error(board)?;
+        let error = self.parts.blocked.error(board)?;
         Some((playing.feed, format!("{} is stopped, because it crashed: {error}", playing.describe())))
     }
 
@@ -368,7 +368,7 @@ impl Director {
         let Some(HostScript { name, script, board, .. }) = self.script.take_if(|script| script.run == run) else { return Ok(()) };
         eprintln!("error: the script of {name} stopped: {error:#}");
         if let (Some(ScriptCrashed(crash)), Some(package)) = (error.downcast_ref(), board.unpromised()) {
-            self.config.blocked.crashed(&package, crash);
+            self.parts.blocked.crashed(&package, crash);
         }
         script.stop();
         match &self.screen {
@@ -383,7 +383,7 @@ impl Director {
             Source::Background { name, board, .. } => {
                 eprintln!("error: the local background stopped: {error:#}");
                 if let (Some(ScriptCrashed(crash)), Some(package)) = (error.downcast_ref(), board.unpromised()) {
-                    self.config.blocked.crashed(&package, crash);
+                    self.parts.blocked.crashed(&package, crash);
                 }
                 Some(name.clone())
             }
@@ -402,7 +402,7 @@ impl Director {
             // A stream or another choice owns the screen now.
             (Some(_), _) => Ok(()),
             (None, _) => {
-                self.config.mailboxes.stop_waiting();
+                self.parts.mailboxes.stop_waiting();
                 Ok(())
             }
         }
@@ -422,23 +422,23 @@ impl Director {
                 return Ok(());
             }
             if let Some(shown) = self.playing.shown().filter(|shown| shown.is_background(name)) {
-                self.config.mailboxes.expect(shown.feed);
+                self.parts.mailboxes.expect(shown.feed);
                 self.abandon();
                 return Ok(());
             }
         }
         self.abandon();
-        let path = self.config.packages.join(name.file_name());
+        let path = self.parts.packages.join(name.file_name());
         let board = Arc::new(Board::open(&path)?);
-        if let Some(error) = self.config.blocked.error(&board) {
+        if let Some(error) = self.parts.blocked.error(&board) {
             bail!("it isn't run, because it crashed before: {error}");
         }
-        let mailbox = self.config.mailboxes.open();
+        let mailbox = self.parts.mailboxes.open();
         let feed = mailbox.feed();
         let report = self.report_for(Stopper::Feed(feed));
-        self.config.mailboxes.expect(feed);
-        let background = LocalBackground::start(&path, Arc::clone(&board), self.config.registrar.clone(), mailbox, self.config.layout, report)?;
-        self.config.background_keys.follow(background.key_sink());
+        self.parts.mailboxes.expect(feed);
+        let background = LocalBackground::start(&path, Arc::clone(&board), self.parts.registrar.clone(), mailbox, self.parts.layout, report)?;
+        self.parts.background_keys.follow(background.key_sink());
         if let Some(payload) = &self.background_data
             && let Err(e) = background.deliver(payload)
         {
@@ -463,22 +463,22 @@ impl Director {
             return Ok(());
         }
         if let Some(shown) = self.playing.shown().filter(|shown| matches!(shown.source, Source::BuiltIn(_))) {
-            self.config.mailboxes.expect(shown.feed);
+            self.parts.mailboxes.expect(shown.feed);
             self.abandon();
             return Ok(());
         }
         self.abandon();
-        let mailbox = self.config.mailboxes.open();
+        let mailbox = self.parts.mailboxes.open();
         let feed = mailbox.feed();
         let report = self.report_for(Stopper::Feed(feed));
-        self.config.mailboxes.expect(feed);
-        match BuiltInCanvas::start(self.config.registrar.clone(), mailbox, self.config.layout, report) {
+        self.parts.mailboxes.expect(feed);
+        match BuiltInCanvas::start(self.parts.registrar.clone(), mailbox, self.parts.layout, report) {
             Ok(canvas) => {
                 self.follow(handover::Event::Expect(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }));
             }
             Err(e) => {
                 eprintln!("error: showing the built-in canvas: {e:#}");
-                self.config.mailboxes.stop_waiting();
+                self.parts.mailboxes.stop_waiting();
             }
         }
         Ok(())
@@ -487,17 +487,17 @@ impl Director {
     /// Runs the script of `name`, a canvas the host draws, in place of any other.
     fn start_script(&mut self, name: &BackgroundName) -> Result<()> {
         self.stop_script();
-        let path = self.config.packages.join(name.file_name());
+        let path = self.parts.packages.join(name.file_name());
         let board = Board::open(&path)?;
         ensure!(matches!(board.manifest().kind, glassdeck_package::Kind::Background(Content::Canvas(_))), "only a canvas can be drawn on the host");
-        if let Some(error) = self.config.blocked.error(&board) {
+        if let Some(error) = self.parts.blocked.error(&board) {
             bail!("it isn't run, because it crashed before: {error}");
         }
         self.script_runs += 1;
         let run = self.script_runs;
         let report = self.report_for(Stopper::Script(run));
-        let script = HostCanvasScript::start(&path, self.config.registrar.clone(), Arc::clone(&self.config.upstream), self.config.layout, report)?;
-        self.config.background_keys.follow(script.key_sink());
+        let script = HostCanvasScript::start(&path, self.parts.registrar.clone(), Arc::clone(&self.parts.upstream), self.parts.layout, report)?;
+        self.parts.background_keys.follow(script.key_sink());
         if let Some(payload) = &self.background_data
             && let Err(e) = script.deliver(payload)
         {
@@ -525,7 +525,7 @@ impl Director {
         if self.playing.incoming().is_some_and(|incoming| incoming.feed == feed) {
             return;
         }
-        self.config.mailboxes.expect(feed);
+        self.parts.mailboxes.expect(feed);
         self.follow(handover::Event::Expect(Playing { feed, started: Instant::now(), source: Source::Host(name) }));
     }
 
@@ -538,7 +538,7 @@ impl Director {
         let mut failed_start = None;
         for effect in effects {
             match effect {
-                Effect::Remember(selection) => write_recent(&self.config.state, &selection)?,
+                Effect::Remember(selection) => write_recent(&self.parts.state, &selection)?,
                 Effect::Start(background) => {
                     if let Err(e) = self.start_background(&background, Restart::IfNotRunning) {
                         failed_start = Some(e.context(format!("starting {background}")));

@@ -147,40 +147,35 @@ fn follow_focused_app(module_host: mpsc::Sender<HostCommand>) {
     }
 }
 
-/// Who hears what the Link says about the keyboard, and what the keyboard sends.
-struct KeyboardNews {
+/// The uplink, telling the rest of glassdeckd what it hears: `clients` and the runner of the connection,
+/// `sync` of each report of what the keyboard holds, and host scripts of what's theirs.
+fn new_uplink(
     runner: mpsc::Sender<RunnerEvent>,
     clients: broadcast::Sender<Event>,
-    /// Hears each report of what the keyboard holds
     sync: mpsc::Sender<()>,
     module_host: mpsc::Sender<HostCommand>,
     canvas_frames: Arc<CanvasFrames>,
-}
-
-impl KeyboardNews {
-    fn uplink(self) -> Uplink {
-        let Self { runner, clients, sync, module_host, canvas_frames } = self;
-        let (heard, blocked) = (module_host.clone(), module_host.clone());
-        Uplink::new(
-            move |connection| {
-                if connection == KeyboardLink::Connected {
-                    let _ = runner.send(RunnerEvent::LinkUp);
-                }
-                let _ = module_host.send(HostCommand::Keyboard(module_host::keyboard_is_there(&connection)));
-                let _ = clients.send(Event::Link { connection });
-            },
-            move || {
-                let _ = sync.send(());
-            },
-            move |from, sent| {
-                let _ = heard.send(HostCommand::Message(from, sent));
-            },
-            move |packages| {
-                let _ = blocked.send(HostCommand::Blocked(packages));
-            },
-            move |frame| canvas_frames.deliver(frame),
-        )
-    }
+) -> Uplink {
+    let (heard, blocked) = (module_host.clone(), module_host.clone());
+    Uplink::new(
+        move |connection| {
+            if connection == KeyboardLink::Connected {
+                let _ = runner.send(RunnerEvent::LinkUp);
+            }
+            let _ = module_host.send(HostCommand::Keyboard(module_host::keyboard_is_there(&connection)));
+            let _ = clients.send(Event::Link { connection });
+        },
+        move || {
+            let _ = sync.send(());
+        },
+        move |from, sent| {
+            let _ = heard.send(HostCommand::Message(from, sent));
+        },
+        move |packages| {
+            let _ = blocked.send(HostCommand::Blocked(packages));
+        },
+        move |frame| canvas_frames.deliver(frame),
+    )
 }
 
 /// Hands on the PC's regional settings and time, now and whenever they change.
@@ -213,8 +208,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let (module_host, module_host_inbox) = mpsc::channel();
     follow_focused_app(module_host.clone());
     let canvas_frames = Arc::new(CanvasFrames::default());
-    let news = KeyboardNews { runner: events.clone(), clients: published.clone(), sync: reported, module_host: module_host.clone(), canvas_frames: Arc::clone(&canvas_frames) };
-    let uplink = Arc::new(news.uplink());
+    let uplink = Arc::new(new_uplink(events.clone(), published.clone(), reported, module_host.clone(), Arc::clone(&canvas_frames)));
     let (tell_keyboard, tell_clients) = (Arc::clone(&uplink), published.clone());
     let blocked = Arc::new(BlockedPackages::open(paths.blocked.clone(), move |all| {
         tell_keyboard.set_blocked(all.iter().map(Blocked::to_wire).collect());
@@ -233,7 +227,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let serving = Arc::clone(&attachments);
     thread::Builder::new().name("attached streams".into()).spawn(move || serving.serve(stream_listener))?;
     let runner = Runner::start(
-        runner::Config {
+        runner::Parts {
             uplink: Arc::clone(&uplink),
             token: token.clone(),
             status,
@@ -252,7 +246,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held, &theme::load_layers(&paths.key_layers)?);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
     module_host::start(
-        module_host::Config {
+        module_host::Parts {
             packages: paths.active.clone(),
             stores: paths.stores.clone(),
             theme: running,
