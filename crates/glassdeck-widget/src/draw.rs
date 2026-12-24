@@ -9,12 +9,13 @@ use glassdeck_package::Resource;
 use glassdeck_luau::ResourceRef;
 use kurbo::{Affine, BezPath};
 use resvg::tiny_skia::{
-    self, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint as SkiaPaint, Pixmap, PixmapPaint, Point, RadialGradient,
+    self, FillRule, GradientStop, LineCap, LineJoin, Mask, LinearGradient, Paint as SkiaPaint, Pixmap, PixmapPaint, Point, RadialGradient,
     SpreadMode, Stroke, Transform,
 };
 
 use crate::path::{MAX_REACH, is_within_reach};
 use crate::sprite::Sheet;
+use crate::svg::Svg;
 use crate::text::{self, Fit, Scrolls};
 
 mod paths;
@@ -391,7 +392,6 @@ fn cpu_quality(filter: Filter) -> tiny_skia::FilterQuality {
 
 /// Draws `commands` into a transparent tile of `size`; anything outside it is clipped. Scrolling text
 /// is placed for `now`, keeping its place in `scrolls`.
-#[expect(clippy::too_many_lines)]
 pub fn render(
     commands: &[Command],
     size: (u32, u32),
@@ -423,25 +423,11 @@ pub fn render(
                     draw_shadow(&mut pixmap, shadow, *area, radius.clamp(0.0, area.w.min(area.h) / 2.0));
                 }
                 if let Some(path) = rounded_rect(*area, *radius) {
-                    if let Some(fill) = fill {
-                        pixmap.fill_path(&path, &fill.skia(*area), FillRule::Winding, Transform::identity(), None);
-                    }
-                    if let Some((color, width)) = stroke {
-                        let stroke = Stroke { width: *width, ..Stroke::default() };
-                        pixmap.stroke_path(&path, &color.paint(), &stroke, Transform::identity(), None);
-                    }
+                    let stroke = stroke.map(|(color, width)| (color, Stroke { width, ..Stroke::default() }));
+                    draw_outline(&mut pixmap, &path, *area, fill.as_ref(), stroke);
                 }
             }
-            Command::Bar { fraction, area, color } => {
-                let radius = area.h / 2.0;
-                if let Some(track) = rounded_rect(*area, radius) {
-                    pixmap.fill_path(&track, &color.with_alpha_scaled(64).paint(), FillRule::Winding, Transform::identity(), None);
-                }
-                let filled = Area { w: area.w * fraction.clamp(0.0, 1.0), ..*area };
-                if let Some(bar) = rounded_rect(filled, radius.min(filled.w / 2.0)) {
-                    pixmap.fill_path(&bar, &color.paint(), FillRule::Winding, Transform::identity(), None);
-                }
-            }
+            Command::Bar { fraction, area, color } => draw_bar(&mut pixmap, *fraction, *area, *color),
             Command::Graph { values, area, color, fill, min, max } => {
                 if let Some(fill) = fill
                     && let Some(under) = graph_area_path(values, *area, *min, *max)
@@ -458,24 +444,9 @@ pub fn render(
                 let mut layer = tinted_layer(&pixmap, *tint)?;
                 let target = layer.as_mut().unwrap_or(&mut pixmap);
                 match images.get(resource, read_resource)? {
-                    Some(Image::Raster(image)) => {
-                        let scale = Transform::from_row(area.w / image.width() as f32, 0.0, 0.0, area.h / image.height() as f32, area.x, area.y);
-                        let paint = PixmapPaint { quality: cpu_quality(*filter), ..PixmapPaint::default() };
-                        target.draw_pixmap(0, 0, image.as_ref(), &paint, scale, corners.as_ref());
-                    }
+                    Some(Image::Raster(image)) => draw_raster(target, image, *area, *filter, corners.as_ref()),
                     Some(Image::Astc { .. }) => bail!("{resource} is ASTC, which only the GPU draws"),
-                    Some(Image::Vector(svg)) => {
-                        let (width, height) = svg.size();
-                        let scale = Transform::from_row(area.w / width, 0.0, 0.0, area.h / height, area.x, area.y);
-                        match &corners {
-                            None => svg.draw(scale, target).with_context(|| format!("drawing {resource}"))?,
-                            Some(corners) => {
-                                let mut shape = Pixmap::new(target.width(), target.height()).context("allocating an image layer")?;
-                                svg.draw(scale, &mut shape).with_context(|| format!("drawing {resource}"))?;
-                                target.draw_pixmap(0, 0, shape.as_ref(), &PixmapPaint::default(), Transform::identity(), Some(corners));
-                            }
-                        }
-                    }
+                    Some(Image::Vector(svg)) => draw_svg(target, svg, *area, corners.as_ref()).with_context(|| format!("drawing {resource}"))?,
                     None => {}
                 }
                 draw_tinted(&mut pixmap, layer, *tint);
@@ -484,10 +455,7 @@ pub fn render(
                 if let Some(cell) = sheet_cell(images, sheet, *index, read_resource)? {
                     let corners = rounded_corners(&pixmap, *area, *radius);
                     let mut layer = tinted_layer(&pixmap, *tint)?;
-                    let target = layer.as_mut().unwrap_or(&mut pixmap);
-                    let scale = Transform::from_row(area.w / cell.width() as f32, 0.0, 0.0, area.h / cell.height() as f32, area.x, area.y);
-                    let paint = PixmapPaint { quality: cpu_quality(*filter), ..PixmapPaint::default() };
-                    target.draw_pixmap(0, 0, cell.as_ref(), &paint, scale, corners.as_ref());
+                    draw_raster(layer.as_mut().unwrap_or(&mut pixmap), &cell, *area, *filter, corners.as_ref());
                     draw_tinted(&mut pixmap, layer, *tint);
                 }
             }
@@ -507,18 +475,52 @@ pub fn render(
             }
             Command::Path { path, area, fill, stroke } => {
                 if let Some(placed) = skia_path(&path.placed(*area)?) {
-                    if let Some(fill) = fill {
-                        pixmap.fill_path(&placed, &fill.skia(*area), FillRule::Winding, Transform::identity(), None);
-                    }
-                    if let Some((color, width)) = stroke {
-                        let stroke = Stroke { width: *width, line_join: LineJoin::Round, line_cap: LineCap::Round, ..Stroke::default() };
-                        pixmap.stroke_path(&placed, &color.paint(), &stroke, Transform::identity(), None);
-                    }
+                    let stroke = stroke.map(|(color, width)| (color, Stroke { width, line_join: LineJoin::Round, line_cap: LineCap::Round, ..Stroke::default() }));
+                    draw_outline(&mut pixmap, &placed, *area, fill.as_ref(), stroke);
                 }
             }
         }
     }
     Ok(pixmap)
+}
+
+/// Fills `path`, a gradient spread over `area`, then strokes it.
+fn draw_outline(pixmap: &mut Pixmap, path: &tiny_skia::Path, area: Area, fill: Option<&Paint>, stroke: Option<(Color, Stroke)>) {
+    if let Some(fill) = fill {
+        pixmap.fill_path(path, &fill.skia(area), FillRule::Winding, Transform::identity(), None);
+    }
+    if let Some((color, stroke)) = stroke {
+        pixmap.stroke_path(path, &color.paint(), &stroke, Transform::identity(), None);
+    }
+}
+
+fn draw_bar(pixmap: &mut Pixmap, fraction: f32, area: Area, color: Color) {
+    let radius = area.h / 2.0;
+    if let Some(track) = rounded_rect(area, radius) {
+        pixmap.fill_path(&track, &color.with_alpha_scaled(64).paint(), FillRule::Winding, Transform::identity(), None);
+    }
+    let filled = Area { w: area.w * fraction.clamp(0.0, 1.0), ..area };
+    if let Some(bar) = rounded_rect(filled, radius.min(filled.w / 2.0)) {
+        pixmap.fill_path(&bar, &color.paint(), FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+/// `image` stretched over `area`, only inside `corners`.
+fn draw_raster(target: &mut Pixmap, image: &Pixmap, area: Area, filter: Filter, corners: Option<&Mask>) {
+    let scale = Transform::from_row(area.w / image.width() as f32, 0.0, 0.0, area.h / image.height() as f32, area.x, area.y);
+    let paint = PixmapPaint { quality: cpu_quality(filter), ..PixmapPaint::default() };
+    target.draw_pixmap(0, 0, image.as_ref(), &paint, scale, corners);
+}
+
+/// `svg` stretched over `area`, only inside `corners`.
+fn draw_svg(target: &mut Pixmap, svg: &Svg, area: Area, corners: Option<&Mask>) -> Result<()> {
+    let (width, height) = svg.size();
+    let scale = Transform::from_row(area.w / width, 0.0, 0.0, area.h / height, area.x, area.y);
+    let Some(corners) = corners else { return svg.draw(scale, target) };
+    let mut shape = Pixmap::new(target.width(), target.height()).context("allocating an image layer")?;
+    svg.draw(scale, &mut shape)?;
+    target.draw_pixmap(0, 0, shape.as_ref(), &PixmapPaint::default(), Transform::identity(), Some(corners));
+    Ok(())
 }
 
 /// A layer to draw a tinted image on first, or none when there's no tint.

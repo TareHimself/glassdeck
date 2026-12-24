@@ -36,6 +36,9 @@ DESCRIPTORS = CRATE / "src" / "v7.rs"
 READERS = CRATE / "tests" / "v7" / "readers.rs"
 
 KEYWORDS = {"type"}
+# clippy's limit is 100 lines a function, and rustfmt gives each value its own.
+LONG_ENUM = 95
+LONG_TABLE = '#[expect(clippy::too_many_lines, reason = "a table, with a line for each entry")]\n'
 DERIVES = "Clone, Copy, Debug, PartialEq"
 
 
@@ -479,7 +482,7 @@ def emit_readers(layouts: Layouts) -> str:
             value = f"{mode}_{snake(layout.name)}(raw)"
             arms.append(f'"{mode}|{layout.name}" => {value}.pack().map(Vec::from),')
     parts.append(
-        "pub fn pack(case: &str, raw: &mut Raw) -> Result<Vec<u32>, PackError> { match case {"
+        LONG_TABLE + "pub fn pack(case: &str, raw: &mut Raw) -> Result<Vec<u32>, PackError> { match case {"
         f'{" ".join(arms)} other => panic!("unknown case {{other}}"), }} }}\n'
     )
 
@@ -512,7 +515,8 @@ def emit_readers(layouts: Layouts) -> str:
             name = camel(enum.name)
             values = " ".join(f"{name}::{camel(value)}," for value in enum.values)
             parts.append(
-                f"pub fn read_{snake(enum.name)}(raw: &mut Raw) -> {name} {{"
+                (LONG_TABLE if len(enum.values) > LONG_ENUM else "")
+                + f"pub fn read_{snake(enum.name)}(raw: &mut Raw) -> {name} {{"
                 f" raw.choose(&[{values}], |value| value as u32) }}\n"
             )
     parts += [emit_struct_readers(layouts, struct) for struct in structs]

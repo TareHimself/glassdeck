@@ -13,7 +13,7 @@ const CLEAR_PRESS_PERCENT: i32 = 175;
 
 /// Applies the temporary calibration guards to the decision signal only; row motion keeps the
 /// original flux. A key held through a guarded interval keeps its release protection until it's up.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
 pub fn guard_key_signal(
     flux: u16,
     gain_q8: u16,

@@ -7,3 +7,10 @@ pub enum Outcome {
     #[cfg_attr(windows, allow(dead_code, reason = "the window presents every picture at once"))]
     Dropped { token: u64 },
 }
+
+impl Outcome {
+    pub fn token(self) -> u64 {
+        let (Self::Presented { token, .. } | Self::Dropped { token }) = self;
+        token
+    }
+}

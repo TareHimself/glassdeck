@@ -44,7 +44,7 @@ impl LinkedWork {
     }
 
     /// Its work's atoms, then the fence's.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard has a GPU to submit it to"))]
     pub(crate) fn atom_numbers(&self) -> RangeInclusive<u8> {
         self.first.get()..=self.fence_atom()
     }
@@ -55,7 +55,7 @@ impl LinkedWork {
     }
 
     /// What kbase gets, with the fence atom pointing at `fence`.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard has a GPU to submit it to"))]
     pub(crate) fn atoms(&self, fence: u64) -> Result<Vec<Atom>> {
         ensure!(!self.work.is_empty(), "there's no work to make a fence for");
         let jobs = self.work.iter().map(|work| (work.chain, work.needs as u32));
@@ -80,7 +80,7 @@ pub struct Ended {
 }
 
 impl Ended {
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard has a GPU to submit it to"))]
     pub(crate) fn new(atoms: RangeInclusive<u8>, mut events: Vec<Event>) -> Self {
         events.sort_by_key(|event| event.atom_number);
         Self { atoms, events }

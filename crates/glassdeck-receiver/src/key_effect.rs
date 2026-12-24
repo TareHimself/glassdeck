@@ -78,7 +78,7 @@ pub enum KeyEffectChoice {
 }
 
 impl KeyEffectChoice {
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard starts key effects"))]
     /// `font`: the file a script effect draws text with.
     pub fn job(&self, display: Display, font: &Path) -> Job {
         match self {
@@ -90,15 +90,20 @@ impl KeyEffectChoice {
 
 /// The running key effect, which key presses go to and the host can change.
 pub struct KeyEffectSlot {
+    parts: Parts,
     slot: Mutex<Slot>,
-    registrar: Registrar,
-    feed: Arc<EffectFeed>,
-    packages: PathBuf,
-    state: PathBuf,
-    layout: Variant,
+}
+
+/// The parts of the receiver the slot works with.
+pub struct Parts {
+    pub registrar: Registrar,
+    pub feed: Arc<EffectFeed>,
+    pub packages: PathBuf,
+    pub state: PathBuf,
+    pub layout: Variant,
     /// The file key effects draw text with
-    font: Option<PathBuf>,
-    blocked: Arc<BlockedPackages>,
+    pub font: Option<PathBuf>,
+    pub blocked: Arc<BlockedPackages>,
 }
 
 /// The running effect, and what the selected effect's host half sent: its latest options, and the latest
@@ -126,11 +131,10 @@ impl Slot {
 
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
-    #[expect(clippy::too_many_arguments)]
-    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant, font: Option<PathBuf>, blocked: Arc<BlockedPackages>, start: Start) -> Self {
-        let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout, font, blocked };
+    pub fn start_saved(parts: Parts, start: Start) -> Self {
+        let slot = Self { parts, slot: Mutex::default() };
         if start == Start::Remembered
-            && let Err(e) = read_saved(state).and_then(|saved| slot.run(&saved))
+            && let Err(e) = read_saved(&slot.parts.state).and_then(|saved| slot.run(&saved))
         {
             eprintln!("error: starting the remembered key effect: {e:#}");
         }
@@ -140,14 +144,14 @@ impl KeyEffectSlot {
     /// The host chose `name`, or no effect: it's remembered, and drawn from now on.
     pub fn select(&self, name: Option<&str>) -> Result<()> {
         let selection = EffectSelection::parse(name)?;
-        write_saved(&self.state, &selection)?;
+        write_saved(&self.parts.state, &selection)?;
         self.run(&selection)
     }
 
     fn run(&self, selection: &EffectSelection) -> Result<()> {
-        let choice = selection.choice(&self.packages, self.layout)?;
+        let choice = selection.choice(&self.parts.packages, self.parts.layout)?;
         if let Some(KeyEffectChoice::Scripted { board, .. }) = &choice
-            && let Some(error) = self.blocked.error(&Board::open(board)?)
+            && let Some(error) = self.parts.blocked.error(&Board::open(board)?)
         {
             bail!("it isn't run, because it's blocked: {error}");
         }
@@ -155,7 +159,7 @@ impl KeyEffectSlot {
         if let Some(old) = slot.running.take() {
             old.stop();
         }
-        self.feed.off();
+        self.parts.feed.off();
         if slot.selected.as_ref() != Some(selection) {
             (slot.data, slot.selected) = (None, Some(selection.clone()));
             slot.states.clear();
@@ -167,7 +171,7 @@ impl KeyEffectSlot {
 
     /// Starts the renderer for `choice`, and hands it what the effect's host half has sent.
     fn start(&self, choice: &KeyEffectChoice, slot: &Slot) -> Result<KeyEffects> {
-        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), choice, self.font.as_deref(), stopped_by_itself(Arc::clone(&self.feed)))?;
+        let effects = KeyEffects::start(self.parts.registrar.clone(), Arc::clone(&self.parts.feed), choice, self.parts.font.as_deref(), stopped_by_itself(Arc::clone(&self.parts.feed)))?;
         if let Some(payload) = &slot.data
             && let Err(e) = effects.deliver(payload)
         {
@@ -246,14 +250,14 @@ mod tests {
     use glassdeck_gpu::job::{KeyboardLayout, PanelRotation};
 
     use super::*;
-    use crate::effect_feed::EffectFrame;
+    use crate::effect_feed::{EffectFrame, EffectTiming};
     use crate::platform::Doorbell;
 
     #[test]
     fn an_effect_that_stops_by_itself_takes_its_last_frame_off_the_screen() {
         let feed = Arc::new(EffectFeed::new(Arc::new(Doorbell::new().unwrap())));
         stopped_by_itself(Arc::clone(&feed))(anyhow::anyhow!("a fence didn't signal within 1s"));
-        assert!(matches!(feed.take(), Some((EffectFrame::Off, None, _))));
+        assert!(matches!(feed.take(), Some((EffectFrame::Off, EffectTiming { pressed_us: None, .. }))));
     }
 
     #[test]

@@ -159,7 +159,7 @@ impl MurrineCanvas {
     /// Checks that nothing wrote just outside a stack. For tests.
     pub fn check_stack_guards(&self) -> Result<()> {
         let recorders = self.passes.iter().map(|(recorder, _)| recorder).chain([&self.screen]);
-        recorders.map(Recorder::check_stack_guards).collect()
+        recorders.into_iter().try_for_each(Recorder::check_stack_guards)
     }
 }
 

@@ -281,7 +281,7 @@ pub struct PressLook {
 }
 
 /// Which effect draws the presses.
-#[expect(clippy::large_enum_variant, reason = "there's one, for the life of the process")]
+#[expect(clippy::large_enum_variant, reason = "only one is in use at a time")]
 pub enum KeyEffect {
     BuiltIn,
     Scripted { script: EffectScript, area: EffectArea, linger: Duration, font: &'static Font },

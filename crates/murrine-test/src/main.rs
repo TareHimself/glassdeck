@@ -36,7 +36,7 @@ mod partial;
 #[cfg(target_os = "linux")]
 mod real_widgets;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod scenes;
 #[cfg(target_os = "linux")]
 mod live_canvas;

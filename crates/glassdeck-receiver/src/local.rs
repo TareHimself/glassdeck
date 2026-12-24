@@ -83,8 +83,7 @@ impl LocalBackground {
     pub fn key_sink(&self) -> KeySink {
         match self {
             Self::Canvas(canvas) => canvas.key_sink(),
-            // Linux's KeySink has fields.
-            #[cfg_attr(windows, expect(clippy::default_constructed_unit_structs))]
+            #[cfg_attr(windows, expect(clippy::default_constructed_unit_structs, reason = "the keyboard's has fields"))]
             Self::Video { .. } | Self::Image(_) => KeySink::default(),
         }
     }

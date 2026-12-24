@@ -237,8 +237,8 @@ fn draw_compressed(heap: &OwnedFd, replay: &Replay) -> Result<bool> {
     let blocks = (width.div_ceil(BLOCK) * height.div_ceil(BLOCK)) as usize;
     let mut state = CanvasState::new(files, None, glassdeck_layout::Variant::Ansi)?;
     let mut passed = true;
-    for n in 0..frames.frames.len() {
-        let time = f32::from_bits(frames.frames[n].time);
+    for (n, frame) in frames.frames.iter().enumerate() {
+        let time = f32::from_bits(frame.time);
         let step = state.step(time)?.with_context(|| format!("frame {n} wasn't drawn"))?;
         let index = n % BUFFERS;
         canvas = canvas.draw(index, step.clock, state.inputs())?;

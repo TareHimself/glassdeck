@@ -168,7 +168,7 @@ fn upper_median(values: &[u16]) -> i32 {
 impl Detector {
     /// Call after every sensor sweep with milliseconds since boot. Only samples at least 100 ms
     /// apart enter the detector; a sample too soon after the last one returns `None`.
-    #[expect(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "kept as ported, to compare with the C")]
     pub fn poll(&mut self, raw: &[u16; KEY_SENSORS], now_ms: u32) -> Option<Frame> {
         if self.last_poll_ms != 0 && now_ms.wrapping_sub(self.last_poll_ms) < POLL_MS {
             return None;

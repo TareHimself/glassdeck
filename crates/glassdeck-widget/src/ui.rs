@@ -644,14 +644,10 @@ fn text_in(text: &FlowText, r: Rect, measure: &mut dyn Measure) -> Result<Comman
     })
 }
 
-impl UserData for Ui {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        fields.add_field_method_get("size", |_, ui| Ok(vector(ui.size())));
-    }
-
-    #[expect(clippy::too_many_lines)]
-    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("text", |_, ui, (text, opts): (String, Option<Table>)| match ui.place("text")? {
+/// The methods of a script's `ui` that are more than a line or two.
+impl Ui {
+    fn text(&self, text: String, opts: Option<Table>) -> mlua::Result<()> {
+        match self.place("text")? {
             Where::Top { .. } => {
                 let o = Opts::new("text", opts, TEXT_OPTIONS)?;
                 let (font_size, color, font, pin) = (o.font_size()?, o.color("color")?.unwrap_or(Color::WHITE), o.font()?, o.pin()?);
@@ -669,7 +665,7 @@ impl UserData for Ui {
                         Item::LooseText(LooseText { text, px, color, font, pin })
                     }
                 };
-                ui.record_item("text", item)
+                self.record_item("text", item)
             }
             Where::Flow => {
                 let o = Opts::new("text", opts, &with_placement(FLOW_TEXT_OPTIONS))?;
@@ -687,9 +683,57 @@ impl UserData for Ui {
                     overflow: o.text_overflow(font_size)?,
                     font: o.font()?,
                 };
-                ui.add_leaf("text", placement, Leaf::Text(leaf))
+                self.add_leaf("text", placement, Leaf::Text(leaf))
             }
-        });
+        }
+    }
+
+    fn sprite(&self, handle: &AnyUserData, opts: Option<Table>) -> mlua::Result<()> {
+        let sprite = which(handle)?;
+        let picks = if sprite.is_ok() { "time" } else { "frame" };
+        self.figure("sprite", opts, &["radius", "filter", "tint", picks], |o| {
+            let (frames, frame) = match &sprite {
+                Ok(auto) => {
+                    let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.auto needs time = seconds".into()))?;
+                    let (frame, left) = auto.at(seconds).map_err(|e| o.error(e))?;
+                    self.redraw_after(left);
+                    (&auto.frames, frame)
+                }
+                Err(manual) => (&manual.frames, manual.index(f64::from(o.number("frame", 1.0)?)).map_err(|e| o.error(e))?),
+            };
+            let (sheet, index) = frames.cell(frame);
+            Ok(Figure::Sprite { sheet, index, radius: o.number("radius", 0.0)?, filter: o.filter()?, tint: o.color("tint")? })
+        })
+    }
+
+    fn path(&self, shape: &Value, opts: Option<Table>) -> mlua::Result<()> {
+        self.figure("path", opts, &["fill", "stroke", "stroke_width", "viewbox"], |o| {
+            let not_a_path = || o.error("give it a path from path.new, path.circle, path.rect, path.polygon or path.svg".into());
+            let shape = shape.as_userdata().ok_or_else(not_a_path)?.borrow::<LuaPath>().map_err(|_| not_a_path())?;
+            let path = Arc::new(VectorPath::new(Arc::clone(&shape.path), o.viewbox()?).map_err(o.wrap())?);
+            drop(shape);
+            let fill = o.paint("fill")?;
+            let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
+            if let Some((_, width)) = stroke
+                && f64::from(width) > MAX_REACH
+            {
+                return Err(o.error(format!("stroke_width: {width} is more than {MAX_REACH}")));
+            }
+            if fill.is_none() && stroke.is_none() {
+                return Err(o.error("give it a fill, a stroke or both".into()));
+            }
+            Ok(Figure::Path { path, fill, stroke })
+        })
+    }
+}
+
+impl UserData for Ui {
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        fields.add_field_method_get("size", |_, ui| Ok(vector(ui.size())));
+    }
+
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("text", |_, ui, (text, opts): (String, Option<Table>)| ui.text(text, opts));
         methods.add_method("rect", |_, ui, opts: Value| {
             ui.figure("rect", options_table("rect", opts)?, RECT_OPTIONS, |o| Ok(Figure::Rect(o.decor(true)?.expect("a rect always has a look"))))
         });
@@ -712,42 +756,8 @@ impl UserData for Ui {
                 Ok(Figure::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)?, filter: o.filter()?, tint: o.color("tint")? })
             })
         });
-        methods.add_method("sprite", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| {
-            let sprite = which(&handle)?;
-            let picks = if sprite.is_ok() { "time" } else { "frame" };
-            ui.figure("sprite", opts, &["radius", "filter", "tint", picks], |o| {
-                let (frames, frame) = match &sprite {
-                    Ok(auto) => {
-                        let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.auto needs time = seconds".into()))?;
-                        let (frame, left) = auto.at(seconds).map_err(|e| o.error(e))?;
-                        ui.redraw_after(left);
-                        (&auto.frames, frame)
-                    }
-                    Err(manual) => (&manual.frames, manual.index(f64::from(o.number("frame", 1.0)?)).map_err(|e| o.error(e))?),
-                };
-                let (sheet, index) = frames.cell(frame);
-                Ok(Figure::Sprite { sheet, index, radius: o.number("radius", 0.0)?, filter: o.filter()?, tint: o.color("tint")? })
-            })
-        });
-        methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {
-            ui.figure("path", opts, &["fill", "stroke", "stroke_width", "viewbox"], |o| {
-                let not_a_path = || o.error("give it a path from path.new, path.circle, path.rect, path.polygon or path.svg".into());
-                let shape = shape.as_userdata().ok_or_else(not_a_path)?.borrow::<LuaPath>().map_err(|_| not_a_path())?;
-                let path = Arc::new(VectorPath::new(Arc::clone(&shape.path), o.viewbox()?).map_err(o.wrap())?);
-                drop(shape);
-                let fill = o.paint("fill")?;
-                let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
-                if let Some((_, width)) = stroke
-                    && f64::from(width) > MAX_REACH
-                {
-                    return Err(o.error(format!("stroke_width: {width} is more than {MAX_REACH}")));
-                }
-                if fill.is_none() && stroke.is_none() {
-                    return Err(o.error("give it a fill, a stroke or both".into()));
-                }
-                Ok(Figure::Path { path, fill, stroke })
-            })
-        });
+        methods.add_method("sprite", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| ui.sprite(&handle, opts));
+        methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| ui.path(&shape, opts));
         methods.add_method("arc", |_, ui, (center, r, from, to, opts): (Value, f32, f32, f32, Value)| match ui.place("arc")? {
             Where::Top { .. } => {
                 let (cx, cy) = xy(&center).map_err(|e| mlua::Error::runtime(format!("ui:arc: center: {e}")))?;

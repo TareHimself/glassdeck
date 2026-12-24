@@ -24,6 +24,7 @@ use crate::widgets::screen::Screen;
 pub const FENCE_WAIT: Duration = Duration::from_secs(1);
 
 /// What draws the key effect layer: shapes for the ring and scripts, or a shader.
+#[expect(clippy::large_enum_variant, reason = "only one is in use at a time")]
 pub enum LayerEffect {
     Shapes { effect: KeyEffect, scale: f32 },
     Shader { files: EffectShaderFiles, scale: f32, layout: glassdeck_layout::Variant },
@@ -48,9 +49,19 @@ impl LayerEffect {
 
 /// What draws the layer, and the GPU work it does that with. Each Murrine one is taken while it
 /// redraws and put back once that's worked.
+#[expect(clippy::large_enum_variant, reason = "only one is in use at a time")]
 pub enum Painter {
     Shapes { effect: KeyEffect, scale: f32, murrine: Option<&'static mut MurrineDisplay> },
     Shader { area: EffectArea, linger: f32, scale: f32, state: CanvasState, started: Instant, clock: Clock, murrine: Option<&'static mut MurrineEffect> },
+}
+
+/// One of the layer's buffers, `size` big, and the parts of it to redraw.
+pub struct StaleBuffer<'a> {
+    pub index: usize,
+    pub stale: &'a [Rect],
+    pub size: (u32, u32),
+    /// The panel is mounted upside down
+    pub turned: bool,
 }
 
 impl Painter {
@@ -140,9 +151,9 @@ impl Painter {
         }
     }
 
-    /// Redraws `stale` parts of buffer `index`, and waits for the GPU.
-    #[allow(clippy::too_many_arguments)]
-    pub fn redraw(&mut self, screen: &mut Screen, presses: &Presses, index: usize, stale: &[Rect], now: Instant, size: (u32, u32), turned: bool) -> Result<()> {
+    /// Redraws what's stale in `buffer`, and waits for the GPU.
+    pub fn redraw(&mut self, screen: &mut Screen, presses: &Presses, now: Instant, buffer: &StaleBuffer) -> Result<()> {
+        let &StaleBuffer { index, stale, size, turned } = buffer;
         const PUT_BACK: &str = "the painter is put back after every redraw that works";
         match self {
             Self::Shapes { murrine, .. } => {

@@ -228,7 +228,7 @@ impl Reversal {
     /// `RAPID_CONFIRM_US`. Very deep in its travel a key stays down whatever small reversal it
     /// makes. A held key's peak comes down with `row_fall`, so another key's press in the row
     /// isn't read as this key lifting.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "close to the C it was ported from, to compare them")]
     fn step(
         &mut self,
         down: bool,

@@ -184,7 +184,7 @@ pub fn has_writeback(card: &File) -> Result<bool> {
                 let mut blob = Vec::new();
                 let blob_id = u32::try_from(now).context("its list of formats has a bad ID")?;
                 mode::get_property_blob(card.as_fd(), blob_id, Some(&mut blob)).context("reading its formats")?;
-                let formats: Vec<String> = blob.chunks_exact(4).map(|bytes| format_name(u32::from_le_bytes(bytes.try_into().expect("4 bytes")))).collect();
+                let formats: Vec<String> = blob.as_chunks::<4>().0.iter().map(|bytes| format_name(u32::from_le_bytes(*bytes))).collect();
                 println!("    formats it writes: {}", formats.join(" "));
             }
         }
@@ -230,6 +230,6 @@ pub fn yes(answer: bool) -> &'static str {
 }
 
 fn text(name: &[c_char]) -> String {
-    let bytes: Vec<u8> = name.iter().map(|&byte| byte as u8).take_while(|&byte| byte != 0).collect();
+    let bytes: Vec<u8> = name.iter().copied().take_while(|&byte| byte != 0).collect();
     String::from_utf8_lossy(&bytes).into_owned()
 }

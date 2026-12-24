@@ -7,7 +7,7 @@ mod afbc;
 #[cfg(any(target_os = "linux", test))]
 mod clips;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod layer;
 #[cfg(target_os = "linux")]
 mod linux;

@@ -189,8 +189,8 @@ impl RestSession {
         self.key[r][c] != RestKey::Held && !down[c] && !pending[c] && travel[c] < 120
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[expect(clippy::too_many_lines, clippy::cognitive_complexity)]
+    #[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
+    #[expect(clippy::too_many_lines, clippy::cognitive_complexity, reason = "kept as ported, to compare with the C")]
     fn recover_row(
         &mut self,
         layout: KeyframeLayout,
@@ -341,7 +341,7 @@ impl RestSession {
     /// conditioning; `proposed` is the pending-down state. `thermal_busy` covers drift compensation and
     /// its hold afterwards; `thermal_generation` goes up on every adjustment. Inhibits apply to new
     /// presses from the next sweep, not to keys already held.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
     pub fn recover(
         &mut self,
         now_ms: u32,

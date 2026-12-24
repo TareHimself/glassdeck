@@ -35,9 +35,11 @@ use active::ActivePackages;
 use api::Api;
 use config::{KeyboardAddress, Paths};
 use link::Uplink;
+use module_host::HostCommand;
 use glassdeck_api::{Event, KeyboardLink};
 use runner::{Runner, RunnerEvent, StatusBoard};
 use tokio::sync::broadcast;
+use worker::CanvasFrames;
 
 #[derive(Parser)]
 #[command(about = "Glassdeck's host: owns the Link to the keyboard, runs sources and widgets' host halves")]
@@ -138,7 +140,57 @@ fn follow_monitors(api: &api::Api) {
     }
 }
 
-#[expect(clippy::too_many_lines)]
+/// Tells host scripts which app is in front.
+fn follow_focused_app(module_host: mpsc::Sender<HostCommand>) {
+    if let Err(e) = glassdeck_platform::watch_focused_app(Box::new(move |app| drop(module_host.send(HostCommand::FocusedApp(app))))) {
+        eprintln!("error: host scripts won't hear which app is in front: {e:#}");
+    }
+}
+
+/// The uplink, telling the rest of glassdeckd what it hears: `clients` and the runner of the connection,
+/// `sync` of each report of what the keyboard holds, and host scripts of what's theirs.
+fn new_uplink(
+    runner: mpsc::Sender<RunnerEvent>,
+    clients: broadcast::Sender<Event>,
+    sync: mpsc::Sender<()>,
+    module_host: mpsc::Sender<HostCommand>,
+    canvas_frames: Arc<CanvasFrames>,
+) -> Uplink {
+    let (heard, blocked) = (module_host.clone(), module_host.clone());
+    Uplink::new(
+        move |connection| {
+            if connection == KeyboardLink::Connected {
+                let _ = runner.send(RunnerEvent::LinkUp);
+            }
+            let _ = module_host.send(HostCommand::Keyboard(module_host::keyboard_is_there(&connection)));
+            let _ = clients.send(Event::Link { connection });
+        },
+        move || {
+            let _ = sync.send(());
+        },
+        move |from, sent| {
+            let _ = heard.send(HostCommand::Message(from, sent));
+        },
+        move |packages| {
+            let _ = blocked.send(HostCommand::Blocked(packages));
+        },
+        move |frame| canvas_frames.deliver(frame),
+    )
+}
+
+/// Hands on the PC's regional settings and time, now and whenever they change.
+fn follow_settings(uplink: Arc<Uplink>) -> Result<()> {
+    match glassdeck_platform::preferences::locale() {
+        Ok(locale) => {
+            uplink.send_locale(&locale);
+            glassdeck_luau::set_locale(locale);
+        }
+        Err(e) => eprintln!("error: {e:#}; host scripts and the keyboard use the default locale"),
+    }
+    thread::Builder::new().name("host settings".into()).spawn(move || follow_time_zone_and_locale(&uplink))?;
+    Ok(())
+}
+
 fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let paths = Paths::for_user()?;
     let _instance = system::single_instance(&paths.api)?;
@@ -152,37 +204,11 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let token = new_token()?;
     let (published, _) = broadcast::channel(api::EVENT_BACKLOG);
     let (events, inbox) = mpsc::channel();
-    let (link_up, link_changed) = (events.clone(), published.clone());
     let (reported, keyboard_reports) = mpsc::channel::<()>();
     let (module_host, module_host_inbox) = mpsc::channel();
-    let heard = module_host.clone();
-    let keyboard_news = module_host.clone();
-    let keyboard_blocked = module_host.clone();
-    let focus_news = module_host.clone();
-    if let Err(e) = glassdeck_platform::watch_focused_app(Box::new(move |app| drop(focus_news.send(module_host::HostCommand::FocusedApp(app))))) {
-        eprintln!("error: host scripts won't hear which app is in front: {e:#}");
-    }
-    let canvas_frames = Arc::new(worker::CanvasFrames::default());
-    let drawing = Arc::clone(&canvas_frames);
-    let uplink = Arc::new(Uplink::new(
-        move |connection| {
-            if connection == KeyboardLink::Connected {
-                let _ = link_up.send(RunnerEvent::LinkUp);
-            }
-            let _ = keyboard_news.send(module_host::HostCommand::Keyboard(module_host::keyboard_is_there(&connection)));
-            let _ = link_changed.send(Event::Link { connection });
-        },
-        move || {
-            let _ = reported.send(());
-        },
-        move |from, sent| {
-            let _ = heard.send(module_host::HostCommand::Message(from, sent));
-        },
-        move |packages| {
-            let _ = keyboard_blocked.send(module_host::HostCommand::Blocked(packages));
-        },
-        move |frame| drawing.deliver(frame),
-    ));
+    follow_focused_app(module_host.clone());
+    let canvas_frames = Arc::new(CanvasFrames::default());
+    let uplink = Arc::new(new_uplink(events.clone(), published.clone(), reported, module_host.clone(), Arc::clone(&canvas_frames)));
     let (tell_keyboard, tell_clients) = (Arc::clone(&uplink), published.clone());
     let blocked = Arc::new(BlockedPackages::open(paths.blocked.clone(), move |all| {
         tell_keyboard.set_blocked(all.iter().map(Blocked::to_wire).collect());
@@ -200,23 +226,37 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let stream_port = stream_listener.local_addr()?.port();
     let serving = Arc::clone(&attachments);
     thread::Builder::new().name("attached streams".into()).spawn(move || serving.serve(stream_listener))?;
-    let runner = Runner::start(Arc::clone(&uplink), token.clone(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments), canvas_frames)?;
+    let runner = Runner::start(
+        runner::Parts {
+            uplink: Arc::clone(&uplink),
+            token: token.clone(),
+            status,
+            feeds: Arc::clone(&feeds),
+            attachments: Arc::clone(&attachments),
+            canvas_frames,
+        },
+        events,
+        inbox,
+    )?;
     let linked = Arc::clone(&uplink);
     let (keyboard, rate) = (config.keyboard, config.link_bytes_per_sec);
     thread::Builder::new().name("link".into()).spawn(move || link::run(&linked, keyboard, rate))?;
-    let timed = Arc::clone(&uplink);
-    match glassdeck_platform::preferences::locale() {
-        Ok(locale) => {
-            timed.send_locale(&locale);
-            glassdeck_luau::set_locale(locale);
-        }
-        Err(e) => eprintln!("error: {e:#}; host scripts and the keyboard use the default locale"),
-    }
-    thread::Builder::new().name("host settings".into()).spawn(move || follow_time_zone_and_locale(&timed))?;
+    follow_settings(Arc::clone(&uplink))?;
     let held = ActivePackages::open(paths.active.clone())?;
     let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held, &theme::load_layers(&paths.key_layers)?);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
-    module_host::start(paths.active.clone(), paths.stores.clone(), running, Arc::clone(&uplink), Arc::clone(&blocked), glassdeck_host::Media::watched(), module_host.clone(), module_host_inbox)?;
+    module_host::start(
+        module_host::Parts {
+            packages: paths.active.clone(),
+            stores: paths.stores.clone(),
+            theme: running,
+            uplink: Arc::clone(&uplink),
+            blocked: Arc::clone(&blocked),
+            media: glassdeck_host::Media::watched(),
+        },
+        module_host.clone(),
+        module_host_inbox,
+    )?;
     let api = Arc::new(Api {
         token,
         runner,
@@ -240,21 +280,27 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     if let Err(e) = api.restore() {
         eprintln!("error: restoring the theme: {e:#}; the keyboard keeps its own");
     }
-    let watching = Arc::clone(&api);
+    start_followers(&api, streams_changed, keyboard_reports)?;
+    api.serve(&paths.api)
+}
+
+/// Keeps `api` up to date with attached streams, monitors and what the keyboard says it holds.
+fn start_followers(api: &Arc<Api>, streams_changed: mpsc::Receiver<attached::Change>, keyboard_reports: mpsc::Receiver<()>) -> Result<()> {
+    let watching = Arc::clone(api);
     thread::Builder::new().name("stream changes".into()).spawn(move || {
         for change in streams_changed {
             watching.streams_changed(&change);
         }
     })?;
-    let monitored = Arc::clone(&api);
+    let monitored = Arc::clone(api);
     thread::Builder::new().name("monitors".into()).spawn(move || follow_monitors(&monitored))?;
-    let syncing = Arc::clone(&api);
+    let syncing = Arc::clone(api);
     thread::Builder::new().name("keyboard sync".into()).spawn(move || {
         for () in keyboard_reports {
             syncing.keyboard_reported();
         }
     })?;
-    api.serve(&paths.api)
+    Ok(())
 }
 
 fn new_token() -> Result<String> {

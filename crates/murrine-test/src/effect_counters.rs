@@ -9,7 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, ensure};
-use glassdeck_draw::gl::{GlEffect, PressValues};
+use glassdeck_draw::gl::{GlEffect, GlLayer, PressValues};
 use glassdeck_draw::{Clock, Values};
 use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu, Target};
 use glassdeck_gpu::murrine_effect::MurrineEffect;
@@ -160,6 +160,7 @@ fn draw(gpu: &Gpu, layer: &Layer, drawers: &mut Drawers, driver: Driver, index: 
         }
         Driver::Arms => {
             let framebuffer = layer.targets.get(index).with_context(|| format!("there's no target {index}"))?.framebuffer;
+            let target = GlLayer { framebuffer, size: layer.size };
             let (gl, area) = (&gpu.gl, [0, 0, layer.size.0 as i32, layer.size.1 as i32]);
             // SAFETY: the context is current, and the framebuffer is its own, live and the layer's size.
             unsafe {
@@ -167,7 +168,7 @@ fn draw(gpu: &Gpu, layer: &Layer, drawers: &mut Drawers, driver: Driver, index: 
                 gl.clear_color(0.0, 0.0, 0.0, 0.0);
                 gl.clear(glow::COLOR_BUFFER_BIT);
                 for press in presses {
-                    drawers.arms.draw_press(gl, framebuffer, layer.size, area, press, clock, &Values::new())?;
+                    drawers.arms.draw_press(gl, &target, area, press, clock, &Values::new())?;
                 }
                 gl.finish();
             }

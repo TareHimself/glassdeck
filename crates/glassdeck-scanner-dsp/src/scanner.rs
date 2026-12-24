@@ -641,7 +641,7 @@ impl Runtime {
 
     /// A clear transition commits at once; a marginal one needs an unbroken run of evidence, longer
     /// during a chord. Uses the held count from the start of the scan, so key order can't change it.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
     fn confirm_fixed_key(
         &mut self,
         k: usize,
@@ -675,7 +675,7 @@ impl Runtime {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
     fn guard_flux(
         &mut self,
         row: usize,
@@ -719,7 +719,7 @@ impl Runtime {
         };
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
     fn evaluate_key(
         &mut self,
         k: usize,

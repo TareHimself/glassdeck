@@ -602,7 +602,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use crate::feeds::Feeds;
-    use crate::runner::StatusBoard;
+    use crate::runner::{self, StatusBoard};
 
     struct Scratch(PathBuf);
 
@@ -623,9 +623,15 @@ mod tests {
         let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
         let (events, inbox) = mpsc::channel();
         let (feeds, attachments) = (Feeds::new(String::new()), Attachments::new(String::new(), mpsc::channel().0));
-        let status = Arc::new(StatusBoard::new(|_| {}));
-        let canvas_frames = Arc::new(crate::worker::CanvasFrames::default());
-        let runner = Runner::start(Arc::clone(&uplink), String::new(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments), canvas_frames).unwrap();
+        let parts = runner::Parts {
+            uplink: Arc::clone(&uplink),
+            token: String::new(),
+            status: Arc::new(StatusBoard::new(|_| {})),
+            feeds: Arc::clone(&feeds),
+            attachments: Arc::clone(&attachments),
+            canvas_frames: Arc::default(),
+        };
+        let runner = Runner::start(parts, events, inbox).unwrap();
         let (module_host, commands) = mpsc::channel();
         let api = Api {
             token: String::new(),
@@ -655,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::result_large_err)]
+    #[expect(clippy::result_large_err, reason = "a send that fails hands back the whole answer")]
     fn the_status_doesnt_wait_for_a_theme_to_be_applied() {
         let (_scratch, api, _commands) = api("status", &starting());
         let api = Arc::new(api);
@@ -727,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::result_large_err)]
+    #[expect(clippy::result_large_err, reason = "a send that fails hands back the whole answer")]
     fn a_stream_thats_starting_doesnt_hold_up_other_themes() {
         let (_scratch, api, _commands) = api("slow", &starting());
         let (mut controls, _sender) = attach(&api, "slow");

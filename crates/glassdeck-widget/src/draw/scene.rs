@@ -70,7 +70,7 @@ pub enum Pixels {
 }
 
 impl Pixels {
-    #[expect(clippy::len_without_is_empty)]
+    #[expect(clippy::len_without_is_empty, reason = "it's only added up, to keep the cache small")]
     pub fn len(&self) -> usize {
         match self {
             Self::Rgba(bytes) | Self::Astc4x4(bytes) => bytes.len(),

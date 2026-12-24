@@ -571,19 +571,45 @@ mod tests {
         WireFrame { seq, time_us: u64::from(seq) * 1000, keyframe, payload: vec![0, 0, 0, 1, seq as u8] }
     }
 
+    /// A program attached as `test-pattern`.
+    struct TestPattern {
+        attachments: Arc<Attachments>,
+        address: std::net::SocketAddr,
+        changed: std::sync::mpsc::Receiver<Change>,
+        name: StreamName,
+        controls: glassdeck_stream::Controls,
+        sender: glassdeck_stream::Sender,
+    }
+
+    impl TestPattern {
+        fn attach() -> Self {
+            let (attachments, address, changed) = serving();
+            let name = StreamName::parse("test-pattern").unwrap();
+            let (controls, sender) = glassdeck_stream::attach(address, "t", name.as_str(), WireMode::Live, WireCodec::H264).unwrap();
+            assert_eq!(changed.recv().unwrap(), Change::Attached(name.clone()));
+            Self { attachments, address, changed, name, controls, sender }
+        }
+    }
+
+    fn next_seq(link: &mut mpsc::Receiver<Message>) -> u32 {
+        let Some(Message::Frame(frame)) = link.blocking_recv() else { panic!("a frame should come next") };
+        frame.seq
+    }
+
     #[test]
-    #[expect(clippy::cognitive_complexity)]
-    fn an_attached_program_encodes_only_while_watched_and_every_watcher_gets_its_frames() {
-        use glassdeck_stream::Control;
-        let (attachments, address, changed) = serving();
-        let name = StreamName::parse("test-pattern").unwrap();
-        let (mut controls, sender) = glassdeck_stream::attach(address, "t", name.as_str(), WireMode::Live, WireCodec::H264).unwrap();
-        assert_eq!(changed.recv().unwrap(), Change::Attached(name.clone()));
+    fn an_attached_program_is_listed_and_keeps_its_name_to_itself() {
+        let TestPattern { attachments, address, name, controls: _controls, sender, .. } = TestPattern::attach();
         assert_eq!(attachments.list(), vec![(name.clone(), Codec::H264)]);
 
         let refused = glassdeck_stream::attach(address, "t", name.as_str(), WireMode::Live, WireCodec::H264);
         assert!(matches!(refused, Err(glassdeck_stream::Error::Refused(reason)) if reason.contains("already attached")));
+        drop(sender);
+    }
 
+    #[test]
+    fn an_attached_program_encodes_only_while_watched_and_every_watcher_gets_its_frames() {
+        use glassdeck_stream::Control;
+        let TestPattern { attachments, name, mut controls, sender, .. } = TestPattern::attach();
         sender.still(vec![0xff, 0xd8]).unwrap();
         let (keyboard, mut link) = attachments.tap_link(&name).unwrap();
         assert_eq!(controls.recv().unwrap(), Some(Control::Activate));
@@ -598,23 +624,27 @@ mod tests {
         assert_eq!(controls.recv().unwrap(), Some(Control::Keyframe));
         sender.frame(picture(2, false)).unwrap();
         sender.frame(picture(3, true)).unwrap();
-        assert!(matches!(link.blocking_recv(), Some(Message::Frame(f)) if f.seq == 2));
-        assert!(matches!(link.blocking_recv(), Some(Message::Frame(f)) if f.seq == 3));
+        assert_eq!([next_seq(&mut link), next_seq(&mut link)], [2, 3]);
         assert_eq!(viewer.blocking_recv().unwrap().time_us, 3000, "a new viewer starts at a keyframe");
 
         drop(preview);
         drop(keyboard);
         assert_eq!(controls.recv().unwrap(), Some(Control::Deactivate));
+        let _keyboard = attachments.tap_link(&name).unwrap();
+        assert_eq!(controls.recv().unwrap(), Some(Control::Activate));
+    }
 
+    #[test]
+    fn a_detached_program_stops_feeding_its_watchers_and_says_why() {
+        let TestPattern { attachments, changed, name, mut controls, sender, .. } = TestPattern::attach();
         let (keyboard, mut link) = attachments.tap_link(&name).unwrap();
         let reasons = attachments.cut_reasons(&keyboard);
-        assert_eq!(controls.recv().unwrap(), Some(Control::Activate));
+        assert_eq!(controls.recv().unwrap(), Some(glassdeck_stream::Control::Activate));
         drop((controls, sender));
-        assert_eq!(changed.recv().unwrap(), Change::Detached(name.clone()));
+        assert_eq!(changed.recv().unwrap(), Change::Detached(name));
         assert!(link.blocking_recv().is_none(), "a detached stream stops feeding its watchers");
         assert_eq!(reasons().as_deref(), Some(DETACHED));
         assert!(attachments.list().is_empty());
-        drop(keyboard);
     }
 
     #[test]

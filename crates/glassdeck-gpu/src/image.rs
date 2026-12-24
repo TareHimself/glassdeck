@@ -66,27 +66,6 @@ pub struct RgbaRows {
     pub words: Vec<u32>,
 }
 
-#[cfg(test)]
-mod picture_tests {
-    use super::Picture;
-
-    #[test]
-    fn rgba_rows_are_opaque_and_padded() {
-        let picture = Picture { width: 3, height: 2, rgb: (1..=18).collect() };
-        let rows = picture.rgba_rows(16).unwrap();
-        assert_eq!(rows.stride, 16);
-        assert_eq!(rows.words, [0xff03_0201, 0xff06_0504, 0xff09_0807, 0, 0xff0c_0b0a, 0xff0f_0e0d, 0xff12_1110, 0]);
-    }
-
-    #[test]
-    fn a_picture_with_the_wrong_size_is_refused() {
-        for (width, height, bytes) in [(3, 2, 17), (3, 2, 19), (3, 2, 21), (0, 2, 0), (2, 0, 0)] {
-            let picture = Picture { width, height, rgb: vec![0; bytes] };
-            assert!(picture.rgba_rows(64).is_err(), "{width}x{height} from {bytes} bytes");
-        }
-    }
-}
-
 pub struct ImageProgram {
     shader: FullScreen,
     texture: glow::Texture,
@@ -166,5 +145,26 @@ mod tests {
         let blue = |p: u32| (p as u8) > 200 && ((p >> 16) as u8) < 60;
         assert!(red(fragment_row(2, 32)), "the picture's top row is fragment row 0: {:#08x}", fragment_row(2, 32));
         assert!(blue(fragment_row(height as usize - 3, 32)), "its bottom row is the last: {:#08x}", fragment_row(height as usize - 3, 32));
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::Picture;
+
+    #[test]
+    fn rgba_rows_are_opaque_and_padded() {
+        let picture = Picture { width: 3, height: 2, rgb: (1..=18).collect() };
+        let rows = picture.rgba_rows(16).unwrap();
+        assert_eq!(rows.stride, 16);
+        assert_eq!(rows.words, [0xff03_0201, 0xff06_0504, 0xff09_0807, 0, 0xff0c_0b0a, 0xff0f_0e0d, 0xff12_1110, 0]);
+    }
+
+    #[test]
+    fn a_picture_with_the_wrong_size_is_refused() {
+        for (width, height, bytes) in [(3, 2, 17), (3, 2, 19), (3, 2, 21), (0, 2, 0), (2, 0, 0)] {
+            let picture = Picture { width, height, rgb: vec![0; bytes] };
+            assert!(picture.rgba_rows(64).is_err(), "{width}x{height} from {bytes} bytes");
+        }
     }
 }

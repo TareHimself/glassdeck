@@ -22,7 +22,7 @@ impl Listener for TcpListener {
 }
 
 /// USB's one session. The host starting another ends it, even before the receiver has taken it.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 #[derive(Default)]
 pub struct UsbSessions {
     state: Mutex<State>,
@@ -37,7 +37,7 @@ enum State {
     Taken(Arc<dyn Connection>),
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 impl UsbSessions {
     /// Closes the session, if there is one. Returns whether there was.
     pub fn end(&self) -> bool {
