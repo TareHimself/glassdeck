@@ -68,7 +68,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn for_user() -> Result<Self> {
-        let data = DataFolder::find()?;
+        let data = DataFolder::find_to_write()?;
         let own = data.glassdeckd();
         Ok(Self {
             config: own.join("config.json"),

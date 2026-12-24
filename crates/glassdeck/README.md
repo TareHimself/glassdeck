@@ -2,7 +2,7 @@
 
 The `glassdeck` command line program, for developers. It only runs on Windows. The theme, status and stream commands go through [glassdeckd](../glassdeckd), so it has to be running for those. The rest pack packages on your PC or work on the keyboard over USB, without glassdeckd.
 
-From the repo, run it with `cargo run -p glassdeck -- <command>`, and add `--help` to any command for its options. Start it from your own terminal. It stops with an error if a packaged (MSIX) app started it, because on Windows those programs get a private copy of `%APPDATA%`, where it can't find glassdeckd.
+From the repo, run it with `cargo run -p glassdeck -- <command>`, and add `--help` to any command for its options. Commands that save files in Glassdeck's folder, such as `keyboard update` and `backup create`, are best run from your own terminal. When a packaged (MSIX) app starts them, Windows can put those files in that app's private copy of `%APPDATA%`, where the desktop app can't find them.
 
 ## The active theme
 

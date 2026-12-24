@@ -219,7 +219,7 @@ fn main() {
     #[cfg(debug_assertions)]
     bindings.export(Typescript::default(), BINDINGS).expect("exporting TypeScript bindings");
 
-    let data = match DataFolder::find() {
+    let data = match DataFolder::find_to_write() {
         Ok(data) => data,
         Err(e) => {
             show_cant_start(&e.to_string());
