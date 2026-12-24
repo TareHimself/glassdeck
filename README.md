@@ -145,7 +145,7 @@ cargo test --workspace
 bash scripts/check.sh lint   # also types, unused, build and test, as on every pull request
 ```
 
-The checks need Python 3.12 or newer and `cargo install cargo-machete --version 0.10.1 --locked`.
+The checks need Python 3.12 or newer, `cargo install cargo-machete --version 0.10.1 --locked`, and `rustup target add aarch64-unknown-linux-gnu` for the keyboard's Linux code.
 
 Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ignored` to run them. The app has its own tests, described in [apps/desktop](apps/desktop/README.md).
 

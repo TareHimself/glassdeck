@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# The checks Charter and GitHub run: check.sh build|types|lint|unused|test [rust|app|tools]. Without an area, all of them.
+# The checks Charter and GitHub run: check.sh build|types|lint|unused|test [rust|app|tools|keyboard]. Without an area, all of them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SIZE_LIMITS=(-W clippy::too_many_lines -W clippy::cognitive_complexity)
+LINTS=(-D warnings -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::allow_attributes_without_reason)
+# The crates with code only the keyboard's Linux compiles
+KEYBOARD_CRATES=(-p glassdeck-receiver -p glassdeck-gpu -p display-test -p murrine -p murrine-test -p glassdeck-convert -p glassdeck-platform -p glassdeck-slang -p glassdeck-package -p glassdeck-paths)
 
 in_app() { (cd apps/desktop && "$@"); }
 python_tests() { (cd "$1" && "$(command -v python || command -v python3)" -m unittest "$2"); }
@@ -16,10 +18,19 @@ build_app() {
 types_rust() { cargo check --locked --workspace --all-targets; }
 types_app() { in_app pnpm typecheck; }
 
-lint_rust() { cargo clippy --locked --workspace --all-targets -- -D warnings "${SIZE_LIMITS[@]}"; }
+lint_rust() { cargo clippy --locked --workspace --all-targets -- "${LINTS[@]}"; }
 lint_app() {
   in_app pnpm lint
   in_app pnpm check:ui
+}
+lint_keyboard() {
+  # The C and C++ libraries only matter when linking, which a lint never does, so `true` stands in for their compiler.
+  local no_compiler
+  no_compiler="$(type -P true)"
+  if command -v cygpath >/dev/null; then no_compiler="$(cygpath -m "$no_compiler")"; fi
+  CC_aarch64_unknown_linux_gnu="$no_compiler" CXX_aarch64_unknown_linux_gnu="$no_compiler" AR_aarch64_unknown_linux_gnu="$no_compiler" \
+    cargo clippy --locked --all-targets --target aarch64-unknown-linux-gnu --target-dir "${CARGO_TARGET_DIR:-target}/keyboard-lint" \
+    "${KEYBOARD_CRATES[@]}" -- "${LINTS[@]}"
 }
 
 unused_rust() { cargo machete crates apps/desktop/src-tauri; }
@@ -52,7 +63,7 @@ test_tools() {
 
 check="${1:?which check: build, types, lint, unused or test}"
 found=
-for area in rust app tools; do
+for area in rust app tools keyboard; do
   if [ "${2:-$area}" = "$area" ] && declare -F "${check}_$area" >/dev/null; then
     found=yes
     "${check}_$area"

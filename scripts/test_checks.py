@@ -5,13 +5,14 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 CHECKS = ["build", "types", "lint", "unused", "test"]
-AREAS = {"build": ["app"], "types": ["rust", "app"], "lint": ["rust", "app"], "unused": ["rust", "app"], "test": ["rust", "app", "tools"]}
+AREAS = {"build": ["app"], "types": ["rust", "app"], "lint": ["rust", "app", "keyboard"], "unused": ["rust", "app"], "test": ["rust", "app", "tools"]}
 
 
 def bash():
@@ -87,6 +88,34 @@ class PlantedMistakes(unittest.TestCase):
         self.plant("crates/glassdeck-paths/src/lib.rs", "\npub fn planted(n: u32) -> u32 {\n    return n;\n}\n")
         self.assert_refused("lint", "rust", "needless_return")
 
+    def test_a_lint_warning_in_the_keyboards_linux_code_fails(self):
+        self.plant("crates/glassdeck-receiver/src/linux/mod.rs", "\npub fn planted(n: u32) -> u32 {\n    return n;\n}\n")
+        self.assert_refused("lint", "keyboard", "needless_return")
+
+    def test_linux_code_that_does_not_compile_fails(self):
+        self.plant("crates/glassdeck-receiver/src/linux/mod.rs", '\npub fn planted() -> u32 {\n    "text"\n}\n')
+        self.assert_refused("lint", "keyboard", "mismatched types")
+
+    def test_the_keyboards_code_is_linted_without_docker(self):
+        with mock.patch.dict(os.environ, {"DOCKER_HOST": "tcp://127.0.0.1:1"}):
+            self.assert_passes("lint", "keyboard")
+            self.plant("crates/glassdeck-receiver/src/linux/mod.rs", "\npub fn planted(n: u32) -> u32 {\n    return n;\n}\n")
+            code, output = self.run_script("scripts/check.sh", "lint")
+            self.assertNotEqual(code, 0)
+            self.assertIn("needless_return", output)
+
+    def test_a_rust_exception_needs_a_reason(self):
+        self.assert_passes("lint", "rust")
+        self.plant("crates/glassdeck-paths/src/lib.rs", "\n#[allow(clippy::needless_return)]\npub fn planted(n: u32) -> u32 {\n    return n;\n}\n")
+        self.assert_refused("lint", "rust", "allow_attributes_without_reason")
+
+        # Clippy only sees the exceptions of the system it runs for.
+        listed = subprocess.check_output(["git", "ls-files", "crates/*.rs", "apps/*.rs"], cwd=REPO, text=True).split()
+        for name in listed:
+            code = (REPO / name).read_text(encoding="utf8")
+            for exception in re.finditer(r"#!?\[(?:[^\]\n]*, )?(?:allow|expect)\([^\]]*\]", code):
+                self.assertIn("reason = ", exception[0], name)
+
     def test_a_frontend_lint_problem_fails(self):
         self.plant("apps/desktop/src/planted.ts", 'import { useState } from "react";\nexport function usePlanted(on: boolean) {\n  return on ? useState(0) : null;\n}\n')
         self.assert_refused("lint", "app", "react-hooks/rules-of-hooks")
@@ -135,20 +164,41 @@ class PlantedMistakes(unittest.TestCase):
                 self.assertEqual(code, 0, output)
 
 
+def github_jobs():
+    workflow = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf8")
+    return {name: body for name, body in re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow.split("\njobs:\n")[1])}
+
+
+def needed_by_the_required_check(jobs):
+    return re.search(r"needs: \[(.*)\]", jobs["ci"])[1].split(", ")
+
+
 class GitHub(unittest.TestCase):
+    def test_the_required_check_fails_when_the_keyboards_lint_fails(self):
+        jobs = github_jobs()
+        [linting] = [name for name, body in jobs.items() if "run: bash scripts/check.sh lint keyboard\n" in body]
+        self.assertNotIn("continue-on-error", jobs[linting])
+        needed = needed_by_the_required_check(jobs)
+        script = textwrap.dedent(jobs["ci"].split("run: |\n")[1])
+        for result, passes in [("success", True), ("failure", False), ("cancelled", False), ("skipped", False)]:
+            with self.subTest(result=result):
+                results = " ".join(result if name == linting else "success" for name in needed)
+                ran = subprocess.run([bash(), "-e", "-c", script], env={**os.environ, "RESULTS": results}, capture_output=True)
+                self.assertEqual(ran.returncode == 0, passes)
+
     def test_github_runs_the_same_commands_on_every_pull_request(self):
         commands = json.loads((REPO / ".charter/config.json").read_text(encoding="utf8"))["commands"]
         self.assertEqual([commands[check] for check in CHECKS], [f"bash scripts/check.sh {check}" for check in CHECKS])
 
         workflow = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf8")
         self.assertRegex(workflow, r"(?m)^  pull_request:$")
-        jobs = {name: body for name, body in re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow.split("\njobs:\n")[1])}
+        jobs = github_jobs()
         for check, areas in AREAS.items():
             for area in areas:
                 command = f"run: bash scripts/check.sh {check} {area}"
                 running = [name for name, body in jobs.items() if re.search(rf"(?m){re.escape(command)}$", body)]
                 self.assertTrue(running, f"no job has `{command}`")
-                self.assertIn(running[0], re.search(r"needs: \[(.*)\]", jobs["ci"])[1].split(", "))
+                self.assertIn(running[0], needed_by_the_required_check(jobs))
 
 
 if __name__ == "__main__":
