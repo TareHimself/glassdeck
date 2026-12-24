@@ -232,6 +232,12 @@ pub struct PressValues {
     pub released: f32,
 }
 
+/// What presses are drawn on, `size` pixels big.
+pub struct GlLayer {
+    pub framebuffer: glow::Framebuffer,
+    pub size: (u32, u32),
+}
+
 /// A shader effect, drawn with GL once for each press, as the app's preview draws it.
 pub struct GlEffect {
     stage: Stage,
@@ -242,22 +248,21 @@ impl GlEffect {
         Ok(Self { stage: Stage::new(gl, fragment)? })
     }
 
-    /// Draws `press` over what's in `framebuffer`, a layer `size` big, only inside `area` (x, y, width
-    /// and height in its pixels, rows from the top, as the picture is read back).
+    /// Draws `press` over what's in `layer`, only inside `area` (x, y, width and height in its pixels,
+    /// rows from the top, as the picture is read back).
     ///
     /// # Safety
-    /// The context is current, and `framebuffer` is live and `size`.
-    #[allow(clippy::too_many_arguments)]
+    /// The context is current, and the layer's framebuffer is live and its size.
     pub unsafe fn draw_press(
         &self,
         gl: &glow::Context,
-        framebuffer: glow::Framebuffer,
-        size: (u32, u32),
+        layer: &GlLayer,
         area: [i32; 4],
         press: &PressValues,
         clock: Clock,
         inputs: &Values,
     ) -> Result<()> {
+        let &GlLayer { framebuffer, size } = layer;
         let stage = &self.stage;
         let uniform = |name: &str| stage.uniforms.get(name);
         // SAFETY: as the caller promised.

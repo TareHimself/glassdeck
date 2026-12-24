@@ -72,7 +72,7 @@ mod linux {
     use glassdeck_gpu::job::{Display, Driver, Job, KeyboardLayout, PanelRotation};
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
     use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, Layer, LayerAction, LayerEvent, Presses, layer_step};
-    use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
+    use glassdeck_gpu::effect_layer::{LayerEffect, Painter, StaleBuffer};
     use glassdeck_gpu::host_frame;
     use glassdeck_gpu::pacing::{Pacing, Vblanks};
     use glassdeck_gpu::state::{CanvasState, ScriptCrashed};
@@ -107,6 +107,29 @@ mod linux {
             format!("{:.1} ms on average, {:.1} ms at worst", ms(self.total) / f64::from(self.count.max(1)), ms(self.worst))
         }
     }
+
+    /// How long key effect frames took since `since`.
+    struct EffectStats {
+        since: Instant,
+        drawing: Durations,
+        /// From a key going down to its frame being handed over
+        handing: Durations,
+    }
+
+    impl EffectStats {
+        fn since(since: Instant) -> Self {
+            Self { since, drawing: Durations::default(), handing: Durations::default() }
+        }
+
+        /// Says nothing when no key was pressed.
+        fn print(&self) {
+            let Self { drawing, handing, .. } = self;
+            if handing.count > 0 {
+                println!("key effect frames: {} drawn in {}; key down to handed over {}", drawing.count, drawing.describe(), handing.describe());
+            }
+        }
+    }
+
     const STATS_EVERY: Duration = Duration::from_secs(5);
 
     pub fn run(job: Job) -> Result<()> {
@@ -353,13 +376,17 @@ mod linux {
         }
     }
 
+    fn effect_buffers(gpu: &Gpu, size: (u32, u32)) -> Result<[DisplayBuffer; EFFECT_BUFFERS]> {
+        let buffers = (0..EFFECT_BUFFERS).map(|_| gpu.plain(size.0, size.1, BufferFormat::Argb8888)).collect::<Result<Vec<_>>>()?;
+        buffers.try_into().map_err(|_| anyhow::anyhow!("there aren't {EFFECT_BUFFERS} key effect buffers"))
+    }
+
     /// Draws `effect` for every press the receiver sends, on the key effect layer, and clears the layer
     /// once every effect has finished. `turned`: the panel is mounted upside down.
     fn key_effects(gpu: &Gpu, compositor: &Compositor, turned: bool, effect: LayerEffect) -> Result<()> {
         let scaled = |side: u16| (f32::from(side) * EFFECT_SCALE).round() as u32;
         let size = (scaled(PANEL.0), scaled(PANEL.1));
-        let buffers = (0..EFFECT_BUFFERS).map(|_| gpu.plain(size.0, size.1, BufferFormat::Argb8888)).collect::<Result<Vec<_>>>()?;
-        let buffers: [DisplayBuffer; EFFECT_BUFFERS] = buffers.try_into().map_err(|_| anyhow::anyhow!("there aren't {EFFECT_BUFFERS} key effect buffers"))?;
+        let buffers = effect_buffers(gpu, size)?;
         let ids = buffers.iter().map(|buffer| compositor.register(buffer.dma_buf.as_fd(), buffer.layout)).collect::<Result<Vec<_>>>()?;
         let mut painter = Painter::open(effect, buffers.each_ref().map(|buffer| (buffer.dma_buf.as_fd(), buffer.layout)), size)?;
         let mut screen = Screen::with_buffers(size, EFFECT_BUFFERS);
@@ -369,7 +396,7 @@ mod linux {
         let mut pacing = Pacing::new(EFFECT_FRAME, Instant::now());
         // The first key down not yet in a frame handed over
         let mut key_at: Option<Instant> = None;
-        let (mut drawing, mut handing, mut stats_since) = (Durations::default(), Durations::default(), Instant::now());
+        let mut stats = EffectStats::since(Instant::now());
         println!("glassdeck-gpu: {}, at {}x{}", painter.kind(), size.0, size.1);
         loop {
             let busy = !presses.is_empty() || layer == Layer::Effects;
@@ -435,16 +462,9 @@ mod linux {
             }
             let now = Instant::now();
             pacing.frame_started(now);
-            if stats_since.elapsed() >= EFFECT_STATS_EVERY {
-                if handing.count > 0 {
-                    println!(
-                        "key effect frames: {} drawn in {}; key down to handed over {}",
-                        drawing.count,
-                        drawing.describe(),
-                        handing.describe()
-                    );
-                }
-                (drawing, handing, stats_since) = (Durations::default(), Durations::default(), now);
+            if stats.since.elapsed() >= EFFECT_STATS_EVERY {
+                stats.print();
+                stats = EffectStats::since(now);
             }
             painter.place(&mut presses, &mut screen, now, size)?;
             let stale = screen.take_stale(index)?;
@@ -452,11 +472,11 @@ mod linux {
                 free.push(index);
                 continue;
             }
-            painter.redraw(&mut screen, &presses, index, &stale, now, size, turned)?;
-            drawing.record(now.elapsed());
+            painter.redraw(&mut screen, &presses, now, &StaleBuffer { index, stale: &stale, size, turned })?;
+            stats.drawing.record(now.elapsed());
             compositor.present(ids[index])?;
             if let Some(key_at) = key_at.take() {
-                handing.record(key_at.elapsed());
+                stats.handing.record(key_at.elapsed());
             }
             (layer, _) = layer_step(layer, LayerEvent::Drew { effects: !presses.is_empty(), at: now });
         }

@@ -2,7 +2,7 @@
 //! the descriptors and strings written to ep0, the events read back from it, and what each event does.
 //! The I/O lives in the platform module.
 //! Layouts follow linux/usb/functionfs.h and linux/usb/ch9.h (GPL-2.0 WITH Linux-syscall-note).
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 
 use anyhow::{Result, bail};
 use glassdeck_proto::usb::{

@@ -65,11 +65,11 @@ impl Change {
 }
 
 /// The first layer a label goes on: past any instance's number, so labels draw over every widget.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "only the keyboard draws labels as layers"))]
 const FIRST_LABEL_LAYER: u32 = 1 << 31;
 
 /// What a change does to the key layer's layers, where widgets and the labels over them are drawn alike.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "only the keyboard draws labels as layers"))]
 pub enum LayerChange {
     Put { layer: u32, at: Rect, look: Drawn },
     Remove { layer: u32 },
@@ -77,12 +77,12 @@ pub enum LayerChange {
 
 /// Gives each place a label goes its own layer, above every widget, so a label replaces what was at its place.
 #[derive(Default)]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "only the keyboard draws labels as layers"))]
 pub struct LabelLayers {
     places: Vec<Rect>,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "only the keyboard draws labels as layers"))]
 impl LabelLayers {
     /// The change on the key layer's layers; a label's place gets a layer the first time it's seen.
     pub fn layer_change(&mut self, change: Change) -> LayerChange {

@@ -198,7 +198,7 @@ fn adc_range(x: i32) -> u16 {
 
 /// Consecutive excursions, with gaps of up to three quiet sensors, are one local field. Each key
 /// inside it is judged on both its sides against the field's center.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
 fn classify_row(
     row: usize,
     map: &[u8],

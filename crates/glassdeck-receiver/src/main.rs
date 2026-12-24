@@ -1,7 +1,8 @@
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod back_buffer;
 mod blocked;
+mod compose;
 mod director;
 mod effect_feed;
 mod handover;
@@ -13,27 +14,27 @@ mod scanner_out;
 mod key_presses;
 mod keymap_file;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod kept_framebuffers;
 mod local;
 mod mailbox;
 mod mp4;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod compressed;
 mod overlay;
 mod playout;
 mod presentation;
 mod put;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod request;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod scanout;
 mod screen;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard uses it, but its tests run anywhere"))]
 mod screenshot;
 mod sessions;
 mod stats;
@@ -52,7 +53,7 @@ mod platform;
 #[path = "windows/mod.rs"]
 mod platform;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender, SyncSender};
@@ -69,8 +70,9 @@ use glassdeck_proto::connection::{Connection, Reading};
 use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, ScriptTarget, SessionState, StreamInfo, WidgetSlot, step, unix_micros};
 
 use blocked::BlockedPackages;
+use compose::compose_loop;
 use director::{Director, SharedDirector, lock};
-use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
+use effect_feed::EffectFeed;
 use glassdeck_layout::{Layout, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
@@ -80,22 +82,17 @@ use scanner_out::ScannerOut;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
 use key_presses::ReportStats;
-use indicator::{Busy, Indicator, Look, UploadProgress};
-use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
+use indicator::UploadProgress;
+use mailbox::{Mailbox, Mailboxes, ShownFrame, Timing};
 use overlay::Labels;
 use platform::{Compositor, Decoder};
 use playout::{PlayoutClock, steady_micros, wait_until};
-use presentation::Outcome;
 use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use sessions::Listener;
-use stats::{FrameTimes, LatencyStats};
-use handover::Handover;
-use mailbox::FeedId;
 use upstream::Upstream;
-use widgets::{Change, Changes, Input};
+use widgets::{Changes, Input};
 
-const STATS_INTERVAL: Duration = Duration::from_secs(1);
 const EFFECT_REPORT_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Parser)]
@@ -195,7 +192,18 @@ fn run() -> Result<()> {
         block_remembered(&cli.state, &cli.packages, &blocked);
     }
     let start = last_starts.start();
-    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file, Arc::clone(&blocked), start));
+    let effects = Arc::new(KeyEffectSlot::start_saved(
+        key_effect::Config {
+            registrar: compositor.effects_registrar(),
+            feed: Arc::clone(&effect_feed),
+            packages: cli.packages.clone(),
+            state: cli.state.clone(),
+            layout: variant,
+            font: font_file,
+            blocked: Arc::clone(&blocked),
+        },
+        start,
+    ));
     let background_keys = Arc::new(BackgroundKeys::default());
     let scanner = Arc::new(ScannerOut::default());
     let (widgets, widget_inputs) = mpsc::channel();
@@ -244,21 +252,22 @@ fn run() -> Result<()> {
     let uploads = Arc::new(UploadProgress::new(compositor.doorbell()));
     let (on_screen, screen_owners) = mpsc::channel();
     let director = Director::start(
-        cli.packages,
-        cli.state,
-        Arc::clone(&blocked),
-        compositor.registrar(),
-        Arc::clone(&mailboxes),
-        variant,
-        background_keys,
-        Arc::clone(&upstream),
+        director::Config {
+            packages: cli.packages,
+            state: cli.state,
+            blocked: Arc::clone(&blocked),
+            registrar: compositor.registrar(),
+            mailboxes: Arc::clone(&mailboxes),
+            layout: variant,
+            background_keys,
+            upstream: Arc::clone(&upstream),
+        },
         screen_owners,
         start,
     )?;
-    let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
-    thread::Builder::new()
-        .name("receive".into())
-        .spawn(move || accept_loop(&*listener, over_usb, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale, &caps))?;
+    let receiver = Receiver { mailboxes: Arc::clone(&mailboxes), director, widgets, folders, upstream, blocked, effects, locale, caps };
+    let progress = Arc::clone(&uploads);
+    thread::Builder::new().name("receive".into()).spawn(move || accept_loop(&*listener, over_usb, &progress, &receiver))?;
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
 }
 
@@ -366,22 +375,22 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
     }
 }
 
+/// What a connection's messages reach.
+struct Receiver {
+    mailboxes: Arc<Mailboxes>,
+    director: SharedDirector,
+    widgets: Sender<Input>,
+    folders: Folders,
+    upstream: Arc<Upstream>,
+    blocked: Arc<BlockedPackages>,
+    effects: Arc<KeyEffectSlot>,
+    locale: kept_locale::KeptLocale,
+    caps: Arc<Mutex<KeyCaps>>,
+}
+
 /// The receiver is a server: one sender at a time, and a broken connection is reported, not fatal.
-#[expect(clippy::too_many_arguments)]
-fn accept_loop(
-    listener: &dyn Listener,
-    over_usb: bool,
-    mailboxes: &Mailboxes,
-    director: &SharedDirector,
-    widgets: &Sender<Input>,
-    folders: &Folders,
-    upstream: &Upstream,
-    blocked: &BlockedPackages,
-    uploads: &UploadProgress,
-    effects: &KeyEffectSlot,
-    locale: &kept_locale::KeptLocale,
-    caps: &Mutex<KeyCaps>,
-) {
+fn accept_loop(listener: &dyn Listener, over_usb: bool, uploads: &UploadProgress, receiver: &Receiver) {
+    let Receiver { director, folders, upstream, blocked, .. } = receiver;
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
         platform::exit_now(1);
@@ -404,7 +413,7 @@ fn accept_loop(
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale, caps);
+                let served = serve(&*session, &pieces, receiver);
                 drop(pieces);
                 served
             });
@@ -467,20 +476,8 @@ impl Session {
     }
 }
 
-#[expect(clippy::too_many_arguments)]
-fn serve(
-    connection: &dyn Connection,
-    mailboxes: &Mailboxes,
-    director: &SharedDirector,
-    widgets: &Sender<Input>,
-    pieces: &SyncSender<PutFile>,
-    upstream: &Upstream,
-    folders: &Folders,
-    blocked: &BlockedPackages,
-    effects: &KeyEffectSlot,
-    locale: &kept_locale::KeptLocale,
-    caps: &Mutex<KeyCaps>,
-) -> Result<()> {
+fn serve(connection: &dyn Connection, pieces: &SyncSender<PutFile>, receiver: &Receiver) -> Result<()> {
+    let Receiver { mailboxes, director, widgets, folders, upstream, blocked, effects, locale, caps } = receiver;
     let mut session = Session::Idle;
 
     while let Some(message) = Message::read_from(&mut Reading(connection))? {
@@ -592,141 +589,4 @@ pub(crate) fn report(result: Result<()>) {
     if let Err(e) = result {
         eprintln!("error: {e:#}");
     }
-}
-
-/// `on_screen` hears each feed whose first picture has gone up, replacing what was there.
-#[expect(clippy::too_many_lines)]
-fn compose_loop(
-    mailboxes: &Mailboxes,
-    changes: &Changes,
-    uploads: &UploadProgress,
-    effects: &EffectFeed,
-    on_screen: &Sender<FeedId>,
-    mut compositor: Compositor,
-) -> Result<()> {
-    let mut stats = LatencyStats::default();
-    let mut stats_since = Instant::now();
-    let mut in_flight: HashMap<u64, (FeedId, Timing)> = HashMap::new();
-    let mut next_token = 0;
-    let mut feeds = Handover::<FeedId>::default();
-    let mut line = Indicator::idle(Instant::now());
-    let mut line_on_panel = Look::BLANK;
-    // Key effect pictures, with when the key press each is the first to show went down, and when each was
-    // handed over
-    let mut effect_tokens: HashMap<u64, (Option<u64>, u64)> = HashMap::new();
-    let mut effect_times = EffectTimes::default();
-    let mut effect_report_since = Instant::now();
-
-    while compositor.is_open() {
-        let Taken { switches, frames, replaced } = mailboxes.take();
-        stats = stats.replaced(replaced);
-        let changed = changes.take();
-        let effect_frame = effects.take();
-        let idle = frames.is_empty() && switches.is_empty() && changed.is_empty() && effect_frame.is_none();
-        if !changed.is_empty() {
-            compositor.show_changes(changed)?;
-        }
-        for event in switches {
-            feeds = handover::step(feeds, event).handover;
-        }
-        for (feed, ShownFrame { picture, timing }) in frames {
-            let step = handover::step(feeds, handover::Event::Picture(feed));
-            feeds = step.handover;
-            match step.effect {
-                Some(handover::Effect::Show | handover::Effect::TakeOver) => {}
-                Some(handover::Effect::Drop | handover::Effect::Up) | None => continue,
-            }
-            in_flight.insert(next_token, (feed, timing));
-            compositor.submit(picture, next_token)?;
-            next_token += 1;
-        }
-        if let Some((frame, pressed_us, handed_us)) = effect_frame {
-            match frame {
-                EffectFrame::Show(picture) => {
-                    effect_tokens.insert(next_token, (pressed_us, handed_us));
-                    compositor.submit_effect(picture, next_token)?;
-                    next_token += 1;
-                }
-                EffectFrame::Off => compositor.effects_off()?,
-            }
-        }
-        let now = Instant::now();
-        let busy = match uploads.get() {
-            Some(fraction) => Busy::Uploading(fraction),
-            None if feeds.waiting() => Busy::Waiting,
-            None => Busy::Idle,
-        };
-        line = line.advance(now, busy);
-        let look = line.look();
-        if look != line_on_panel {
-            compositor.show_changes(vec![Change::Label { at: Indicator::rect(), pixels: look.pixels() }])?;
-            line_on_panel = look;
-        }
-        compositor.commit_when_due()?;
-        for outcome in compositor.poll()? {
-            let token = match outcome {
-                Outcome::Presented { token, .. } | Outcome::Dropped { token } => token,
-            };
-            if let Some((pressed_us, handed_us)) = effect_tokens.remove(&token) {
-                match (outcome, pressed_us) {
-                    (Outcome::Presented { at_us, .. }, pressed_us) => {
-                        effect_times.record_frame(at_us.saturating_sub(handed_us));
-                        if let Some(pressed_us) = pressed_us {
-                            effect_times.record_press(at_us.saturating_sub(pressed_us));
-                        }
-                    }
-                    // The next picture shown shows the press instead.
-                    (Outcome::Dropped { .. }, Some(pressed_us)) => effects.pressed(pressed_us),
-                    (Outcome::Dropped { .. }, None) => {}
-                }
-                continue;
-            }
-            stats = match outcome {
-                Outcome::Presented { token, at_us } => {
-                    let (feed, timing) = in_flight.remove(&token).context("presented an unknown picture")?;
-                    let step = handover::step(feeds, handover::Event::Presented(feed));
-                    feeds = step.handover;
-                    if step.effect == Some(handover::Effect::Up) {
-                        // It's gone only at shutdown, when nobody needs to hear.
-                        let _ = on_screen.send(feed);
-                    }
-                    match timing {
-                        Timing::Live { capture_us, received_us, decoded_us } => {
-                            stats.record(FrameTimes { capture_us, received_us, decoded_us, displayed_us: at_us })
-                        }
-                        Timing::Paced { late_us } => stats.record_paced(late_us),
-                    }
-                }
-                Outcome::Dropped { token } => {
-                    in_flight.remove(&token);
-                    stats.replaced(1)
-                }
-            };
-        }
-        if idle {
-            let until_stats = STATS_INTERVAL.saturating_sub(stats_since.elapsed());
-            let until_line = line.next_change().map(|at| at.saturating_duration_since(Instant::now()));
-            compositor.wait(until_line.map_or(until_stats, |until_line| until_line.min(until_stats)))?;
-        }
-
-        if effect_report_since.elapsed() >= EFFECT_REPORT_EVERY {
-            if let Some(summary) = effect_times.take_summary() {
-                println!("{summary}");
-            }
-            if let Some(summary) = compositor.take_commit_summary() {
-                println!("{summary}");
-            }
-            effect_report_since = Instant::now();
-        }
-        if stats_since.elapsed() >= STATS_INTERVAL {
-            compositor.answer_screenshot();
-            if let Some(summary) = stats.summary(stats_since.elapsed().as_secs_f64()) {
-                println!("recv: {summary}");
-                compositor.set_status(&summary);
-            }
-            stats = LatencyStats::default();
-            stats_since = Instant::now();
-        }
-    }
-    Ok(())
 }

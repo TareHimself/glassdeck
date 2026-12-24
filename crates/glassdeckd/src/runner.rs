@@ -310,6 +310,17 @@ impl StatusBoard {
     }
 }
 
+/// What the runner works with for as long as it runs.
+#[derive(Clone)]
+pub struct Config {
+    pub uplink: Arc<Uplink>,
+    pub token: String,
+    pub status: Arc<StatusBoard>,
+    pub feeds: Arc<Feeds>,
+    pub attachments: Arc<Attachments>,
+    pub canvas_frames: Arc<CanvasFrames>,
+}
+
 #[derive(Clone)]
 pub struct Runner {
     events: Sender<RunnerEvent>,
@@ -326,22 +337,11 @@ struct Sent {
 
 impl Runner {
     /// `events` and `inbox` are one channel, made by the caller so the Link can report LinkUp into it.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start(
-        uplink: Arc<Uplink>,
-        token: String,
-        events: Sender<RunnerEvent>,
-        inbox: Receiver<RunnerEvent>,
-        status: Arc<StatusBoard>,
-        feeds: Arc<Feeds>,
-        attachments: Arc<Attachments>,
-        canvas_frames: Arc<CanvasFrames>,
-    ) -> Result<Self> {
-        let runner = Self { events: events.clone(), status: Arc::clone(&status), sent: Arc::default() };
-        let looped = events.clone();
-        thread::Builder::new().name("sources".into()).spawn(move || {
-            Loop { uplink, token, status, events: looped, feeds, attachments, canvas_frames, background: None, running: HashMap::new() }.run(inbox)
-        })?;
+    pub fn start(config: Config, events: Sender<RunnerEvent>, inbox: Receiver<RunnerEvent>) -> Result<Self> {
+        let runner = Self { events: events.clone(), status: Arc::clone(&config.status), sent: Arc::default() };
+        thread::Builder::new()
+            .name("sources".into())
+            .spawn(move || Loop { config, events, background: None, running: HashMap::new() }.run(inbox))?;
         Ok(runner)
     }
 
@@ -413,13 +413,8 @@ impl Runner {
 }
 
 struct Loop {
-    uplink: Arc<Uplink>,
-    token: String,
-    status: Arc<StatusBoard>,
+    config: Config,
     events: Sender<RunnerEvent>,
-    feeds: Arc<Feeds>,
-    attachments: Arc<Attachments>,
-    canvas_frames: Arc<CanvasFrames>,
     /// The canvas the host draws whenever nothing else plays
     background: Option<HostCanvas>,
     running: HashMap<u64, Running>,
@@ -454,7 +449,7 @@ impl Loop {
         let mut next_worker = 1;
         for event in inbox {
             state = self.handle(state, event, &mut next_worker);
-            if state.waits_for_keyboard() && self.uplink.link() == KeyboardLink::Connected {
+            if state.waits_for_keyboard() && self.config.uplink.link() == KeyboardLink::Connected {
                 // Its LinkUp came while it was still running, before it found the Link down, so it
                 // won't come again.
                 state = self.handle(state, RunnerEvent::LinkUp, &mut next_worker);
@@ -466,7 +461,7 @@ impl Loop {
         if let RunnerEvent::WorkerEnded { worker, .. } = event
             && let Some(Running::Worker(process)) = self.running.remove(&worker)
         {
-            self.feeds.keyboard_ended(&process);
+            self.config.feeds.keyboard_ended(&process);
         }
         let choice = match &event {
             RunnerEvent::Start(playing) => Some(Some(playing.clone())),
@@ -511,7 +506,7 @@ impl Loop {
 
     /// `choice` is what a start or stop chose, when that's what led here.
     fn show(&self, state: &RunnerState, choice: Option<Option<Playing>>) {
-        self.status.update(|board| {
+        self.config.status.update(|board| {
             if let Some(chosen) = choice {
                 (board.choice, board.chosen) = (board.choice + 1, chosen);
             }
@@ -524,22 +519,21 @@ impl Loop {
             WorkerRequest::Source { .. } => format!("Source {id}"),
             WorkerRequest::HostCanvas { .. } => format!("Background {id}"),
         };
-        let (process, listener) = WorkerProcess::spawn(label, &request, &self.token)?;
+        let (process, listener) = WorkerProcess::spawn(label, &request, &self.config.token)?;
         self.running.insert(id, Running::Worker(Arc::clone(&process)));
-        let (uplink, events, token) = (Arc::clone(&self.uplink), self.events.clone(), self.token.clone());
-        let (feeds, canvas_frames) = (Arc::clone(&self.feeds), Arc::clone(&self.canvas_frames));
+        let (config, events) = (self.config.clone(), self.events.clone());
         thread::Builder::new().name(format!("source {id}")).spawn(move || {
-            let outcome = forward(id, &process, listener, &token, &request, &uplink, &events, &feeds, &canvas_frames);
+            let outcome = forward(id, &process, listener, &request, &config, &events);
             let _ = events.send(RunnerEvent::WorkerEnded { worker: id, outcome });
         })?;
         Ok(())
     }
 
     fn relay_attached(&mut self, id: u64, name: &StreamName) -> Result<()> {
-        let (tapped, frames) = self.attachments.tap_link(name).with_context(|| format!("no stream {name} is attached"))?;
+        let (tapped, frames) = self.config.attachments.tap_link(name).with_context(|| format!("no stream {name} is attached"))?;
         let stopped = Arc::new(AtomicBool::new(false));
-        let (uplink, events, ending) = (Arc::clone(&self.uplink), self.events.clone(), Arc::clone(&stopped));
-        let cut = self.attachments.cut_reasons(&tapped);
+        let (uplink, events, ending) = (Arc::clone(&self.config.uplink), self.events.clone(), Arc::clone(&stopped));
+        let cut = self.config.attachments.cut_reasons(&tapped);
         let relay = thread::Builder::new().name(format!("attached {id}")).spawn(move || {
             let outcome = forward_attached(id, frames, &ending, &uplink, &events, cut);
             let _ = events.send(RunnerEvent::WorkerEnded { worker: id, outcome });
@@ -590,18 +584,15 @@ fn forward_attached(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn forward(
     id: u64,
     process: &Arc<WorkerProcess>,
     listener: TcpListener,
-    token: &str,
     request: &WorkerRequest,
-    uplink: &Uplink,
+    config: &Config,
     events: &Sender<RunnerEvent>,
-    feeds: &Arc<Feeds>,
-    canvas_frames: &CanvasFrames,
 ) -> Outcome {
+    let Config { uplink, token, feeds, canvas_frames, .. } = config;
     let socket = match process.accept(listener, token) {
         Ok(socket) => socket,
         Err(e) => {

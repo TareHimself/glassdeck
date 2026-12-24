@@ -396,7 +396,7 @@ impl Thermal {
     /// Runs after a sweep's key decisions, before the idle and held guards. Baseline changes and
     /// guards take effect on the next sweep. Returns true when the depth tracker and rapid travel
     /// histories must restart. `module_fields`: an accessory is over the reference sensors.
-    #[expect(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "kept as ported, to compare with the C")]
     pub fn after_scan(
         &mut self,
         layout: KeyframeLayout,

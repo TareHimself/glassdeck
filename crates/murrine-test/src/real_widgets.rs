@@ -292,16 +292,10 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
     let captures = CAPTURES.iter().map(Capture::read).collect::<Result<Vec<_>>>()?;
     let (size, turned, widgets): Stack =
         rmpv::ext::from_value(rmpv::decode::read_value(&mut &STACK[..])?)?;
-    let placed = |layer: u32| -> Result<(Rect, Drawn)> {
-        let (name, at) = widgets.get(layer as usize).context("there's no such layer")?;
-        let capture = captures.iter().find(|capture| capture.name == name);
-        let (at, shapes) = capture.with_context(|| format!("there's no {name}"))?.at(*at);
-        Ok((at, Drawn::Scene(shapes)))
-    };
-    let layers = widgets.len() as u32;
+    let stack = PlacedCaptures { captures, widgets };
     let mut screen = Screen::new(size);
-    for layer in 0..layers {
-        let (at, look) = placed(layer)?;
+    for layer in 0..stack.layers() {
+        let (at, look) = stack.placed(layer)?;
         screen.put(layer, at, look)?;
     }
 
@@ -330,22 +324,7 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
     let mut last = None;
     let mut waits = Duration::ZERO;
     for update in 0..UPDATES {
-        let layer = update / 2 % layers;
-        match (update % 2, update / 2 % 3) {
-            (0, 0) => screen.remove(layer),
-            (0, 1) => {
-                let pixel = 0x8040_2060 + update;
-                screen.put(layer, Rect { x: 50, y: 40, w: 200, h: 150 }, Drawn::Pixels(vec![pixel; 200 * 150]))?;
-            }
-            (0, _) => {
-                let (at, look) = placed((layer + 1) % layers)?;
-                screen.put(layer, Rect { x: at.x / 2, y: at.y / 2, ..at }, look)?;
-            }
-            _ => {
-                let (at, look) = placed(layer)?;
-                screen.put(layer, at, look)?;
-            }
-        }
+        stack.update(&mut screen, update)?;
         let index = update as usize % buffers.len();
         let stale = screen.take_stale(index)?;
         let unused = screen.take_unused();
@@ -380,28 +359,76 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
 
     let reference = picture(STACK_REFERENCE, [size.0, size.1])?;
     for (index, buffer) in buffers.iter_mut().enumerate() {
-        let (largest, outside) = buffer.with_words(|words| {
-            let (mut largest, mut outside) = (0, 0);
-            for (i, &got) in (0..).zip(words.iter()) {
-                let (x, y): (u32, u32) = (i % SIZE.0, i / SIZE.0);
-                if at.intersection(Rect { x, y, w: 1, h: 1 }).is_none() {
-                    outside += u32::from(got != UNTOUCHED);
-                    continue;
-                }
-                let want = reference[((y - at.y) * at.w + x - at.x) as usize].to_le_bytes();
-                let [b, g, r, a] = got.to_le_bytes();
-                let channels = [r, g, b, a].into_iter().zip(want);
-                largest = channels.map(|(got, want)| got.abs_diff(want)).fold(largest, u8::max);
-            }
-            (largest, outside)
-        })?;
-        println!(
-            "as the receiver draws, buffer {index}: largest difference {largest} \
-             (allowed {TOLERANCE}), {outside} changed outside"
-        );
-        ensure!(largest <= TOLERANCE && outside == 0, "buffer {index} is wrong");
+        check_receivers(index, buffer, SIZE.0, at, &reference)?;
     }
     println!("milestone 4, drawing as the receiver does: PASS");
+    Ok(())
+}
+
+/// The captures of a stack, and where each of its layers goes.
+struct PlacedCaptures {
+    captures: Vec<Capture>,
+    widgets: Vec<(String, (u32, u32))>,
+}
+
+impl PlacedCaptures {
+    fn layers(&self) -> u32 {
+        self.widgets.len() as u32
+    }
+
+    fn placed(&self, layer: u32) -> Result<(Rect, Drawn)> {
+        let (name, at) = self.widgets.get(layer as usize).context("there's no such layer")?;
+        let capture = self.captures.iter().find(|capture| capture.name == name);
+        let (at, shapes) = capture.with_context(|| format!("there's no {name}"))?.at(*at);
+        Ok((at, Drawn::Scene(shapes)))
+    }
+
+    /// Even updates remove, cover or move a layer, and the odd one after puts it back.
+    fn update(&self, screen: &mut Screen, update: u32) -> Result<()> {
+        let layer = update / 2 % self.layers();
+        match (update % 2, update / 2 % 3) {
+            (0, 0) => {
+                screen.remove(layer);
+                Ok(())
+            }
+            (0, 1) => {
+                let pixel = 0x8040_2060 + update;
+                screen.put(layer, Rect { x: 50, y: 40, w: 200, h: 150 }, Drawn::Pixels(vec![pixel; 200 * 150]))
+            }
+            (0, _) => {
+                let (at, look) = self.placed((layer + 1) % self.layers())?;
+                screen.put(layer, Rect { x: at.x / 2, y: at.y / 2, ..at }, look)
+            }
+            _ => {
+                let (at, look) = self.placed(layer)?;
+                screen.put(layer, at, look)
+            }
+        }
+    }
+}
+
+/// `buffer`, whose rows are `width` pixels, should hold `reference` in `at`, and nothing round it.
+fn check_receivers(index: usize, buffer: &mut Buffer, width: u32, at: Rect, reference: &[u32]) -> Result<()> {
+    let (largest, outside) = buffer.with_words(|words| {
+        let (mut largest, mut outside) = (0, 0);
+        for (i, &got) in (0..).zip(words.iter()) {
+            let (x, y): (u32, u32) = (i % width, i / width);
+            if at.intersection(Rect { x, y, w: 1, h: 1 }).is_none() {
+                outside += u32::from(got != UNTOUCHED);
+                continue;
+            }
+            let want = reference[((y - at.y) * at.w + x - at.x) as usize].to_le_bytes();
+            let [b, g, r, a] = got.to_le_bytes();
+            let channels = [r, g, b, a].into_iter().zip(want);
+            largest = channels.map(|(got, want)| got.abs_diff(want)).fold(largest, u8::max);
+        }
+        (largest, outside)
+    })?;
+    println!(
+        "as the receiver draws, buffer {index}: largest difference {largest} \
+         (allowed {TOLERANCE}), {outside} changed outside"
+    );
+    ensure!(largest <= TOLERANCE && outside == 0, "buffer {index} is wrong");
     Ok(())
 }
 

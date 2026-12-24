@@ -93,7 +93,7 @@ impl Overlay {
     }
 
     /// Every key's cap with its label, each covering just that key, as the key layer's label layers start.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code, reason = "only the keyboard has a label plane"))]
     pub fn all_key_labels(labels: &Labels, width: usize, height: usize) -> Vec<Change> {
         let all: Vec<(usize, Cap)> = base_labels(&labels.keymap, labels.variant).into_iter().map(Cap::Label).enumerate().collect();
         Self::caps(labels, &all, width, height)
@@ -147,7 +147,7 @@ impl Overlay {
     }
 
     /// The labels as a premultiplied-alpha ARGB image, for a display plane that blends in hardware.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code, reason = "only the keyboard has a label plane"))]
     pub fn premultiplied_argb(&self) -> Vec<u32> {
         let mut image = vec![0u32; self.width * self.height];
         for p in &self.pixels {
@@ -199,6 +199,12 @@ struct Canvas {
     pixels: Vec<OverlayPixel>,
 }
 
+struct TextLook {
+    px: f32,
+    color: u32,
+    alpha: u8,
+}
+
 impl Canvas {
     fn plot(&mut self, x: i32, y: i32, color: u32, alpha: u8) {
         let inside = x >= 0 && y >= 0 && (x as usize) < self.width && (y as usize) < self.height;
@@ -212,7 +218,7 @@ impl Canvas {
         self.cap(cap, KEY_RADIUS * scale_y, CAP_BORDER_WIDTH * scale_y);
         let label_px = fitted_size(font, label, LABEL_PX * scale_y, cap.w as f32 - 2.0 * LABEL_SIDE_PAD * scale_x);
         let (left, baseline) = centred(font, label, label_px, cap);
-        self.text(font, label, left, baseline, label_px, LABEL_COLOR, LABEL_ALPHA);
+        self.text(font, label, (left, baseline), TextLook { px: label_px, color: LABEL_COLOR, alpha: LABEL_ALPHA });
     }
 
     /// A placed key: the cap, the key's face over it, and the slot's name small in its top left.
@@ -224,7 +230,7 @@ impl Canvas {
         let name_px = NAME_PX * scale_y;
         let capital_height = font.metrics('H', name_px).height as f32;
         let (left, top) = (cap.x as f32 + NAME_PAD * scale_x, cap.y as f32 + NAME_PAD * scale_y);
-        self.text(font, name, left, top + capital_height, name_px, LABEL_COLOR, NAME_ALPHA);
+        self.text(font, name, (left, top + capital_height), TextLook { px: name_px, color: LABEL_COLOR, alpha: NAME_ALPHA });
     }
 
     /// `picture` scaled to cover the rounded cap, its middle kept.
@@ -266,8 +272,8 @@ impl Canvas {
     }
 
     /// `text` starting at `left`, on `baseline`.
-    #[expect(clippy::too_many_arguments)]
-    fn text(&mut self, font: &Font, text: &str, left: f32, baseline: f32, px: f32, color: u32, alpha: u8) {
+    fn text(&mut self, font: &Font, text: &str, (left, baseline): (f32, f32), look: TextLook) {
+        let TextLook { px, color, alpha } = look;
         let mut pen_x = left;
         for c in text.chars() {
             let (metrics, coverage) = font.rasterize(c, px);
@@ -291,7 +297,7 @@ fn rounded_box_distance(px: f32, py: f32, half_w: f32, half_h: f32, radius: f32)
     outside + qx.max(qy).min(0.0) - radius
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only the preview window blends labels itself"))]
 fn blend(dst: u32, src: u32, alpha: u8) -> u32 {
     let a = alpha as u32;
     let mix = |shift: u32| {
@@ -303,7 +309,7 @@ fn blend(dst: u32, src: u32, alpha: u8) -> u32 {
 }
 
 /// Porter-Duff "source over" for a straight-alpha source onto a premultiplied ARGB destination.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "only the keyboard has a label plane"))]
 fn over_premultiplied(dst: u32, color: u32, alpha: u8) -> u32 {
     let a = alpha as u32;
     let keep = 255 - a;

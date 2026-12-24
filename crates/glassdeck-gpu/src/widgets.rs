@@ -388,6 +388,71 @@ fn paint_of(paint: &Paint, area: Area, (ox, oy): (f32, f32)) -> ([f32; 4], Paint
     }
 }
 
+fn prepare_rect(area: Area, fill: Option<&Paint>, stroke: Option<(Color, f32)>, radius: f32, origin: (f32, f32)) -> (Draw, Needs) {
+    let (ox, oy) = origin;
+    let width = stroke.map_or(0.0, |(_, w)| w);
+    let grow = width / 2.0 + FRINGE;
+    let (x, y) = (ox + area.x, oy + area.y);
+    let (first, paint_kind, paint, ramp) = match fill {
+        Some(fill) => paint_of(fill, area, origin),
+        None => ([0.0; 4], PaintKind::Solid, [0.0; 4], None),
+    };
+    let draw = Draw {
+        kind: ShapeKind::Rect,
+        quad: [x - grow, y - grow, area.w + 2.0 * grow, area.h + 2.0 * grow],
+        a: [x + area.w / 2.0, y + area.h / 2.0, area.w / 2.0, area.h / 2.0],
+        b: [radius, width, 0.0, 0.0],
+        first,
+        second: stroke.map_or([0.0; 4], |(color, _)| premultiplied(color)),
+        paint_kind,
+        paint,
+        colour_at: [0.0; 4],
+        data_at: [0.0; 4],
+    };
+    (draw, Needs { ramp, ..Needs::default() })
+}
+
+/// `None` when there's no line to draw.
+fn prepare_graph(points: &[(f32, f32)], bottom: f32, width: f32, color: Color, fill: Option<Color>, (ox, oy): (f32, f32)) -> Option<(Draw, Needs)> {
+    let (Some(first), Some(second), Some(last)) = (points.first(), points.get(1), points.last()) else { return None };
+    let texels: Vec<f32> = points.iter().flat_map(|(x, y)| [ox + x, oy + y, 0.0, 0.0]).collect();
+    let top = points.iter().map(|(_, y)| *y).fold(f32::INFINITY, f32::min);
+    let grow = width / 2.0 + FRINGE;
+    let left = ox + first.0;
+    let draw = Draw {
+        kind: ShapeKind::Graph,
+        quad: [left - grow, oy + top - grow, last.0 - first.0 + 2.0 * grow, bottom.max(top) - top + 2.0 * grow],
+        a: [left, second.0 - first.0, points.len() as f32, width / 2.0],
+        b: [oy + bottom, if fill.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
+        first: premultiplied(color),
+        second: fill.map_or([0.0; 4], premultiplied),
+        paint_kind: PaintKind::Solid,
+        paint: [0.0; 4],
+        colour_at: [0.0; 4],
+        data_at: [0.0; 4],
+    };
+    Some((draw, Needs { data: Some((Data::Points, texels)), ..Needs::default() }))
+}
+
+fn prepare_path(curves: &[[f32; 6]], bounds: Area, area: Area, paint: &Paint, origin: (f32, f32)) -> (Draw, Needs) {
+    let (ox, oy) = origin;
+    let texels: Vec<f32> = curves.iter().flat_map(|c| [ox + c[0], oy + c[1], ox + c[2], oy + c[3], ox + c[4], oy + c[5], 0.0, 0.0]).collect();
+    let (first, paint_kind, spread, ramp) = paint_of(paint, area, origin);
+    let draw = Draw {
+        kind: ShapeKind::Path,
+        quad: [ox + bounds.x - FRINGE, oy + bounds.y - FRINGE, bounds.w + 2.0 * FRINGE, bounds.h + 2.0 * FRINGE],
+        a: [0.0, curves.len() as f32, 0.0, 0.0],
+        b: [0.0; 4],
+        first,
+        second: [0.0; 4],
+        paint_kind,
+        paint: spread,
+        colour_at: [0.0; 4],
+        data_at: [0.0; 4],
+    };
+    (draw, Needs { data: Some((Data::Curves, texels)), ramp, ..Needs::default() })
+}
+
 struct Uploaded {
     texture: glow::Texture,
     used: u64,
@@ -759,32 +824,10 @@ impl ShapePainter {
     }
 
     /// The shader's parameters for `shape` and what it needs bound; `None` when it covers nothing.
-    #[expect(clippy::too_many_lines)]
-    fn prepare(shape: &Shape, (ox, oy): (f32, f32)) -> Option<(Draw, Needs)> {
-        let none = [0.0; 4];
+    fn prepare(shape: &Shape, origin: (f32, f32)) -> Option<(Draw, Needs)> {
+        let (none, (ox, oy)) = ([0.0; 4], origin);
         Some(match shape {
-            Shape::Rect { area, fill, stroke, radius } => {
-                let width = stroke.map_or(0.0, |(_, w)| w);
-                let grow = width / 2.0 + FRINGE;
-                let (x, y) = (ox + area.x, oy + area.y);
-                let (first, paint_kind, paint, ramp) = match fill {
-                    Some(fill) => paint_of(fill, *area, (ox, oy)),
-                    None => (none, PaintKind::Solid, none, None),
-                };
-                let draw = Draw {
-                    kind: ShapeKind::Rect,
-                    quad: [x - grow, y - grow, area.w + 2.0 * grow, area.h + 2.0 * grow],
-                    a: [x + area.w / 2.0, y + area.h / 2.0, area.w / 2.0, area.h / 2.0],
-                    b: [*radius, width, 0.0, 0.0],
-                    first,
-                    second: stroke.map_or(none, |(color, _)| premultiplied(color)),
-                    paint_kind,
-                    paint,
-                    colour_at: [0.0; 4],
-                    data_at: [0.0; 4],
-                };
-                (draw, Needs { ramp, ..Needs::default() })
-            }
+            Shape::Rect { area, fill, stroke, radius } => prepare_rect(*area, fill.as_ref(), *stroke, *radius, origin),
             Shape::Group { .. } => return None,
             Shape::Shadow { area, radius, blur, color } => {
                 let reach = blur / 2.0 + FRINGE;
@@ -821,26 +864,7 @@ impl ShapePainter {
                 };
                 (draw, Needs::default())
             }
-            Shape::Graph { points, bottom, width, color, fill } => {
-                let (Some(first), Some(second), Some(last)) = (points.first(), points.get(1), points.last()) else { return None };
-                let texels: Vec<f32> = points.iter().flat_map(|(x, y)| [ox + x, oy + y, 0.0, 0.0]).collect();
-                let top = points.iter().map(|(_, y)| *y).fold(f32::INFINITY, f32::min);
-                let grow = width / 2.0 + FRINGE;
-                let left = ox + first.0;
-                let draw = Draw {
-                    kind: ShapeKind::Graph,
-                    quad: [left - grow, oy + top - grow, last.0 - first.0 + 2.0 * grow, bottom.max(top) - top + 2.0 * grow],
-                    a: [left, second.0 - first.0, points.len() as f32, width / 2.0],
-                    b: [oy + bottom, if fill.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
-                    first: premultiplied(*color),
-                    second: fill.map_or(none, premultiplied),
-                    paint_kind: PaintKind::Solid,
-                    paint: none,
-                    colour_at: [0.0; 4],
-                    data_at: [0.0; 4],
-                };
-                (draw, Needs { data: Some((Data::Points, texels)), ..Needs::default() })
-            }
+            Shape::Graph { points, bottom, width, color, fill } => prepare_graph(points, *bottom, *width, *color, *fill, origin)?,
             Shape::Bitmap { bitmap, part, area, radius, filter, clip, tint } => {
                 let (x, y) = (ox + area.x, oy + area.y);
                 let (mut left, mut right) = (x, x + area.w);
@@ -866,23 +890,7 @@ impl ShapePainter {
                 };
                 (draw, Needs { bitmap: Some(Arc::clone(bitmap)), part: *part, ..Needs::default() })
             }
-            Shape::Path { curves, bounds, area, paint } => {
-                let texels: Vec<f32> = curves.iter().flat_map(|c| [ox + c[0], oy + c[1], ox + c[2], oy + c[3], ox + c[4], oy + c[5], 0.0, 0.0]).collect();
-                let (first, paint_kind, spread, ramp) = paint_of(paint, *area, (ox, oy));
-                let draw = Draw {
-                    kind: ShapeKind::Path,
-                    quad: [ox + bounds.x - FRINGE, oy + bounds.y - FRINGE, bounds.w + 2.0 * FRINGE, bounds.h + 2.0 * FRINGE],
-                    a: [0.0, curves.len() as f32, 0.0, 0.0],
-                    b: none,
-                    first,
-                    second: none,
-                    paint_kind,
-                    paint: spread,
-                    colour_at: [0.0; 4],
-                    data_at: [0.0; 4],
-                };
-                (draw, Needs { data: Some((Data::Curves, texels)), ramp, ..Needs::default() })
-            }
+            Shape::Path { curves, bounds, area, paint } => prepare_path(curves, *bounds, *area, paint, origin),
         })
     }
 

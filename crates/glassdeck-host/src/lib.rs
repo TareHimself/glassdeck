@@ -182,7 +182,9 @@ impl HostSide {
             Some(script) => {
                 let sockets = websocket::Sockets::new(wake.clone());
                 let print = Some(scrub.print(print));
-                Some(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), sockets, resources, message_limit, print, services, package.as_ref())?)
+                let net = Net::new(wake, print.clone());
+                let package = HostPackage { messages: messages.as_deref(), resources, message_limit, print, id: package.as_ref() };
+                Some(HostVm::start(&script, package, net, sockets, services)?)
             }
             None => None,
         };
@@ -266,6 +268,18 @@ impl HostSide {
     }
 }
 
+/// What `host.luau` gets from the package it's in.
+struct HostPackage<'a> {
+    /// `bridge.luau`
+    messages: Option<&'a str>,
+    /// Gives `script.resources` and `keyboard.resources`
+    resources: Option<PackageResources>,
+    /// The most bytes one message holds
+    message_limit: Option<usize>,
+    print: Option<Print>,
+    id: Option<&'a QualifiedId>,
+}
+
 impl HostVm {
     fn run_answers(&self) -> Result<()> {
         self.net.deliver(self.vm.lua(), &self.waits)?;
@@ -273,19 +287,8 @@ impl HostVm {
         self.vm.resume_answered()
     }
 
-    /// `resources` gives `script.resources` and `keyboard.resources`; `message_limit` caps one message.
-    #[expect(clippy::too_many_arguments)]
-    fn start(
-        script: &str,
-        messages: Option<&str>,
-        net: Rc<Net>,
-        sockets: Rc<websocket::Sockets>,
-        resources: Option<PackageResources>,
-        message_limit: Option<usize>,
-        print: Option<Print>,
-        services: &Services,
-        package: Option<&QualifiedId>,
-    ) -> Result<Self> {
+    fn start(script: &str, package: HostPackage, net: Rc<Net>, sockets: Rc<websocket::Sockets>, services: &Services) -> Result<Self> {
+        let HostPackage { messages, resources, message_limit, print, id } = package;
         let mut vm = Vm::new()?;
         if let Some(print) = print {
             vm.install_print(print)?;
@@ -295,7 +298,7 @@ impl HostVm {
         globals_set_net(lua, &net, &sockets, &waits, wait)?;
         let globals = lua.globals();
         globals.set("system", system_api(lua)?).lua_context("installing system")?;
-        globals.set("store", store::store_api(lua, services.stores.open(package)?)?).lua_context("installing store")?;
+        globals.set("store", store::store_api(lua, services.stores.open(id)?)?).lua_context("installing store")?;
         let live: LiveOutbox = Rc::default();
         globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
         globals.set("image", image_api(lua)?).lua_context("installing image")?;

@@ -255,7 +255,7 @@ fn isqrt32(n: u32) -> u32 {
 
 /// A key's evidence from its two opposite-polarity sensor residuals. `suppress_geom` drops the
 /// geometric part when a neighboring key makes it ambiguous.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
 fn depth_score(
     k: usize,
     keys: usize,
@@ -310,7 +310,7 @@ enum Side {
     PairedRelease,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
 fn flank(
     k: isize,
     dir: isize,
@@ -352,7 +352,7 @@ fn key_strength(i: usize, l: &[i32], r: &[i32], prior: &[i32]) -> i32 {
     ((l[i] + r[i]) / 16).max(prior[i])
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
 fn ambiguous(
     k: usize,
     keys: usize,
@@ -550,7 +550,7 @@ fn lift_group(n: usize, x: &[i32], lobes: &[i32], peak: &[i32], out: &mut [i32])
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "kept as ported, to compare with the C")]
 fn postfit(
     n: usize,
     q: &[i32],

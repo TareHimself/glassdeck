@@ -209,7 +209,7 @@ pub struct AppliedCopies {
 }
 
 /// The last theme pushed.
-#[expect(clippy::large_enum_variant)]
+#[expect(clippy::large_enum_variant, reason = "there's one, for the life of the process")]
 pub enum Current {
     /// What the keyboard is kept up to date with
     Shown { theme: Theme, active: ActiveTheme },

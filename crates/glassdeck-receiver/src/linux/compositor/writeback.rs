@@ -74,7 +74,7 @@ impl Writeback {
             let words = mapping
                 .chunks_exact(pitch)
                 .take(height as usize)
-                .flat_map(|row| row[..width as usize * 4].chunks_exact(4).map(|bytes| u32::from_le_bytes(bytes.try_into().expect("4 bytes"))))
+                .flat_map(|row| row[..width as usize * 4].as_chunks::<4>().0.iter().map(|bytes| u32::from_le_bytes(*bytes)))
                 .collect();
             Ok(words)
         });

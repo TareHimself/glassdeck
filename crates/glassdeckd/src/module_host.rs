@@ -29,7 +29,7 @@ use crate::restarts::Restarts;
 use crate::theme::{self, ActiveTheme, Chosen};
 
 /// What the API tells the module host.
-#[expect(clippy::large_enum_variant)]
+#[expect(clippy::large_enum_variant, reason = "only a few are ever waiting")]
 pub enum HostCommand {
     /// A new active theme
     Theme(ActiveTheme),
@@ -52,18 +52,20 @@ pub fn keyboard_is_there(link: &KeyboardLink) -> bool {
     matches!(link, KeyboardLink::Connected)
 }
 
+/// What the module host starts with.
+pub struct Config {
+    pub packages: PathBuf,
+    /// Where each package's `store` is kept
+    pub stores: PathBuf,
+    pub theme: ActiveTheme,
+    pub uplink: Arc<Uplink>,
+    pub blocked: Arc<BlockedPackages>,
+    pub media: Media,
+}
+
 /// `commands` is the sender of `inbox`, for `net` answers to wake the loop.
-#[expect(clippy::too_many_arguments)]
-pub fn start(
-    packages: PathBuf,
-    stores: PathBuf,
-    theme: ActiveTheme,
-    uplink: Arc<Uplink>,
-    blocked: Arc<BlockedPackages>,
-    media: Media,
-    commands: Sender<HostCommand>,
-    inbox: Receiver<HostCommand>,
-) -> Result<()> {
+pub fn start(config: Config, commands: Sender<HostCommand>, inbox: Receiver<HostCommand>) -> Result<()> {
+    let Config { packages, stores, theme, uplink, blocked, media } = config;
     let wake: Wake = Arc::new(move || drop(commands.send(HostCommand::Answered)));
     thread::Builder::new()
         .name("module host".into())

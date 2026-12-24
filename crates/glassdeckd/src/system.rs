@@ -15,7 +15,7 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Glassdeck";
 
 /// Held for glassdeckd's whole life; a second glassdeckd finds it and exits.
-pub struct SingleInstance(#[allow(dead_code)] HANDLE);
+pub struct SingleInstance(#[expect(dead_code, reason = "it only has to stay open")] HANDLE);
 
 #[derive(Debug)]
 pub struct AlreadyRunning {

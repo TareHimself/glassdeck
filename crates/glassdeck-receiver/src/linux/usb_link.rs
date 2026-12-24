@@ -129,8 +129,8 @@ fn control(mut ep0: File, endpoints: &Endpoints, sessions: &UsbSessions) -> Resu
         if read % EVENT_LEN != 0 {
             bail!("ep0 gave {read} bytes, not whole events");
         }
-        for chunk in buffer[..read].chunks_exact(EVENT_LEN) {
-            let event = decode_event(chunk.try_into().expect("chunks_exact"))?;
+        for chunk in buffer[..read].as_chunks::<EVENT_LEN>().0 {
+            let event = decode_event(chunk)?;
             // The PC gives up on a request it doesn't get an answer to, and tries again.
             if let Err(e) = handle(&event, &ep0, endpoints, sessions) {
                 eprintln!("error: answering {event:?} over USB: {e:#}");

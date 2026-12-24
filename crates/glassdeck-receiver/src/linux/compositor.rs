@@ -580,7 +580,7 @@ impl Compositor {
                 let buffer = &shared.buffer;
                 let mut part = AtomicModeReq::new();
                 for request in [&mut request, &mut part] {
-                    self.effects.add_to(request, buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.size, Some(rotation(false)));
+                    self.effects.add_to(request, self.crtc, self.size, &PlacedPicture::whole(buffer));
                 }
                 parts.push((format!("key effects ({})", self.framebuffer_of(token)), part));
             }
@@ -671,15 +671,15 @@ impl Compositor {
             }
             Picture::Shared(shared) => {
                 let buffer = &shared.buffer;
-                Ok(self.background.show(buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.size, Some(rotation(false))))
+                Ok(self.background.show(self.crtc, self.size, &PlacedPicture::whole(buffer)))
             }
         }
     }
 
     /// A decoded picture on the background layer, turned with the panel.
     fn video_layer_request(&self, fb: framebuffer::Handle, layout: &FrameLayout) -> AtomicModeReq {
-        let turned = Some(rotation(self.rotation == PanelRotation::Turned180));
-        self.background.show(fb, self.crtc, layout.source(), layout.size(), self.size, turned)
+        let turned = rotation(self.rotation == PanelRotation::Turned180);
+        self.background.show(self.crtc, self.size, &PlacedPicture { fb, source: layout.source(), size: layout.size(), rotation: turned })
     }
 
     /// Saves what the panel shows, every layer included, if a screenshot was asked for. A display without a
@@ -812,7 +812,7 @@ impl Registrar {
             fb: fb.context("wrapping the buffer in a framebuffer")?,
             size: (layout.width, layout.height),
         };
-        let request = self.plane.show(buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.screen, Some(rotation(false)));
+        let request = self.plane.show(self.crtc, self.screen, &PlacedPicture::whole(&buffer));
         self.card
             .atomic_commit(AtomicCommitFlags::TEST_ONLY, request)
             .context("the layer cannot show this buffer")?;
@@ -934,42 +934,38 @@ fn pick_planes(card: &Card, resources: &drm::control::ResourceHandles, crtc: crt
     })
 }
 
+/// The `source` part of `fb`, which is `size` big, turned by `rotation`.
+struct PlacedPicture {
+    fb: framebuffer::Handle,
+    source: [u64; 4],
+    size: (u32, u32),
+    rotation: u64,
+}
+
+impl PlacedPicture {
+    /// All of `buffer`, the right way up.
+    fn whole(buffer: &SharedBuffer) -> Self {
+        Self { fb: buffer.fb, source: whole(buffer.size), size: buffer.size, rotation: rotation(false) }
+    }
+}
+
 impl PicturePlane {
-    /// The request that puts the `source` part of `fb` on this plane, scaled to fit the screen, and turned
-    /// by `rotation` if it's given.
-    fn show(
-        &self,
-        fb: framebuffer::Handle,
-        crtc: crtc::Handle,
-        source: [u64; 4],
-        size: (u32, u32),
-        screen: (u32, u32),
-        rotation: Option<u64>,
-    ) -> AtomicModeReq {
+    /// The request that puts `picture` on this plane, scaled to fit the screen.
+    fn show(&self, crtc: crtc::Handle, screen: (u32, u32), picture: &PlacedPicture) -> AtomicModeReq {
         let mut request = AtomicModeReq::new();
-        self.add_to(&mut request, fb, crtc, source, size, screen, rotation);
+        self.add_to(&mut request, crtc, screen, picture);
         request
     }
 
     /// The same, added to `request`.
-    fn add_to(
-        &self,
-        request: &mut AtomicModeReq,
-        fb: framebuffer::Handle,
-        crtc: crtc::Handle,
-        source: [u64; 4],
-        size: (u32, u32),
-        screen: (u32, u32),
-        rotation: Option<u64>,
-    ) {
+    fn add_to(&self, request: &mut AtomicModeReq, crtc: crtc::Handle, screen: (u32, u32), picture: &PlacedPicture) {
+        let &PlacedPicture { fb, source, size, rotation } = picture;
         request.add_property(self.handle, self.fb_id, Value::Framebuffer(Some(fb)));
         request.add_property(self.handle, self.crtc_id, Value::CRTC(Some(crtc)));
         for (property, value) in self.src.iter().zip(source) {
             request.add_property(self.handle, *property, Value::UnsignedRange(value));
         }
-        if let Some(rotation) = rotation {
-            request.add_property(self.handle, self.rotation, Value::Bitmask(rotation));
-        }
+        request.add_property(self.handle, self.rotation, Value::Bitmask(rotation));
         let (dx, dy, dw, dh) = fit(size, screen);
         let dst = [
             Value::SignedRange(dx as i64),

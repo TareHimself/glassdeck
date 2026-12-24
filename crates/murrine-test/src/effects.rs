@@ -9,7 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
+use glassdeck_gpu::effect_layer::{LayerEffect, Painter, StaleBuffer};
 use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
 use glassdeck_gpu::key_effects::Presses;
 use glassdeck_gpu::widgets::screen::Screen;
@@ -142,7 +142,7 @@ fn play(painter: &mut Painter, watch: &mut Watch, scenario: &Scenario, keys: &[g
             continue;
         }
         let placed = begun.elapsed();
-        painter.redraw(&mut screen, &presses, index, &stale, now, size, false)?;
+        painter.redraw(&mut screen, &presses, now, &StaleBuffer { index, stale: &stale, size, turned: false })?;
         let took = begun.elapsed();
         timed.samples.push(watch.counters.take()?);
         timed.clocks.push(watch.clock_mhz()?);

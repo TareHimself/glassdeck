@@ -247,7 +247,7 @@ fn check_headers(frame: &Frame) -> Result<()> {
     let wanted = header_count(row, rows) * HEADER;
     ensure!(wanted as u64 <= size, "they'd take {wanted} bytes of a {size} byte buffer");
     let bytes = read(frame.dma_buf(), wanted)?;
-    for (number, header) in bytes.chunks_exact(HEADER).take(3).enumerate() {
+    for (number, header) in bytes.as_chunks::<HEADER>().0.iter().take(3).enumerate() {
         println!("  header {number}: {}", header.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" "));
     }
     let headers = read_headers(&bytes);
