@@ -30,7 +30,7 @@ export function spriteFacts(file: ResourceFile, sprite: SpriteView): string {
 }
 
 /** Each part's picture, read once per version of the sprite and let go when it changes. */
-export function usePartUrls(id: string, half: Half, sprite: ReadySprite, version: number): string[] {
+function usePartUrls(id: string, half: Half, sprite: ReadySprite, version: number): string[] {
   const [urls, setUrls] = useState<string[]>([]);
   const key = sprite.parts.map((p) => p.path).join("|");
   useEffect(() => {
@@ -47,7 +47,7 @@ export function usePartUrls(id: string, half: Half, sprite: ReadySprite, version
 }
 
 /** The frame shown now, moving on after each frame's delay while `playing`. */
-export function useSpriteClock(delays: number[], playing: boolean, start = 0): [number, (frame: number) => void] {
+function useSpriteClock(delays: number[], playing: boolean, start = 0): [number, (frame: number) => void] {
   const [at, setAt] = useState(start);
   const frame = delays.length > 0 ? at % delays.length : 0;
   useEffect(() => {
@@ -59,7 +59,7 @@ export function useSpriteClock(delays: number[], playing: boolean, start = 0): [
 }
 
 /** One frame of a sprite, scaled to fit `box` square. */
-export function SpriteFrame({ sprite, urls, frame, box }: { sprite: ReadySprite; urls: string[]; frame: number; box: number }) {
+function SpriteFrame({ sprite, urls, frame, box }: { sprite: ReadySprite; urls: string[]; frame: number; box: number }) {
   const scale = Math.min(box / sprite.cell_w, box / sprite.cell_h);
   const w = sprite.cell_w * scale;
   const h = sprite.cell_h * scale;

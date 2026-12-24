@@ -1,0 +1,43 @@
+{
+  "commands": {
+    "build": "bash scripts/check.sh build",
+    "types": "bash scripts/check.sh types",
+    "lint": "bash scripts/check.sh lint",
+    "unused": "bash scripts/check.sh unused",
+    "size": { "missing": "part of lint: 100 lines a function" },
+    "test": "bash scripts/check.sh test",
+    "story": "bash scripts/story.sh {file} \"{name}\""
+  },
+  "folders": [
+    { "path": "crates", "holds": "the Rust crates; each Cargo.toml says which others it may use", "mayImport": [] },
+    { "path": "apps/desktop/src-tauri", "holds": "the app's Rust side: commands, library and previews", "mayImport": ["crates"] },
+    { "path": "apps/desktop/src/ui", "holds": "the UI library every screen is built from", "mayImport": ["apps/desktop/src"] },
+    { "path": "apps/desktop/src/lsp", "holds": "language clients for the editors", "mayImport": ["apps/desktop/src"] },
+    { "path": "apps/desktop/src/mock", "holds": "the pretend backend for tests and dev:mock", "mayImport": ["apps/desktop/src"] },
+    { "path": "apps/desktop/src/generated", "holds": "the canvas preview's bindings, made by pnpm preview-wasm", "mayImport": [] },
+    { "path": "apps/desktop/src/components", "holds": "pieces more than one screen uses", "mayImport": ["apps/desktop/src", "apps/desktop/src/ui", "apps/desktop/src/lsp"] },
+    { "path": "apps/desktop/src/screens", "holds": "one file per page, and the parts only that page uses", "mayImport": ["apps/desktop/src", "apps/desktop/src/ui", "apps/desktop/src/components"] },
+    { "path": "apps/desktop/src", "holds": "the entry point, shared state and calls to the Rust side", "mayImport": ["apps/desktop/src/ui", "apps/desktop/src/components", "apps/desktop/src/screens", "apps/desktop/src/generated", "apps/desktop/src/mock"] },
+    { "path": "apps/desktop", "holds": "build settings and scripts", "mayImport": ["apps/desktop/src", "apps/desktop/src/ui"] },
+    { "path": "apps/docs", "holds": "the docs site", "mayImport": [] },
+    { "path": "firmware", "holds": "the key scanner's firmware", "mayImport": ["crates"] },
+    { "path": "native", "holds": "C and C++ modules and how they are built", "mayImport": [] },
+    { "path": "device", "holds": "the keyboard's packages and their safety guard", "mayImport": [] },
+    { "path": "content", "holds": "sample packages", "mayImport": [] },
+    { "path": "builds", "holds": "gathers each CI build's files", "mayImport": [] },
+    { "path": "notices", "holds": "third-party notices and the licence check", "mayImport": [] },
+    { "path": "scripts", "holds": "the checks Charter and GitHub run", "mayImport": [] }
+  ],
+  "importsCheckedBy": "lint",
+  "testPaths": [
+    "apps/desktop/e2e",
+    "device/test_package_guard.py",
+    "notices/test_notices.py",
+    "scripts/test_checks.py"
+  ],
+  "protected": [
+    "firmware/vendor",
+    "firmware/littlefs"
+  ],
+  "timeoutSeconds": 1800
+}

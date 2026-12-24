@@ -126,6 +126,7 @@ impl Slot {
 
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
+    #[expect(clippy::too_many_arguments)]
     pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant, font: Option<PathBuf>, blocked: Arc<BlockedPackages>, start: Start) -> Self {
         let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout, font, blocked };
         if start == Start::Remembered

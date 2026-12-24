@@ -391,6 +391,7 @@ fn cpu_quality(filter: Filter) -> tiny_skia::FilterQuality {
 
 /// Draws `commands` into a transparent tile of `size`; anything outside it is clipped. Scrolling text
 /// is placed for `now`, keeping its place in `scrolls`.
+#[expect(clippy::too_many_lines)]
 pub fn render(
     commands: &[Command],
     size: (u32, u32),

@@ -46,7 +46,7 @@ export function fileSrc(path: string, version?: number): string {
 }
 
 /** Where the webview loads a still from. */
-export function stillSrc(still: Still): string {
+function stillSrc(still: Still): string {
   return fileSrc(still.path, still.stamp);
 }
 
@@ -123,7 +123,7 @@ function startOwner() {
   });
 }
 
-export function claimCanvas(onChange: (change: CanvasChange) => void): CanvasClaim {
+function claimCanvas(onChange: (change: CanvasChange) => void): CanvasClaim {
   const claim: Claim = { onChange, run: null, wanted: null };
   claims.push(claim);
   startOwner();

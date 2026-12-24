@@ -753,7 +753,7 @@ mod tests {
         let missing = std::env::temp_dir().join("glassdeck-no-servers-here");
         let types = ScriptTypes::untyped(PackageType::Background, &missing).unwrap();
         let temporary = missing.join("temporary");
-        assert!(matches!(launch(LspServer::Slang, &types, Path::new("."), &missing, &temporary), Err(LspError::Unavailable { .. })));
+        assert!(matches!(launch(LspServer::Slang, &types, Path::new("."), &missing, &temporary), Err(LspError::Unavailable)));
         assert!(!temporary.exists());
     }
 }

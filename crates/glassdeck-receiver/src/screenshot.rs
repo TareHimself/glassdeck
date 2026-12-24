@@ -32,7 +32,7 @@ pub fn save(size: (u32, u32), pixels: &[u32], picture: &Path) -> Result<()> {
 fn png((width, height): (u32, u32), pixels: &[u32]) -> Result<Vec<u8>> {
     ensure!(pixels.len() as u64 == u64::from(width) * u64::from(height), "{} pixels aren't {width}x{height}", pixels.len());
     let mut pixmap = Pixmap::new(width, height).with_context(|| format!("a picture can't be {width}x{height}"))?;
-    for (rgba, pixel) in pixmap.data_mut().chunks_exact_mut(4).zip(pixels) {
+    for (rgba, pixel) in pixmap.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
         let [b, g, r, a] = pixel.to_le_bytes();
         rgba.copy_from_slice(&[r, g, b, a]);
     }

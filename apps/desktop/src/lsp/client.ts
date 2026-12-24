@@ -23,7 +23,7 @@ export function serverFor(file: string): LspServer | null {
   }
 }
 
-export function describeLspError(error: LspError): string {
+function describeLspError(error: LspError): string {
   switch (error.kind) {
     case "unavailable":
       return "The language server isn't available. Reinstall the app.";

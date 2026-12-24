@@ -63,7 +63,7 @@ impl Settings {
     }
 
     pub fn get(&self) -> Result<AppSettings, SettingsError> {
-        self.lock().clone()
+        *self.lock()
     }
 
     /// If they can't be read, it's the tray, as that loses nothing.

@@ -275,8 +275,8 @@ mod tests {
     fn changes_start_whats_missing_and_stop_whats_unwatched() {
         let (a, b, c) = (request("a"), request("b"), request("c"));
         assert_eq!(preview_changes(&[a.clone(), b.clone()], &[b.clone(), c.clone()]), (vec![a.clone()], vec![c.clone()]));
-        assert_eq!(preview_changes(&[a.clone()], &[a.clone()]), (vec![], vec![]));
-        assert_eq!(preview_changes(&[], &[a.clone()]), (vec![], vec![a]));
+        assert_eq!(preview_changes(std::slice::from_ref(&a), std::slice::from_ref(&a)), (vec![], vec![]));
+        assert_eq!(preview_changes(&[], std::slice::from_ref(&a)), (vec![], vec![a]));
     }
 
     #[test]

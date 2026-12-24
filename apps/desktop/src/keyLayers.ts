@@ -13,7 +13,7 @@ export async function reloadLayers() {
   useLayerStore.setState({ listed: result.status === "ok" ? { state: "ready", items: result.data.layers, unreadable: result.data.unreadable } : { state: "failed", error: result.error } });
 }
 
-export async function reloadKeySets() {
+async function reloadKeySets() {
   const result = await commands.listKeySets();
   useKeySetStore.setState({ listed: result.status === "ok" ? { state: "ready", items: result.data.sets, unreadable: result.data.unreadable } : { state: "failed", error: result.error } });
 }

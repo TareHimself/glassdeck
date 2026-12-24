@@ -3,7 +3,7 @@ import { commands } from "../bindings";
 import type { FileDrag } from "../fileDrop";
 import { describeLibraryError } from "../library";
 import { jpegUrl, type Thumbnail } from "../previews";
-import { KIND_NAMES } from "../screens/backgroundKinds";
+import { KIND_NAMES } from "./backgroundKinds";
 import { KindIcon, Ring, ThumbnailProblem } from "./Thumbs";
 import thumbs from "./Thumbs.module.css";
 import styles from "./DropOverlay.module.css";

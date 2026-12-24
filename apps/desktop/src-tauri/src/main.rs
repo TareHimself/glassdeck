@@ -58,6 +58,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, Event as _, collect_commands, col
 #[cfg(any(debug_assertions, test))]
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
 
+#[expect(clippy::too_many_lines)]
 fn bindings() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![

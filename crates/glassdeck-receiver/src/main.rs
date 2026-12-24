@@ -367,6 +367,7 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
 }
 
 /// The receiver is a server: one sender at a time, and a broken connection is reported, not fatal.
+#[expect(clippy::too_many_arguments)]
 fn accept_loop(
     listener: &dyn Listener,
     over_usb: bool,
@@ -466,6 +467,7 @@ impl Session {
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn serve(
     connection: &dyn Connection,
     mailboxes: &Mailboxes,
@@ -593,6 +595,7 @@ pub(crate) fn report(result: Result<()>) {
 }
 
 /// `on_screen` hears each feed whose first picture has gone up, replacing what was there.
+#[expect(clippy::too_many_lines)]
 fn compose_loop(
     mailboxes: &Mailboxes,
     changes: &Changes,

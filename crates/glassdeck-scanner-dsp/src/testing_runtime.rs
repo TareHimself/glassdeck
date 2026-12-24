@@ -160,6 +160,7 @@ fn keycode_word(code: KeyCode) -> u32 {
 }
 
 /// Returns the scan hashes and how many scans sent a keyboard report with a key in it.
+#[expect(clippy::too_many_lines)]
 fn runtime_case(
     seed: u32,
     layout: KeyframeLayout,

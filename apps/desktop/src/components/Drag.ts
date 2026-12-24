@@ -12,7 +12,10 @@ export const underPointer: CollisionDetection = (args) => (args.pointerCoordinat
 
 /** What a screen reader hears during a drag, from each draggable's and drop target's `name` data. */
 export function announcements(verb: string): Announcements {
-  const named = (item: { data: { current?: Record<string, unknown> } } | null) => String(item?.data.current?.name ?? "");
+  const named = (item: { data: { current?: Record<string, unknown> } } | null) => {
+    const name = item?.data.current?.name;
+    return typeof name === "string" ? name : "";
+  };
   return {
     onDragStart: ({ active }) => `Picked up ${named(active)}.`,
     onDragOver: ({ active, over }) => (over ? `${named(active)} is over ${named(over)}.` : `${named(active)} is over nothing.`),

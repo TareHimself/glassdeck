@@ -19,7 +19,7 @@ import { describeLibraryError, useBuiltInBackground, useListed } from "../librar
 import { useConverting } from "../conversions";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
-import { KIND_NAMES } from "./backgroundKinds";
+import { KIND_NAMES } from "../components/backgroundKinds";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
 
 type Filter = "all" | BackgroundKind;

@@ -67,7 +67,7 @@ export function MenuItem({ danger, disabled, onSelect, children }: { danger?: bo
 /** A menu entry that goes to another page in the app. */
 export function MenuLink({ to, state, children }: Pick<LinkProps, "to" | "state"> & { children: ReactNode }) {
   return (
-    <AriaMenuItem href={useHref(to)} routerOptions={{ state }} className={classes(ITEM, "text-ink")}>
+    <AriaMenuItem href={useHref(to)} routerOptions={{ state: state as unknown }} className={classes(ITEM, "text-ink")}>
       {children}
     </AriaMenuItem>
   );

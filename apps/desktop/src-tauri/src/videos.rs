@@ -234,7 +234,7 @@ impl Conversions {
 fn refuse_while_converting(id: &str, state: Option<&ConversionState>) -> Result<(), LibraryError> {
     match state {
         Some(ConversionState::Converting { .. }) => Err(LibraryError::StillConverting { id: id.to_owned() }),
-        Some(ConversionState::Failed { .. }) | None => Ok(()),
+        Some(ConversionState::Failed) | None => Ok(()),
     }
 }
 
@@ -407,7 +407,7 @@ mod tests {
         let deck = glassdeck_package::new_manifest(&id, "Film", &crate::library::first_version(), None, glassdeck_package::PackageType::Background, None);
         crate::library::write_manifest(&folder, &deck).unwrap();
         fs::write(folder.join(VIDEO_RECORD), r#"{ "from": "me at home.mp4" }"#).unwrap();
-        assert!(matches!(set_preview(&root, &QualifiedId::parse("background.local.user.film").unwrap(), 2.0), Err(LibraryError::BadVideo { .. })), "it isn't converted yet");
+        assert!(matches!(set_preview(&root, &QualifiedId::parse("background.local.user.film").unwrap(), 2.0), Err(LibraryError::BadVideo)), "it isn't converted yet");
         assert_eq!(read_manifest(&folder).unwrap().get("preview_at"), None);
         fs::remove_dir_all(root).unwrap();
     }

@@ -16,5 +16,5 @@ export function tokenVariables(tokens: typeof Tokens): Record<string, string> {
     ["--line-height", String(tokens.lineHeight)],
     ["--font", tokens.font.body],
     ["--mono", tokens.font.mono],
-  ]);
+  ]) as Record<string, string>;
 }

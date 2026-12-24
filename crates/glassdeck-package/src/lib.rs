@@ -791,7 +791,7 @@ pub(crate) mod tests {
 
         let error = format!("{:#}", effect_deck(&Scratch::new("effect-deck-code"), "shader", &[SHADER]).err().unwrap());
         assert!(error.contains("can't hold") && error.contains(SHADER), "{error}");
-        let error = format!("{:#}", effect_deck(&Scratch::new("effect-no-source"), "shader", &[]).map(|_| ()).and_then(|()| Ok(())).err().map_or(String::new(), |e| format!("{e:#}")));
+        let error = format!("{:#}", effect_deck(&Scratch::new("effect-no-source"), "shader", &[]).err().map_or(String::new(), |e| format!("{e:#}")));
         assert!(error.is_empty(), "a deck with its source is fine: {error}");
 
         let script = Scratch::new("script-effect-board");

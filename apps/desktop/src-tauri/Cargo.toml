@@ -23,7 +23,6 @@ glassdeck-layout.workspace = true
 glassdeck-luau.workspace = true
 glassdeck-luau-check.workspace = true
 glassdeck-platform.workspace = true
-glassdeck-messages.workspace = true
 glassdeck-package.workspace = true
 glassdeck-docs.workspace = true
 glassdeck-paths.workspace = true
@@ -33,7 +32,6 @@ glassdeck-setup.workspace = true
 glassdeck-slang.workspace = true
 glassdeck-widget.workspace = true
 base64.workspace = true
-mlua = { version = "0.12.3", features = ["luau", "serde"] }
 png = "0.18.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
@@ -50,3 +48,7 @@ trash = "5.4.0"
 windows.workspace = true
 stylua = { version = "2", default-features = false, features = ["luau"] }
 
+
+# Its library is called stylua_lib.
+[package.metadata.cargo-machete]
+ignored = ["stylua"]

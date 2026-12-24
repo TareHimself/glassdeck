@@ -174,7 +174,7 @@ const SAMPLE_SETS = ["key_set.local.user.media", "key_set.local.user.shortcuts"]
 
 /** The real commands take u32 sizes and refuse fractions. */
 function wholePixels(w: unknown, h: unknown) {
-  if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`invalid args: a key size must be whole pixels, got ${w} by ${h}`);
+  if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`invalid args: a key size must be whole pixels, got ${String(w)} by ${String(h)}`);
 }
 
 /** A key's face as its set's script might draw it, so the mock's previews look like the keyboard's. */

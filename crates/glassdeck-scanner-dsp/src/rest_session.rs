@@ -190,6 +190,7 @@ impl RestSession {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_lines, clippy::cognitive_complexity)]
     fn recover_row(
         &mut self,
         layout: KeyframeLayout,

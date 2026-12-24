@@ -11,9 +11,9 @@ export type Connection =
 type StatusAnswer = { status: "ok"; data: Status } | { status: "error"; error: GlassdeckdError };
 
 /** What moves the connection on: glassdeckd's updates, and the answer to the status the app asks for as it starts. */
-export type ConnectionChange = GlassdeckdUpdate | { state: "first_status"; answer: StatusAnswer };
+type ConnectionChange = GlassdeckdUpdate | { state: "first_status"; answer: StatusAnswer };
 
-export function nextConnection(current: Connection, change: ConnectionChange): Connection {
+function nextConnection(current: Connection, change: ConnectionChange): Connection {
   switch (change.state) {
     case "starting":
       return { state: "starting" };

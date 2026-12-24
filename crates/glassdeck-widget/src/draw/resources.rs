@@ -159,15 +159,18 @@ impl ResourceCache {
     }
 }
 
+type GlyphKey = (Option<Resource>, char, u32);
+type Glyph = (Metrics, Vec<u8>);
+
 /// Rasterised glyphs by font, character and pixel size, so unchanged text isn't rasterised again.
 #[derive(Default)]
 pub(super) struct GlyphCache {
-    glyphs: HashMap<(Option<Resource>, char, u32), (Metrics, Vec<u8>)>,
+    glyphs: HashMap<GlyphKey, Glyph>,
     bytes: usize,
 }
 
 impl GlyphCache {
-    pub(super) fn glyph(&mut self, font: &Font, which: Option<&Resource>, c: char, px: f32) -> &(Metrics, Vec<u8>) {
+    pub(super) fn glyph(&mut self, font: &Font, which: Option<&Resource>, c: char, px: f32) -> &Glyph {
         let key = (which.cloned(), c, px.to_bits());
         if !self.glyphs.contains_key(&key) {
             let glyph = font.rasterize(c, px);

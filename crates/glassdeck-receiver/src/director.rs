@@ -135,6 +135,7 @@ pub struct Director {
 
 impl Director {
     /// `on_screen` hears each feed whose first picture has gone up, replacing what was there.
+    #[expect(clippy::too_many_arguments)]
     pub fn start(
         packages: PathBuf,
         state: PathBuf,

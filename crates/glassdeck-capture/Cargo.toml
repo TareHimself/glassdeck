@@ -19,3 +19,7 @@ windows-core.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+
+# windows::core::implement expands to windows_core paths.
+[package.metadata.cargo-machete]
+ignored = ["windows-core"]

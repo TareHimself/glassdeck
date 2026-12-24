@@ -1,0 +1,189 @@
+{
+  "src/components/OptionControls.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/ResourceGallery.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/refs": {
+      "count": 2
+    }
+  },
+  "src/components/SourcePanel.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/refs": {
+      "count": 1
+    }
+  },
+  "src/components/Sprites.tsx": {
+    "max-lines-per-function": {
+      "count": 2
+    }
+  },
+  "src/components/Thumbs.tsx": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/components/VideoCutter.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/effects.ts": {
+    "react-hooks/exhaustive-deps": {
+      "count": 2
+    },
+    "react-hooks/refs": {
+      "count": 2
+    },
+    "react-hooks/set-state-in-effect": {
+      "count": 2
+    }
+  },
+  "src/fileDrop.ts": {
+    "react-hooks/refs": {
+      "count": 1
+    }
+  },
+  "src/keyLayers.ts": {
+    "react-hooks/exhaustive-deps": {
+      "count": 3
+    }
+  },
+  "src/library.ts": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/lsp/useLanguageServers.ts": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/messageTypes.ts": {
+    "react-hooks/refs": {
+      "count": 1
+    }
+  },
+  "src/previews.ts": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    },
+    "react-hooks/refs": {
+      "count": 2
+    },
+    "react-hooks/set-state-in-effect": {
+      "count": 4
+    }
+  },
+  "src/screens/BackgroundOptionsDrawer.tsx": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/screens/CanvasEditor.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/refs": {
+      "count": 1
+    }
+  },
+  "src/screens/EffectEditor.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/screens/ImagePage.tsx": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/screens/KeyLayersTab.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/screens/KeySetEditor.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/refs": {
+      "count": 1
+    }
+  },
+  "src/screens/LayerEditor.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/screens/LayoutTab.tsx": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/screens/NewBackgroundDialog.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/refs": {
+      "count": 5
+    }
+  },
+  "src/screens/OverviewPicture.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 2
+    },
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/screens/SelectedWidget.tsx": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/screens/VideoPage.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/screens/WidgetEditor.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "src/secrets.ts": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/ui/overlay.tsx": {
+    "react-hooks/refs": {
+      "count": 1
+    }
+  },
+  "src/ui/stories/Stories.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  }
+}

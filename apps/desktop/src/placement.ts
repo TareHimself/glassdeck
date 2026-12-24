@@ -29,7 +29,7 @@ const AXES: Record<Axis, { at: "x" | "y"; length: "w" | "h"; across: Axis }> = {
 };
 
 /** A line a dragged edge or centre snaps to; `of` is the widget it belongs to, or null for the panel, the area and the keys. */
-export type Target = { at: number; of: Box | null };
+type Target = { at: number; of: Box | null };
 export type Targets = Record<Axis, Target[]>;
 
 /** A snap line to draw: a vertical one at x = `at` when `axis` is "x", spanning `from` to `to` across. */
@@ -38,7 +38,7 @@ export type Guide = { axis: Axis; at: number; from: number; to: number };
 const whole = Math.round;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
-export function overlaps(a: Box, b: Box): boolean {
+function overlaps(a: Box, b: Box): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
@@ -91,7 +91,7 @@ function resizedSpan(start: number, length: number, delta: number, side: Side, m
 }
 
 /** Where a move or resize by (dx, dy) panel pixels lands, before snapping: on a whole pixel, on the panel and inside the widget's bounds. */
-export function dragged(start: Box, drag: Drag, dx: number, dy: number, bounds: { min: Size; max: Size }): Box {
+function dragged(start: Box, drag: Drag, dx: number, dy: number, bounds: { min: Size; max: Size }): Box {
   if (drag.kind === "move") {
     return { ...start, x: clamp(whole(start.x + dx), 0, PANEL_SIZE.w - start.w), y: clamp(whole(start.y + dy), 0, PANEL_SIZE.h - start.h) };
   }
@@ -111,7 +111,7 @@ function carried(box: Box, drag: Drag, axis: Axis): number[] {
 }
 
 /** The box with each axis's nearest carried position pulled onto a target within `threshold`; resizes keep the widget's bounds. */
-export function snapped(box: Box, drag: Drag, targets: Targets, threshold: number, bounds: { min: Size; max: Size }): Box {
+function snapped(box: Box, drag: Drag, targets: Targets, threshold: number, bounds: { min: Size; max: Size }): Box {
   let next = box;
   for (const axis of ["x", "y"] as const) {
     let best: { from: number; to: number } | null = null;

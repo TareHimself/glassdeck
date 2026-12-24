@@ -6,10 +6,12 @@ use std::sync::{Mutex, MutexGuard};
 use glassdeck_api::BlockedPackage;
 use glassdeck_package::{BlockList, Blocked, Unpromised};
 
+type OnBlocked = Box<dyn Fn(&[Blocked]) + Send + Sync>;
+
 pub struct BlockedPackages {
     list: Mutex<BlockList>,
     /// Told of every blocked package whenever another one is
-    changed: Box<dyn Fn(&[Blocked]) + Send + Sync>,
+    changed: OnBlocked,
 }
 
 impl BlockedPackages {

@@ -912,7 +912,7 @@ fn keys_commands_and_logs_reach_the_pc() {
     let log = configuration.interfaces[3].endpoint(true, BULK).address;
 
     let mut bitmap = [0; 32];
-    bitmap[0x04 / 8] |= 1 << (0x04 % 8);
+    bitmap[0x04 / 8] |= 1 << 0x04;
     assert!(pc.scanner.keyboard(0, &[0x04, 0, 0, 0, 0, 0], &bitmap));
     assert!(
         !pc.scanner.keyboard(0, &[0; 6], &[0; 32]),

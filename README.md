@@ -138,11 +138,14 @@ Restart the keyboard to start Glassdeck. If Glassdeck doesn't come up on two boo
 
 From then on, `sh device/update-keyboard.sh` builds Glassdeck and updates the keyboard. It waits until the new build has been up for a minute, then prints whether the keyboard needs a restart as well. If an update goes wrong, `cargo run -p glassdeck -- keyboard rollback` goes back to the last build that worked. Updating from a build that has no ID needs `--no-rollback`, so keep that build's `.ipk` to go back to it with `keyboard install`.
 
-### Tests
+### Tests and checks
 
 ```sh
 cargo test --workspace
+bash scripts/check.sh lint   # also types, unused, build and test, as on every pull request
 ```
+
+The checks need Python 3.12 or newer and `cargo install cargo-machete --version 0.10.1 --locked`.
 
 Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ignored` to run them. The app has its own tests, described in [apps/desktop](apps/desktop/README.md).
 
@@ -158,6 +161,7 @@ Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ig
 | `firmware/` | The key scanner's firmware, its own Cargo workspace |
 | `notices/` | Each build's third-party notices, and the check that keeps their licences to an accepted list |
 | `builds/` | Puts each CI build's files together for download, and makes the Windows installer |
+| `scripts/` | The checks to run before a pull request, which GitHub runs too |
 | `content/` | Sample widgets, canvases and key effects, and a theme that uses them |
 
 ## License

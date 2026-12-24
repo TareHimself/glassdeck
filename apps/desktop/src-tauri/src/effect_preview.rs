@@ -446,6 +446,7 @@ fn emit(app: &AppHandle, run: PreviewRun, change: EffectPreviewChange) {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: Wake) {
     let services = Services::new(Media::nothing(), Stores::in_memory());
     let scratch = std::env::temp_dir().join(format!("glassdeck-effect-preview-{}", std::process::id()));

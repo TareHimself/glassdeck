@@ -50,7 +50,7 @@ function targetOf(element: HTMLElement): Target {
   return { half, folder: element.dataset.dropFolder ?? "" };
 }
 
-export function kindOf(path: string): "sprite" | "image" | "font" | "data" {
+function kindOf(path: string): "sprite" | "image" | "font" | "data" {
   if (path.endsWith(SHEET_SUFFIX)) return "sprite";
   if (IMAGE.test(path)) return "image";
   if (FONT.test(path)) return "font";

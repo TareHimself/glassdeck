@@ -687,7 +687,7 @@ mod tests {
     fn cell_sheet(columns: u32, rows: u32) -> Vec<u8> {
         let mut sheet = resvg::tiny_skia::Pixmap::new(columns * 8, rows * 8).unwrap();
         let width = sheet.width();
-        for (at, pixel) in sheet.data_mut().chunks_exact_mut(4).enumerate() {
+        for (at, pixel) in sheet.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (at as u32 % width, at as u32 / width);
             let [r, g, b] = cell_colour(y / 8 * columns + x / 8);
             pixel.copy_from_slice(&[r, g, b, 255]);

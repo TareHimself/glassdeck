@@ -52,7 +52,7 @@ impl Restarts {
 
     /// When the next one starts again.
     pub fn next_due(&self) -> Option<Instant> {
-        self.0.iter().filter_map(|(_, failures)| failures.due()).min()
+        self.0.values().filter_map(|failures| failures.due()).min()
     }
 
     /// Those that start again by `now`.

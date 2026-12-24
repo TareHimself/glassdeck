@@ -236,6 +236,7 @@ impl RefineRow {
     /// Advances one scan, every scan, idle ones included. `residual` has the row's 2 to 17
     /// conditioned sensor signals; `travel` holds one provisional flux per key going in and the
     /// refined flux coming out.
+    #[expect(clippy::too_many_lines)]
     pub fn step(&mut self, model: &Model, residual: &[i32], travel: &mut [i32]) {
         let width = residual.len();
         if !(2..=MAX_ROW_KEYS + 1).contains(&width) || travel.len() != width - 1 {

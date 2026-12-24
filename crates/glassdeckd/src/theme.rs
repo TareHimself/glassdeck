@@ -209,6 +209,7 @@ pub struct AppliedCopies {
 }
 
 /// The last theme pushed.
+#[expect(clippy::large_enum_variant)]
 pub enum Current {
     /// What the keyboard is kept up to date with
     Shown { theme: Theme, active: ActiveTheme },
@@ -507,7 +508,7 @@ mod tests {
         assert!(active.package_ids().is_empty(), "the ring is built in");
         for (package, why) in [("effect.local.user.sparkle", "isn't held"), ("widget.local.user.clock", "is a widget, not a key effect")] {
             theme.effect = Some(ThemeEffect { package: package.into(), options: Map::new() });
-            assert!(format!("{:?}", ActiveTheme::check(&theme, &packages, &Layers::new()).err().expect("refused")).contains(why), "{package}");
+            assert!(format!("{:?}", ActiveTheme::check(&theme, &packages, &Layers::new()).expect_err("refused")).contains(why), "{package}");
         }
         theme.effect = None;
         assert_eq!(ActiveTheme::check(&theme, &packages, &Layers::new()).unwrap().effect_name(), None);

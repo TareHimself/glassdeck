@@ -590,6 +590,7 @@ impl Message {
     }
 
     /// Appends the body to `out` and returns the message's kind.
+    #[expect(clippy::too_many_lines)]
     fn write_body(&self, out: &mut Vec<u8>) -> MessageKind {
         match self {
             Self::StreamStart(info) => {
@@ -765,6 +766,7 @@ impl Message {
         Self::parse_body(header.kind, body).map(Some)
     }
 
+    #[expect(clippy::too_many_lines)]
     fn parse_body(kind: MessageKind, body: Vec<u8>) -> Result<Self, ProtoError> {
         let len = body.len();
         let bad_length = move || ProtoError::BadBodyLength { kind, len };
