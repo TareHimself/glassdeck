@@ -572,6 +572,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::cognitive_complexity)]
     fn an_attached_program_encodes_only_while_watched_and_every_watcher_gets_its_frames() {
         use glassdeck_stream::Control;
         let (attachments, address, changed) = serving();

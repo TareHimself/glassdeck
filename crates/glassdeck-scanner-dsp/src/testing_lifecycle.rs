@@ -436,6 +436,7 @@ fn rest_records_match_their_snapshot() {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 fn session_case(seed: u32) -> (Vec<String>, usize) {
     let mut rng = Rng(seed);
     let a = loop {

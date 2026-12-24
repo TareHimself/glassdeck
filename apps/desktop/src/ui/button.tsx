@@ -7,7 +7,7 @@ export type { ButtonSize, ButtonVariant };
 
 type Look = { variant?: ButtonVariant; size?: ButtonSize };
 
-export const buttonClass = ({ variant = "secondary", size = "md" }: Look, className?: string) =>
+const buttonClass = ({ variant = "secondary", size = "md" }: Look, className?: string) =>
   classes(BUTTON_BASE, BUTTON_SIZE[size], BUTTON_VARIANT[variant], BUTTON_WEIGHT[variant], className);
 
 export function Button({ variant, size, type = "button", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & Look & { ref?: ComponentProps<"button">["ref"] }) {

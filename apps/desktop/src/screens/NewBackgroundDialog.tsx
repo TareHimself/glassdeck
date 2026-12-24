@@ -9,7 +9,7 @@ import { NewItemColumns, PreviewStage, newItemClass, useNewItem, NewItemTitle, N
 import { Problem } from "../components/Problem";
 import { describeLibraryError } from "../library";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
-import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "./backgroundKinds";
+import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "../components/backgroundKinds";
 import { VideoCutter, type Chosen, type Cut } from "../components/VideoCutter";
 
 function FilePicker({ label, path, choose, children }: { label: string; path?: string; choose: ReactNode; children?: ReactNode }) {

@@ -4,7 +4,7 @@ export const TRACE_SAMPLES = 80;
 /** Below this a key counts as let go, which ends a press. */
 const AT_REST = 100;
 /** The fill scale never shrinks below this, so a light touch doesn't look like a full press. */
-export const MIN_SCALE = 1200;
+const MIN_SCALE = 1200;
 
 export type KeyHistory = {
   /** The deepest travel of each read, oldest first. */

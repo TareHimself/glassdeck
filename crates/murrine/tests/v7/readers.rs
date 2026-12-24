@@ -132,6 +132,7 @@ pub const CASES: &[&str] = &[
     "default|Indexed Vertex Job",
 ];
 
+#[expect(clippy::too_many_lines)]
 pub fn pack(case: &str, raw: &mut Raw) -> Result<Vec<u32>, PackError> {
     match case {
         "full|Attribute" => full_attribute(raw).pack().map(Vec::from),
@@ -1045,6 +1046,7 @@ pub fn read_func(raw: &mut Raw) -> Func {
     )
 }
 
+#[expect(clippy::too_many_lines)]
 pub fn read_format(raw: &mut Raw) -> Format {
     raw.choose(
         &[

@@ -239,11 +239,11 @@ unsafe extern "system" fn foreground_changed(_: HWINEVENTHOOK, _: u32, _: HWND, 
         Err(e) => return eprintln!("error: reading which app is in front: {e:#}"),
     };
     FOCUS_WATCH.with(|watch| {
-        if let Some((on_change, last)) = watch.borrow_mut().as_mut() {
-            if *last != app {
-                last.clone_from(&app);
-                on_change(app);
-            }
+        if let Some((on_change, last)) = watch.borrow_mut().as_mut()
+            && *last != app
+        {
+            last.clone_from(&app);
+            on_change(app);
         }
     });
 }

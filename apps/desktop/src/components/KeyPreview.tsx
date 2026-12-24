@@ -5,7 +5,7 @@ import type { Face } from "../keyLayers";
 import styles from "./KeyPreview.module.css";
 
 /** What one key cap shows: its own label, or a placed key's face and title. */
-export type Cap = { kind: "plain"; dim?: boolean } | { kind: "placed"; face: Face | null; title: string };
+type Cap = { kind: "plain"; dim?: boolean } | { kind: "placed"; face: Face | null; title: string };
 
 export type CapLook = { cap: Cap; border?: string; background?: string; cursor?: string };
 

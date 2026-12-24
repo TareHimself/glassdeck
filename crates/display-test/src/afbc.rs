@@ -27,7 +27,7 @@ pub struct Headers {
 
 pub fn read_headers(bytes: &[u8]) -> Headers {
     let mut headers = Headers::default();
-    for header in bytes.chunks_exact(HEADER) {
+    for header in bytes.as_chunks::<HEADER>().0 {
         headers.count += 1;
         match u32::from_le_bytes(header[..4].try_into().expect("four bytes")) {
             0 => headers.without_data += 1,

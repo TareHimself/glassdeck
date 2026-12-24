@@ -394,7 +394,7 @@ mod tests {
         fs::write(&fake, b"not really a video").unwrap();
         for source in [fake, root.join("gone.mp4")] {
             let video = new("Rain", "local.user.rain", NewContent::Video { source: source.display().to_string(), cut });
-            assert!(matches!(create_background(&root, video), Err(LibraryError::BadVideo { .. })), "{}", source.display());
+            assert!(matches!(create_background(&root, video), Err(LibraryError::BadVideo)), "{}", source.display());
         }
         assert!(!root.join("background.local.user.rain").exists());
         fs::remove_dir_all(&root).unwrap();

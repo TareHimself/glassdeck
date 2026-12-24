@@ -33,15 +33,31 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Everything but the crates below
-        run: cargo test --workspace --exclude glassdeck-gpu --exclude glassdeck-desktop --no-fail-fast
-      # These need OpenGL 4.3, and the runners have no GPU (plan step 4: software OpenGL).
-      - name: glassdeck-gpu, without its OpenGL tests
+      - run: bash scripts/check.sh test rust
+        shell: bash
+
+  windows-lint:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
         run: |
-          cargo test -p glassdeck-gpu --no-fail-fast -- --skip image::tests:: --skip widgets::scenes:: --skip widgets::captures:: --skip widgets::tests::
-      - name: The app, without its OpenGL tests
-        run: |
-          cargo test -p glassdeck-desktop --no-fail-fast -- --skip effect_preview::tests::
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-machete@0.10.1
+      - run: bash scripts/check.sh types rust
+      - run: bash scripts/check.sh lint rust
+      - run: bash scripts/check.sh unused rust
 
   linux-arm:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
@@ -68,7 +84,7 @@ jobs:
   frontend:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: apps/desktop
@@ -76,14 +92,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust, for the canvas preview's WebAssembly
         run: |
-          rustup toolchain install $env:RUST_VERSION --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup toolchain install $env:RUST_VERSION --profile minimal --component clippy --target wasm32-unknown-unknown --no-self-update
           rustup default $env:RUST_VERSION
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: wasm-bindgen@0.2.130
+          tool: wasm-bindgen@0.2.130,cargo-machete@0.10.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: apps/desktop/package.json
@@ -93,11 +109,26 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm preview-wasm
-      - run: pnpm typecheck
-      - run: pnpm check:ui
+      # The bundle builds the WebAssembly the type check needs.
+      - run: bash scripts/check.sh build app
+        shell: bash
+        working-directory: .
+      - run: bash scripts/check.sh types app
+        shell: bash
+        working-directory: .
+      - run: bash scripts/check.sh lint app
+        shell: bash
+        working-directory: .
+      - run: bash scripts/check.sh unused app
+        shell: bash
+        working-directory: .
       # Against the mock backend, in the runner's own Edge.
-      - run: pnpm exec playwright test
+      - run: bash scripts/check.sh test app
+        shell: bash
+        working-directory: .
+      - run: bash scripts/check.sh test tools
+        shell: bash
+        working-directory: .
 
   firmware:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
@@ -164,7 +195,7 @@ jobs:
   # The one required check: it fails unless every job above passed.
   ci:
     if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository)
-    needs: [windows, linux-arm, frontend, firmware, notices]
+    needs: [windows, windows-lint, linux-arm, frontend, firmware, notices]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed

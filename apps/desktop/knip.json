@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["scripts/*.mjs", "e2e/**/*.spec.ts", "e2e/*.mjs", "e2e/design/*.ts"],
+  "project": ["src/**/*.{ts,tsx,css}", "scripts/**/*.mjs", "e2e/**/*.{ts,mjs}"],
+  "ignoreIssues": { "src/bindings.ts": ["exports", "types"] }
+}

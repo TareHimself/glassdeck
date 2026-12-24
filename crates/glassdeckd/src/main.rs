@@ -138,6 +138,7 @@ fn follow_monitors(api: &api::Api) {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let paths = Paths::for_user()?;
     let _instance = system::single_instance(&paths.api)?;

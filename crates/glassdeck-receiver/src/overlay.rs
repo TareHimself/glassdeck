@@ -25,7 +25,6 @@ const LABEL_ALPHA: u8 = 217;
 const NAME_PX: f32 = 11.0;
 const NAME_PAD: f32 = 9.0;
 const NAME_ALPHA: u8 = 140;
-/// An icon's side, as a share of the key's shorter side
 
 /// What the key labels need: a font and which keyboard layout to place them on.
 #[derive(Clone)]
@@ -267,6 +266,7 @@ impl Canvas {
     }
 
     /// `text` starting at `left`, on `baseline`.
+    #[expect(clippy::too_many_arguments)]
     fn text(&mut self, font: &Font, text: &str, left: f32, baseline: f32, px: f32, color: u32, alpha: u8) {
         let mut pen_x = left;
         for c in text.chars() {

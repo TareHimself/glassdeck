@@ -20,7 +20,7 @@ const STAGES: Record<UpdateStage, { title: string; detail: string | null; failed
   staying_up: { title: "Verifying…", detail: "About a minute", failed: "Couldn't verify the update" },
 };
 
-export function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun {
+function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun {
   switch (progress.state) {
     case "stage":
       return { state: "running", stage: progress.stage, sent: null };
@@ -35,9 +35,9 @@ export function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun 
   }
 }
 
-export type SoftwareStep = { title: string; detail: string | null; state: RowState; amount?: string; percent?: number };
+type SoftwareStep = { title: string; detail: string | null; state: RowState; amount?: string; percent?: number };
 
-export type SoftwareAction = { kind: "update"; change: UpdateChange } | { kind: "update_off" } | { kind: "try_again" } | { kind: "check_again" } | { kind: "send_again" };
+type SoftwareAction = { kind: "update"; change: UpdateChange } | { kind: "update_off" } | { kind: "try_again" } | { kind: "check_again" } | { kind: "send_again" };
 
 /** The page's Glassdeck row, or the new update. */
 export type SoftwareView = { name: string; status: string; problem: boolean; step: SoftwareStep | null; action: SoftwareAction | null };

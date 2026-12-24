@@ -450,6 +450,8 @@ fn draw_designed<F: Format>(vm: &Vm, package: &Rc<Package<F>>) -> Result<()> {
     vm.call::<()>(&declare, list).context("drawing the designed keys")
 }
 
+type SetHandler = fn(&mut Handlers, Function);
+
 /// `script.keys.<id>` for each declared key: `on_pressed`, `on_released` and `on_draw`. An undeclared key
 /// is an error naming the declared ones.
 fn install_keys_api(lua: &Lua, api: &Table, handlers: &Rc<RefCell<BTreeMap<String, Handlers>>>) -> Result<()> {
@@ -457,7 +459,7 @@ fn install_keys_api(lua: &Lua, api: &Table, handlers: &Rc<RefCell<BTreeMap<Strin
     let ids: Vec<String> = handlers.borrow().keys().cloned().collect();
     for id in &ids {
         let entry = lua.create_table().lua_context("creating script.keys")?;
-        let setters: [(&str, fn(&mut Handlers, Function)); 3] = [
+        let setters: [(&str, SetHandler); 3] = [
             ("on_pressed", |h, f| h.pressed = Some(f)),
             ("on_released", |h, f| h.released = Some(f)),
             ("on_draw", |h, f| h.draw = Some(f)),

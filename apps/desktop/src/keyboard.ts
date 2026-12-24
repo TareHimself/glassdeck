@@ -213,7 +213,7 @@ export async function refreshKeyboard() {
   useKeyboard.setState({ keyboard: looked.data, lookError: null, rememberedSerial });
 }
 
-export async function refreshBackups() {
+async function refreshBackups() {
   const folder = useKeyboard.getState().folder;
   if (!folder) return;
   const listed = await commands.keyboardBackups(folder);

@@ -11,7 +11,7 @@ export async function refreshWaitingSecrets() {
 }
 
 /** Holds a secret for package `id` until Apply stores it; why it wasn't kept, or null. */
-export async function chooseSecret(id: string, path: string, value: string): Promise<string | null> {
+async function chooseSecret(id: string, path: string, value: string): Promise<string | null> {
   const result = await commands.chooseSecret(id, path, value);
   if (result.status === "error") return describeLibraryError(result.error);
   useSecrets.setState(({ chosen }) => ({ chosen: chosen + 1 }));

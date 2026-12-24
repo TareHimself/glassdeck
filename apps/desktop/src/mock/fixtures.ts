@@ -125,7 +125,7 @@ export const CLOCK_OPTIONS =`return function(o)
 end
 `;
 
-export const CANVAS_SLANG = `import glassdeck;
+const CANVAS_SLANG = `import glassdeck;
 
 /* Colours the options pick */
 [Inputs]

@@ -1,0 +1,155 @@
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+CHECKS = ["build", "types", "lint", "unused", "test"]
+AREAS = {"build": ["app"], "types": ["rust", "app"], "lint": ["rust", "app"], "unused": ["rust", "app"], "test": ["rust", "app", "tools"]}
+
+
+def bash():
+    """Git's bash on Windows, where plain `bash` can be WSL's."""
+    if os.name != "nt":
+        return "bash"
+    git = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
+    return str(next(folder / "bin/bash.exe" for folder in git.parents if (folder / "bin/bash.exe").is_file()))
+
+
+def link_folder(link, target):
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, stdout=subprocess.DEVNULL)
+    else:
+        link.symlink_to(target)
+
+
+def delete_read_only(delete, path, _error):
+    """Git's objects are read-only, which stops Windows from deleting them."""
+    os.chmod(path, stat.S_IWRITE)
+    delete(path)
+
+
+class PlantedMistakes(unittest.TestCase):
+    """Each mistake goes in a copy of the repo, so the real files are never touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.scratch = Path(tempfile.mkdtemp(prefix="glassdeck-checks-"))
+        cls.copy = cls.scratch / "repo"
+        listed = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO).decode()
+        for name in filter(None, listed.split("\0")):
+            if (REPO / name).is_file():
+                (cls.copy / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO / name, cls.copy / name)
+        # check:ui names the commit its boards are from.
+        git = ["git", "-c", "user.name=checks", "-c", "user.email=checks@localhost", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "init", "--quiet"], cwd=cls.copy, check=True)
+        subprocess.run([*git, "commit", "--quiet", "--allow-empty", "-m", "copy"], cwd=cls.copy, check=True)
+        app = Path("apps/desktop")
+        shutil.copytree(REPO / app / "src/generated", cls.copy / app / "src/generated", dirs_exist_ok=True)
+        cls.packages = cls.copy / app / "node_modules"
+        link_folder(cls.packages, REPO / app / "node_modules")
+
+    @classmethod
+    def tearDownClass(cls):
+        # The link goes first, so deleting the copy can't reach the real packages.
+        cls.packages.rmdir() if os.name == "nt" else cls.packages.unlink()
+        shutil.rmtree(cls.scratch, onexc=delete_read_only)
+
+    def plant(self, file, text, after=""):
+        path = self.copy / file
+        before = path.read_text(encoding="utf8") if path.exists() else None
+        head, mark, tail = (before or "").rpartition(after) if after else (before or "", "", "")
+        path.write_text(head + mark + text + tail, encoding="utf8")
+        self.addCleanup(lambda: path.unlink() if before is None else path.write_text(before, encoding="utf8"))
+
+    def run_script(self, *command):
+        env = {**os.environ, "CARGO_TARGET_DIR": str(REPO / "target/check-tests")}
+        ran = subprocess.run([bash(), *command], cwd=self.copy, env=env, capture_output=True, text=True, encoding="utf8", errors="replace")
+        return ran.returncode, ran.stdout + ran.stderr
+
+    def assert_refused(self, check, area, because):
+        code, output = self.run_script("scripts/check.sh", check, area)
+        self.assertNotEqual(code, 0, f"{check} {area} passed")
+        self.assertIn(because, output)
+
+    def assert_passes(self, check, area):
+        code, output = self.run_script("scripts/check.sh", check, area)
+        self.assertEqual(code, 0, output[-3000:])
+
+    def test_a_rust_lint_warning_fails(self):
+        self.plant("crates/glassdeck-paths/src/lib.rs", "\npub fn planted(n: u32) -> u32 {\n    return n;\n}\n")
+        self.assert_refused("lint", "rust", "needless_return")
+
+    def test_a_frontend_lint_problem_fails(self):
+        self.plant("apps/desktop/src/planted.ts", 'import { useState } from "react";\nexport function usePlanted(on: boolean) {\n  return on ? useState(0) : null;\n}\n')
+        self.assert_refused("lint", "app", "react-hooks/rules-of-hooks")
+
+    def test_unused_code_fails(self):
+        self.plant("apps/desktop/src/planted.ts", "export const planted = 1;\n")
+        self.assert_refused("unused", "app", "planted.ts")
+        self.plant("crates/glassdeck-astc/Cargo.toml", "fontdue.workspace = true\n", after="[dependencies]\n")
+        self.assert_refused("unused", "rust", "fontdue")
+
+    def test_only_a_new_long_function_fails(self):
+        self.assert_passes("lint", "app")
+        self.plant("apps/desktop/src/planted.ts", "export function planted(n: number) {\n" + "  n += 1;\n" * 100 + "  return n;\n}\n")
+        self.assert_refused("lint", "app", "max-lines-per-function")
+        self.plant("crates/glassdeck-paths/src/lib.rs", "\npub fn planted(mut n: u32) -> u32 {\n" + "    n += 1;\n" * 101 + "    n\n}\n")
+        self.assert_refused("lint", "rust", "too_many_lines")
+
+    def test_a_forbidden_import_fails(self):
+        self.plant("apps/desktop/src/components/planted.ts", 'export { Settings } from "../screens/Settings";\n')
+        self.assert_refused("lint", "app", "doesn't let apps/desktop/src/components import from apps/desktop/src/screens")
+
+    def test_a_story_without_a_matching_test_fails(self):
+        refusals = [
+            ("crates/glassdeck-paths/src/lib.rs", "no_such_test"),
+            ("apps/desktop/e2e/askLater.spec.ts", "no_such_test"),
+            ("notices/test_notices.py", "no_such_test"),
+            ("notices/test_notices.py", "test_one_licenc"),
+            ("apps/desktop/e2e/askLater.spec.ts", "before the call or before the answer"),
+        ]
+        for file, name in refusals:
+            with self.subTest(file=file, name=name):
+                code, output = self.run_script("scripts/story.sh", file, name)
+                self.assertNotEqual(code, 0, output)
+                self.assertIn(f"no test called {name} passed in {file}", output)
+
+        real_tests = [
+            ("crates/glassdeck-paths/src/lib.rs", "a_file_written_atomically_is_replaced_whole_with_nothing_left_beside_it", {}),
+            ("apps/desktop/e2e/language.spec.ts", "Ctrl+S saves from the editor", {}),
+            # Playwright marks a pass differently in Windows Terminal.
+            ("apps/desktop/e2e/language.spec.ts", "Ctrl+S saves from the editor", {"WT_SESSION": "1"}),
+            ("notices/test_notices.py", "test_one_licence", {}),
+        ]
+        for file, name, terminal in real_tests:
+            with self.subTest(file=file, name=name, terminal=terminal), mock.patch.dict(os.environ, terminal):
+                code, output = self.run_script("scripts/story.sh", file, name)
+                self.assertEqual(code, 0, output)
+
+
+class GitHub(unittest.TestCase):
+    def test_github_runs_the_same_commands_on_every_pull_request(self):
+        commands = json.loads((REPO / ".charter/config.json").read_text(encoding="utf8"))["commands"]
+        self.assertEqual([commands[check] for check in CHECKS], [f"bash scripts/check.sh {check}" for check in CHECKS])
+
+        workflow = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf8")
+        self.assertRegex(workflow, r"(?m)^  pull_request:$")
+        jobs = {name: body for name, body in re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow.split("\njobs:\n")[1])}
+        for check, areas in AREAS.items():
+            for area in areas:
+                command = f"run: bash scripts/check.sh {check} {area}"
+                running = [name for name, body in jobs.items() if re.search(rf"(?m){re.escape(command)}$", body)]
+                self.assertTrue(running, f"no job has `{command}`")
+                self.assertIn(running[0], re.search(r"needs: \[(.*)\]", jobs["ci"])[1].split(", "))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,7 +14,7 @@ export function loadPreviewWasm(): Promise<unknown> {
 }
 
 /** A key a layer placed: the layer, and the slot's name in its file */
-export type PlacedAt = { layer: string; slot: string };
+type PlacedAt = { layer: string; slot: string };
 /** Which layer's key shows on each key, by the keyboard's own rules. Null is a key no layer places. */
 export type PlacedKeys = (stack: StackEntry[], slots: Record<string, string[]>) => (PlacedAt | null)[];
 

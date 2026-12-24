@@ -15,9 +15,12 @@ pub fn install_shared(lua: &Lua) -> Result<()> {
     Ok(())
 }
 
+type FormatCall = fn(f64) -> Result<String, String>;
+type Curve = fn(f64) -> f64;
+
 fn format_api(lua: &Lua) -> Result<Table> {
     let format = lua.create_table().lua_context("creating format")?;
-    let calls: [(&str, fn(f64) -> Result<String, String>); 3] = [("bytes", bytes_text), ("duration", duration_text), ("percent", percent_text)];
+    let calls: [(&str, FormatCall); 3] = [("bytes", bytes_text), ("duration", duration_text), ("percent", percent_text)];
     for (name, text) in calls {
         let call = lua.create_function(move |_, n: f64| text(n).map_err(|e| mlua::Error::runtime(format!("format.{name}: {e}"))));
         format.set(name, call.lua_context(&format!("creating format.{name}"))?).lua_context(&format!("installing format.{name}"))?;
@@ -66,7 +69,7 @@ fn percent_text(n: f64) -> Result<String, String> {
 
 fn ease_api(lua: &Lua) -> Result<Table> {
     let ease = lua.create_table().lua_context("creating ease")?;
-    let curves: [(&str, fn(f64) -> f64); 6] =
+    let curves: [(&str, Curve); 6] =
         [("linear", |t| t), ("in_cubic", in_cubic), ("out_cubic", out_cubic), ("in_out_cubic", in_out_cubic), ("out_back", out_back), ("out_elastic", out_elastic)];
     for (name, curve) in curves {
         let call = lua.create_function(move |_, t: f64| {

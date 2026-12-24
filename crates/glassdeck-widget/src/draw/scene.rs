@@ -70,6 +70,7 @@ pub enum Pixels {
 }
 
 impl Pixels {
+    #[expect(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         match self {
             Self::Rgba(bytes) | Self::Astc4x4(bytes) => bytes.len(),
@@ -508,7 +509,7 @@ mod tests {
         let rgba: Vec<u8> = [1, 2, 3, 4, 9, 10, 11, 12].into_iter().flat_map(|v| [v, 0, 0, 0]).collect();
         let (width, height, padded) = padded(&rgba, &sheet);
         assert_eq!((width, height), (8, 6));
-        let firsts: Vec<u8> = padded.chunks_exact(4).map(|pixel| pixel[0]).collect();
+        let firsts: Vec<u8> = padded.as_chunks::<4>().0.iter().map(|pixel| pixel[0]).collect();
         assert_eq!(
             firsts,
             [

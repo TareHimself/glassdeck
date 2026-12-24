@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import type { BackgroundSummary, Value, WidgetSummary } from "../bindings";
 import { pngUrl, useLivePackageCanvas, useStill, useStreamSnapshot, useStreamVideo, useVideoSource, useWidgetPreview, type LiveStatus, type Thumbnail } from "../previews";
 import { classes } from "../ui";
-import { CanvasIcon, ImageIcon, VideoIcon } from "../screens/backgroundKinds";
+import { CanvasIcon, ImageIcon, VideoIcon } from "./backgroundKinds";
 import { PreviewBadge, PreviewProblem } from "./PreviewBadge";
 import styles from "./Thumbs.module.css";
 

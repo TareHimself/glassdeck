@@ -2,7 +2,7 @@ import type { Half, ResourceFile } from "./bindings";
 
 /** Where a dragged tile would go: a folder of either half, by path ("" for its top). */
 export type Target = { half: Half; folder: string };
-export type Drag = { half: Half; path: string; folder: boolean; x: number; y: number; moved: boolean; over: Target | null };
+type Drag = { half: Half; path: string; folder: boolean; x: number; y: number; moved: boolean; over: Target | null };
 
 /** What the resource gallery is busy with, one thing at a time. */
 export type GalleryMode =

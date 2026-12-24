@@ -655,6 +655,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::result_large_err)]
     fn the_status_doesnt_wait_for_a_theme_to_be_applied() {
         let (_scratch, api, _commands) = api("status", &starting());
         let api = Arc::new(api);
@@ -726,6 +727,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::result_large_err)]
     fn a_stream_thats_starting_doesnt_hold_up_other_themes() {
         let (_scratch, api, _commands) = api("slow", &starting());
         let (mut controls, _sender) = attach(&api, "slow");

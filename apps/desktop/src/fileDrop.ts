@@ -9,7 +9,7 @@ export type DroppedFile = { kind: "image" | "video"; path: string };
 export type FileDrag = { state: "none" } | { state: "one"; file: DroppedFile } | { state: "refused" };
 
 /** One image or one video, by its extension; anything else, or several files, is null. */
-export function droppedFile(paths: string[]): DroppedFile | null {
+function droppedFile(paths: string[]): DroppedFile | null {
   const [path] = paths;
   if (paths.length !== 1 || path === undefined) return null;
   const extension = /\.([^.\\/]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";

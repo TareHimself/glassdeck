@@ -649,6 +649,7 @@ impl UserData for Ui {
         fields.add_field_method_get("size", |_, ui| Ok(vector(ui.size())));
     }
 
+    #[expect(clippy::too_many_lines)]
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("text", |_, ui, (text, opts): (String, Option<Table>)| match ui.place("text")? {
             Where::Top { .. } => {

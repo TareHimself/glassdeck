@@ -91,7 +91,7 @@ impl Frames {
     }
 
     /// Where `seconds` falls in a loop, in ms.
-    fn into_loop(&self, seconds: f64) -> Result<f64, String> {
+    fn place_in_loop(&self, seconds: f64) -> Result<f64, String> {
         if !seconds.is_finite() {
             return Err(format!("time {seconds} isn't a number it can use"));
         }
@@ -123,7 +123,7 @@ pub struct Sprite {
 impl Sprite {
     /// The frame (from 0) shown `seconds` in, and how long until the next one.
     pub fn at(&self, seconds: f64) -> Result<(u32, Duration), String> {
-        let at = self.frames.into_loop(seconds)?;
+        let at = self.frames.place_in_loop(seconds)?;
         let frame = self.frames.frame_at(at, self.cursor.get());
         self.cursor.set(frame);
         let left = (self.frames.ends[frame] as f64 - at).max(0.0);
@@ -160,7 +160,7 @@ impl UserData for Sprite {
         add_common(methods, |sprite: &Self| &sprite.frames);
         methods.add_method("frame", |_, sprite, seconds: f64| sprite.at(seconds).map(|(frame, _)| frame + 1).map_err(mlua::Error::runtime));
         methods.add_method("reset", |_, sprite, seconds: Option<f64>| {
-            let at = sprite.frames.into_loop(seconds.unwrap_or(0.0)).map_err(mlua::Error::runtime)?;
+            let at = sprite.frames.place_in_loop(seconds.unwrap_or(0.0)).map_err(mlua::Error::runtime)?;
             let frame = sprite.frames.ends.partition_point(|&end| end as f64 <= at).min(sprite.frames.ends.len() - 1);
             sprite.cursor.set(frame);
             Ok(())

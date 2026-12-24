@@ -29,6 +29,7 @@ use crate::restarts::Restarts;
 use crate::theme::{self, ActiveTheme, Chosen};
 
 /// What the API tells the module host.
+#[expect(clippy::large_enum_variant)]
 pub enum HostCommand {
     /// A new active theme
     Theme(ActiveTheme),
@@ -52,6 +53,7 @@ pub fn keyboard_is_there(link: &KeyboardLink) -> bool {
 }
 
 /// `commands` is the sender of `inbox`, for `net` answers to wake the loop.
+#[expect(clippy::too_many_arguments)]
 pub fn start(
     packages: PathBuf,
     stores: PathBuf,

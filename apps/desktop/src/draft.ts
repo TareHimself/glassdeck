@@ -17,7 +17,7 @@ export function setDraft(change: (draft: Theme) => Theme) {
 }
 
 /** Starts the draft from the active theme the first time there is one. */
-export function seedDraft(active: Theme) {
+function seedDraft(active: Theme) {
   useDraft.setState(({ draft }) => ({ draft: draft ?? active }));
 }
 

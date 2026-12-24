@@ -10,7 +10,7 @@ const ON_CLOSE: { value: OnClose; name: string; detail?: string }[] = [
   { value: "quit", name: "Quit Glassdeck", detail: "Changes you haven't saved or applied are lost" },
 ];
 
-export function describeSettingsError(error: SettingsError): string {
+function describeSettingsError(error: SettingsError): string {
   switch (error.kind) {
     case "unreadable":
       return "Your settings couldn't be read. Choosing one saves them again.";
@@ -19,7 +19,7 @@ export function describeSettingsError(error: SettingsError): string {
   }
 }
 
-export function describeAppLogError(error: AppLogError): string {
+function describeAppLogError(error: AppLogError): string {
   switch (error.kind) {
     case "not_written":
       return "There's no app log yet.";

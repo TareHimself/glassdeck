@@ -274,6 +274,7 @@ impl HostVm {
     }
 
     /// `resources` gives `script.resources` and `keyboard.resources`; `message_limit` caps one message.
+    #[expect(clippy::too_many_arguments)]
     fn start(
         script: &str,
         messages: Option<&str>,

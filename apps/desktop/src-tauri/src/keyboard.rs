@@ -697,7 +697,7 @@ mod tests {
     /// The computer answering, with Glassdeck's boot guard there or not.
     fn answered(guard: bool) -> Option<Answered> {
         let computer = Computer { bridge: "1.4.8".into(), display: "1.4.19".into(), free_bytes: 0 };
-        let glassdeck = guard.then(|| InstalledGlassdeck { build: None, offer: keyboard_update::GlassdeckOffer::CantCheck });
+        let glassdeck = guard.then_some(InstalledGlassdeck { build: None, offer: keyboard_update::GlassdeckOffer::CantCheck });
         Some(Answered { computer, glassdeck })
     }
 

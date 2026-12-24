@@ -79,6 +79,7 @@ impl Answer {
 
 /// Answers one complete request, writing any reply payload to `out`. `version` is the
 /// `VERSION` answer, NUL included.
+#[expect(clippy::too_many_lines)]
 pub fn answer<const MAX: usize>(
     rt: &mut Runtime,
     storage: &mut impl Storage,

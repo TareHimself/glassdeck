@@ -759,6 +759,7 @@ impl ShapePainter {
     }
 
     /// The shader's parameters for `shape` and what it needs bound; `None` when it covers nothing.
+    #[expect(clippy::too_many_lines)]
     fn prepare(shape: &Shape, (ox, oy): (f32, f32)) -> Option<(Draw, Needs)> {
         let none = [0.0; 4];
         Some(match shape {
