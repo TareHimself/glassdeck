@@ -58,7 +58,7 @@ The [docs site](https://tarehimself.github.io/glassdeck/) shows how to write you
 
 ## Installation
 
-There's no release yet. Every push to this repo builds Glassdeck, and each run of the [builds workflow](https://github.com/TareHimself/glassdeck/actions/workflows/builds.yml) keeps its downloads for 7 days. You need a Windows PC, a Flux keyboard and a GitHub account.
+There's no release yet. Every pull request and every push to `main` builds Glassdeck, and each run of the [builds workflow](https://github.com/TareHimself/glassdeck/actions/workflows/builds.yml) keeps its downloads for 7 days. You need a Windows PC, a Flux keyboard and a GitHub account.
 
 1. Open the newest run on `main` and download the file ending in `-setup.exe`.
 2. Run it. It installs the app, glassdeckd, the `glassdeck` CLI and the keyboard build from the same commit, for your Windows account only, so it doesn't ask for admin rights. The installer isn't signed yet, so Windows may warn you about it.

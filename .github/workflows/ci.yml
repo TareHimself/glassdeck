@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -20,8 +21,6 @@ env:
 
 jobs:
   windows:
-    # Pull requests from this repo already ran on push.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -37,7 +36,6 @@ jobs:
         shell: bash
 
   windows-lint:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -61,7 +59,6 @@ jobs:
       - run: bash scripts/check.sh unused rust
 
   linux-arm:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -83,7 +80,6 @@ jobs:
           -p glassdeck-host -p glassdeck-gpu -p murrine -p murrine-test
 
   frontend:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -132,7 +128,6 @@ jobs:
         working-directory: .
 
   firmware:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     # The Ubuntu mirror can take 30 minutes for the ARM compiler; once cached it's seconds.
     timeout-minutes: 60
@@ -165,7 +160,6 @@ jobs:
         run: GLASSDECK_COMMIT=$(git rev-parse --short=7 HEAD) cargo build --release
 
   notices:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -193,9 +187,9 @@ jobs:
       - name: Every build's licences are accepted
         run: python3 notices/notices.py check
 
-  # The one required check: it fails unless every job above passed.
+  # Required, with builds: it fails unless every job above passed.
   ci:
-    if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository)
+    if: always()
     needs: [windows, windows-lint, linux-arm, frontend, firmware, notices]
     runs-on: ubuntu-24.04
     steps:
