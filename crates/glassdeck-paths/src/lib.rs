@@ -1,6 +1,7 @@
 //! Where Glassdeck keeps its files on the PC: one folder, `%APPDATA%\Glassdeck`. Only [`DataFolder::cache`]
 //! can be deleted safely.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,23 +11,26 @@ use std::path::{Path, PathBuf};
 pub struct DataFolder(PathBuf);
 
 impl DataFolder {
-    /// Refuses in an app package, as Windows can give those programs their own copy of AppData.
+    /// The folder for reading, which is never refused. A program that will save here starts with
+    /// [`Self::find_to_write`].
     pub fn find() -> io::Result<Self> {
-        let appdata = std::env::var_os("APPDATA").ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA isn't set"))?;
-        Self::checked(Path::new(&appdata), app_package()?)
+        Ok(Self::in_appdata(&appdata()?))
     }
 
-    fn checked(appdata: &Path, package: Option<String>) -> io::Result<Self> {
-        match package {
-            None => Ok(Self(appdata.join("Glassdeck"))),
-            Some(package) => Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "this was started by a packaged app ({package}), and Windows can give those their own copy of Glassdeck's files. \
-                     Start it from the Start menu or your own terminal instead"
-                ),
-            )),
-        }
+    /// Refuses when Windows would put this program's new files in a packaged app's own copy of AppData.
+    pub fn find_to_write() -> io::Result<Self> {
+        Self::checked(&appdata()?)
+    }
+
+    fn checked(appdata: &Path) -> io::Result<Self> {
+        let failed = |e: io::Error| io::Error::new(e.kind(), format!("checking where new files in {} go: {e}", appdata.display()));
+        fs::create_dir_all(appdata).map_err(failed)?;
+        refuse_redirect(appdata, &new_files_land_in(appdata).map_err(failed)?)?;
+        Ok(Self::in_appdata(appdata))
+    }
+
+    fn in_appdata(appdata: &Path) -> Self {
+        Self(appdata.join("Glassdeck"))
     }
 
     /// The folder that has this `library` in it.
@@ -130,37 +134,51 @@ fn dev_folder_if(dev_build: bool, set: Option<std::ffi::OsString>) -> Option<Pat
     set.filter(|_| dev_build).map(PathBuf::from)
 }
 
-#[cfg(not(windows))]
-fn app_package() -> io::Result<Option<String>> {
-    Ok(None)
+fn appdata() -> io::Result<PathBuf> {
+    std::env::var_os("APPDATA").map(PathBuf::from).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA isn't set"))
 }
 
-/// The app package this program runs in, such as when a packaged app started it.
+/// Goes by the private copy's own path, not by where `appdata` opens from: a folder that's only in the copy
+/// opens from there too.
+fn refuse_redirect(appdata: &Path, landed: &Path) -> io::Result<()> {
+    match private_copy_of(landed) {
+        Some(package) if private_copy_of(appdata) != Some(package) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "this was started by a packaged app ({}), and Windows can give those their own copy of Glassdeck's files. \
+                 Start it from the Start menu or your own terminal instead",
+                package.display()
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The app whose private copy `folder` is in: `Some.App_id` for `...\Packages\Some.App_id\LocalCache\Roaming`.
+fn private_copy_of(folder: &Path) -> Option<&OsStr> {
+    let parts: Vec<&OsStr> = folder.iter().collect();
+    parts.windows(3).find(|parts| parts[0] == "Packages" && parts[2] == "LocalCache").map(|parts| parts[1])
+}
+
+/// Windows redirects only new files, and only the path of one that's open shows it: a program that a packaged
+/// app started has no package of its own, and existing files still open from the real folder.
 #[cfg(windows)]
-fn app_package() -> io::Result<Option<String>> {
-    const SUCCESS: u32 = 0;
-    const INSUFFICIENT_BUFFER: u32 = 122;
-    const NO_PACKAGE: u32 = 15700;
+fn new_files_land_in(folder: &Path) -> io::Result<PathBuf> {
+    use std::os::windows::fs::OpenOptionsExt;
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> u32;
-    }
+    const DELETE: u32 = 0x0001_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
 
-    let failed = |code: u32| Err(io::Error::from_raw_os_error(code.cast_signed()));
-    let mut length = 0;
-    // SAFETY: with no buffer, it only writes the length the name needs.
-    match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
-        NO_PACKAGE => return Ok(None),
-        INSUFFICIENT_BUFFER => {}
-        code => return failed(code),
-    }
-    let mut name = vec![0; length as usize];
-    // SAFETY: `name` has room for `length` characters.
-    match unsafe { GetCurrentPackageFullName(&mut length, name.as_mut_ptr()) } {
-        SUCCESS => Ok(Some(String::from_utf16_lossy(&name).trim_end_matches('\0').to_owned())),
-        code => failed(code),
-    }
+    let file = folder.join(format!("glassdeck-check-{}", std::process::id()));
+    let _open = fs::File::options().write(true).create_new(true).access_mode(GENERIC_WRITE | DELETE).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(&file)?;
+    let landed = fs::canonicalize(&file)?;
+    Ok(landed.parent().unwrap_or(&landed).to_owned())
+}
+
+#[cfg(not(windows))]
+fn new_files_land_in(folder: &Path) -> io::Result<PathBuf> {
+    fs::canonicalize(folder)
 }
 
 #[cfg(test)]
@@ -176,16 +194,42 @@ mod tests {
     }
 
     #[test]
-    fn a_program_in_an_app_package_gets_no_folder() {
-        let appdata = Path::new("appdata");
-        let refused = DataFolder::checked(appdata, Some("Some.App_1.0_x64".into())).unwrap_err();
-        assert!(refused.to_string().contains("Some.App_1.0_x64"), "{refused}");
-        assert_eq!(DataFolder::checked(appdata, None).unwrap().library(), appdata.join("Glassdeck").join("library"));
+    fn new_files_in_a_packaged_apps_copy_are_refused() {
+        let appdata = Path::new("me").join("AppData");
+        let roaming = appdata.join("Roaming");
+        let copy = appdata.join("Local").join("Packages").join("Some.App_x64").join("LocalCache").join("Roaming");
+        for landed in [copy.clone(), copy.join("only-in-the-copy")] {
+            let refused = refuse_redirect(&roaming, &landed).unwrap_err().to_string();
+            assert!(refused.starts_with("this was started by a packaged app (Some.App_x64), "), "{refused}");
+        }
+        for (appdata, landed) in [(&roaming, &roaming), (&copy, &copy), (&roaming, &appdata.join("Packages").join("notes"))] {
+            assert!(refuse_redirect(appdata, landed).is_ok(), "{}", landed.display());
+        }
+    }
+
+    #[test]
+    fn a_folder_that_keeps_its_new_files_passes_and_is_left_empty() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-paths-check-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        for _ in ["when it isn't there yet", "when it is"] {
+            assert_eq!(DataFolder::checked(&folder).unwrap(), DataFolder::in_appdata(&folder));
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        }
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_cant_hold_files_is_refused_with_the_reason() {
+        let file = std::env::temp_dir().join(format!("glassdeck-paths-not-a-folder-{}", std::process::id()));
+        fs::write(&file, "").unwrap();
+        let refused = DataFolder::checked(&file).unwrap_err().to_string();
+        fs::remove_file(&file).unwrap();
+        assert!(refused.starts_with("checking where new files in "), "{refused}");
     }
 
     #[test]
     fn nothing_that_has_to_be_kept_is_in_the_cache() {
-        let data = DataFolder::checked(Path::new("appdata"), None).unwrap();
+        let data = DataFolder::in_appdata(Path::new("appdata"));
         assert_eq!(DataFolder::around(&data.library()), data);
         let kept = [data.library(), data.theme(), data.backups(), data.keyboard_updates(), data.keyboard_lock(), data.api(), data.active(), data.app()];
         assert!(kept.iter().all(|path| !path.starts_with(data.cache())));
