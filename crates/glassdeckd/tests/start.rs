@@ -2,29 +2,35 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 const REFUSAL: &str = "this was started by a packaged app";
 
-/// Stops a glassdeckd that wasn't refused, so a broken check can't leave one running.
+/// What `program` said, only if it ended without help: one that has to be stopped fails the test.
+fn exited_by_itself(mut program: Child) -> Output {
+    let started = Instant::now();
+    while program.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(10) {
+            program.kill().unwrap();
+            let said = program.wait_with_output().unwrap().stderr;
+            panic!("it was still running after 10 seconds and was stopped; it said: {}", String::from_utf8_lossy(&said));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    program.wait_with_output().unwrap()
+}
+
 fn run_in(appdata: &Path) -> Output {
-    let mut glassdeckd = Command::new(env!("CARGO_BIN_EXE_glassdeckd"))
+    let glassdeckd = Command::new(env!("CARGO_BIN_EXE_glassdeckd"))
         .args(["run", "--keyboard", "127.0.0.1:1"])
         .env("APPDATA", appdata)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let started = Instant::now();
-    while glassdeckd.try_wait().unwrap().is_none() {
-        if started.elapsed() > Duration::from_secs(10) {
-            glassdeckd.kill().unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    glassdeckd.wait_with_output().unwrap()
+    exited_by_itself(glassdeckd)
 }
 
 /// Looked for once, as the tests run at the same time and would remove each other's file.

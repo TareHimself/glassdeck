@@ -206,8 +206,12 @@ fn bindings() -> Builder<tauri::Wry> {
         .disable_serde_phases()
 }
 
-fn show_cant_start(why: &str) {
+/// Shows a message only when nothing reads the output, as when the app is opened from the Start menu.
+fn say_cant_start(why: &str) {
     eprintln!("error: {why}");
+    if glassdeck_platform::log::has_output() {
+        return;
+    }
     let text = HSTRING::from(format!("Glassdeck can't start: {why}."));
     // SAFETY: both strings outlive the call, and it needs no window.
     unsafe { MessageBoxW(None, &text, w!("Glassdeck"), MB_OK | MB_ICONERROR) };
@@ -222,14 +226,14 @@ fn main() {
     let data = match DataFolder::find_to_write() {
         Ok(data) => data,
         Err(e) => {
-            show_cant_start(&e.to_string());
+            say_cant_start(&e.to_string());
             std::process::exit(1);
         }
     };
     if !glassdeck_platform::log::has_output()
         && let Err(e) = glassdeck_platform::log::to_file(&data.logs().join(logged::APP_LOG))
     {
-        show_cant_start(&format!("{e:#}"));
+        say_cant_start(&format!("{e:#}"));
         std::process::exit(1);
     }
     match glassdeck_platform::preferences::locale() {
