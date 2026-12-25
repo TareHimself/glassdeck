@@ -2,6 +2,7 @@ name: builds
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -15,11 +16,11 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_VERSION: 1.100.0
+  # Builds name their commit, so a pull request builds its own, not GitHub's temporary merge.
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   label:
-    # Pull requests from this repo already built on push.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     outputs:
       label: ${{ steps.label.outputs.label }}
@@ -27,10 +28,9 @@ jobs:
       - id: label
         env:
           PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [ -n "$PR" ]; then from="pr$PR"; else from=$(printf %s "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9-' '-'); fi
-          echo "label=$from.$(printf %s "$SHA" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+          echo "label=$from.$(printf %s "$COMMIT" | cut -c1-7)" >> "$GITHUB_OUTPUT"
 
   desktop:
     needs: label
@@ -41,6 +41,8 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
       - name: Rust
         run: |
           rustup toolchain install $env:RUST_VERSION --profile minimal --target wasm32-unknown-unknown --no-self-update
@@ -111,6 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.COMMIT }}
           sparse-checkout: builds
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -137,6 +140,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.desktop.outputs.name }}
@@ -173,6 +178,8 @@ jobs:
       name: ${{ steps.gather.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
       - name: The receiver and glassdeck-gpu, in the keyboard's build image
         run: sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu
       - name: Packages
@@ -199,6 +206,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
       - name: The firmware, in its build image
         run: sh firmware/build.sh
       - name: Rust, for the notices
@@ -218,3 +227,18 @@ jobs:
           path: target/builds/${{ steps.gather.outputs.name }}/
           if-no-files-found: error
           retention-days: 7
+
+  # Required like ci: it fails unless every job above passed.
+  builds:
+    if: always()
+    needs: [label, desktop, desktop-download, installer, keyboard, scanner]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

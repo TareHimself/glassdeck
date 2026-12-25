@@ -164,34 +164,52 @@ class PlantedMistakes(unittest.TestCase):
                 self.assertEqual(code, 0, output)
 
 
-def github_jobs():
-    workflow = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf8")
+def workflow_text(name):
+    return (REPO / f".github/workflows/{name}.yml").read_text(encoding="utf8")
+
+
+def github_jobs(name="ci"):
+    workflow = workflow_text(name)
     return {name: body for name, body in re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow.split("\njobs:\n")[1])}
 
 
-def needed_by_the_required_check(jobs):
-    return re.search(r"needs: \[(.*)\]", jobs["ci"])[1].split(", ")
+def needed_by_the_required_check(jobs, name="ci"):
+    return re.search(r"needs: \[(.*)\]", jobs[name])[1].split(", ")
 
 
 class GitHub(unittest.TestCase):
-    def test_the_required_check_fails_when_the_keyboards_lint_fails(self):
+    def test_a_pull_request_runs_every_job_once_and_waits_for_all_of_them(self):
+        for name in ["ci", "builds"]:
+            with self.subTest(workflow=name):
+                self.assertIn("\non:\n  push:\n    branches: [main]\n  pull_request:\n\n", workflow_text(name))
+                jobs = github_jobs(name)
+                # GitHub counts a skipped required check as passed.
+                conditions = {job: found for job, body in jobs.items() if (found := re.findall(r"(?m)^    if: (.*)$", body))}
+                self.assertEqual(conditions, {name: ["always()"]})
+                self.assertEqual(set(needed_by_the_required_check(jobs, name)), set(jobs) - {name})
+
+    def test_a_required_check_fails_unless_every_job_passed(self):
+        for name in ["ci", "builds"]:
+            jobs = github_jobs(name)
+            needed = needed_by_the_required_check(jobs, name)
+            script = textwrap.dedent(jobs[name].split("run: |\n")[1])
+            for failing in needed:
+                for result, passes in [("success", True), ("failure", False), ("cancelled", False), ("skipped", False)]:
+                    with self.subTest(workflow=name, job=failing, result=result):
+                        results = " ".join(result if job == failing else "success" for job in needed)
+                        ran = subprocess.run([bash(), "-e", "-c", script], env={**os.environ, "RESULTS": results}, capture_output=True)
+                        self.assertEqual(ran.returncode == 0, passes)
+
+    def test_the_required_check_waits_for_the_keyboards_lint(self):
         jobs = github_jobs()
         [linting] = [name for name, body in jobs.items() if "run: bash scripts/check.sh lint keyboard\n" in body]
         self.assertNotIn("continue-on-error", jobs[linting])
-        needed = needed_by_the_required_check(jobs)
-        script = textwrap.dedent(jobs["ci"].split("run: |\n")[1])
-        for result, passes in [("success", True), ("failure", False), ("cancelled", False), ("skipped", False)]:
-            with self.subTest(result=result):
-                results = " ".join(result if name == linting else "success" for name in needed)
-                ran = subprocess.run([bash(), "-e", "-c", script], env={**os.environ, "RESULTS": results}, capture_output=True)
-                self.assertEqual(ran.returncode == 0, passes)
+        self.assertIn(linting, needed_by_the_required_check(jobs))
 
     def test_github_runs_the_same_commands_on_every_pull_request(self):
         commands = json.loads((REPO / ".charter/config.json").read_text(encoding="utf8"))["commands"]
         self.assertEqual([commands[check] for check in CHECKS], [f"bash scripts/check.sh {check}" for check in CHECKS])
 
-        workflow = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf8")
-        self.assertRegex(workflow, r"(?m)^  pull_request:$")
         jobs = github_jobs()
         for check, areas in AREAS.items():
             for area in areas:
