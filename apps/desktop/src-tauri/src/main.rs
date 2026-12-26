@@ -3,6 +3,7 @@
 mod awake;
 mod backgrounds;
 mod canvas_preview;
+mod check;
 mod commands;
 mod controllers;
 mod copies;
@@ -19,6 +20,7 @@ mod keyboard_update;
 mod library;
 mod logged;
 mod lsp;
+mod mcp;
 mod native;
 mod options;
 mod outbox;
@@ -306,6 +308,7 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 handle.state::<Glassdeckd>().relay_events(handle.clone()).await;
             });
+            mcp::start(&data);
             // Last, as the window's commands need everything above.
             for window in &app.config().app.windows {
                 tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.data_directory(data.app().join("browser")).build()?;

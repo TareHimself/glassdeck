@@ -120,6 +120,8 @@ enum Command {
     /// The keyboard's Linux side, through its stock bridge on USB: versions, install, probe, backup
     #[command(subcommand)]
     Keyboard(keyboard::KeyboardCommand),
+    /// Lets an AI program use the open Glassdeck app, as an MCP server on stdin and stdout
+    Mcp,
 }
 
 fn main() -> ExitCode {
@@ -139,6 +141,7 @@ fn wait_for_turn() -> Result<Turn> {
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Status => status(),
+        Command::Mcp => glassdeck::mcp::run(glassdeck_paths::DataFolder::find()?.mcp()),
         Command::Backup(command) => backup::run(command),
         Command::Scanner(command) => {
             let _turn = wait_for_turn()?;

@@ -25,6 +25,7 @@ glassdeck-luau-check = { path = "crates/glassdeck-luau-check" }
 glassdeck-docs = { path = "crates/glassdeck-docs" }
 murrine = { path = "crates/murrine" }
 glassdeck-messages = { path = "crates/glassdeck-messages" }
+glassdeck-mcp = { path = "crates/glassdeck-mcp" }
 glassdeck-proto = { path = "crates/glassdeck-proto" }
 glassdeck-scanner-proto = { path = "crates/glassdeck-scanner-proto" }
 glassdeck-scanner-dsp = { path = "crates/glassdeck-scanner-dsp" }
@@ -36,12 +37,14 @@ glassdeck-stream = { path = "crates/glassdeck-stream" }
 glassdeck-slang = { path = "crates/glassdeck-slang" }
 glassdeck-wallpaper-engine = { path = "crates/glassdeck-wallpaper-engine" }
 glassdeck-widget = { path = "crates/glassdeck-widget" }
+axum = { version = "0.8.9", features = ["macros"] }
 fontdue = "0.9.5"
 minifb = "0.29.0"
 openh264 = "0.9.10"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }
+tokio = "1.54.1"
 windows-capture = "2.0.1"
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [

@@ -18,3 +18,15 @@ pub(crate) fn native_libraries() -> Result<PathBuf, LibraryError> {
     let beside = exe.parent().ok_or_else(|| library::checker_unavailable(anyhow::anyhow!("this program has no folder")))?;
     Ok(glassdeck_paths::cargo_target(beside).map_or_else(|| beside.to_path_buf(), |target| target.join("native")))
 }
+
+/// `GLASSDECK_NATIVE`, else the workspace's `target/native`, where native/build.py puts them. A test skips only
+/// when neither is there.
+#[cfg(test)]
+pub(crate) fn native_for_tests() -> Option<PathBuf> {
+    let native = chosen_native_libraries().unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"));
+    if native.is_dir() {
+        return Some(native);
+    }
+    eprintln!("skipped: no native libraries in {} (run native/build.py)", native.display());
+    None
+}

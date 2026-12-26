@@ -17,17 +17,24 @@ pub struct ScriptError {
 const CHUNK_START: &str = "[string \"";
 const CHUNK_END: &str = "\"]:";
 
-/// Finds `[string "file"]:line: message` in Luau's error text; the first line of what follows is the message.
+/// Finds `[string "file"]:line: message` in Luau's error text. An error raised by a built-in only has its
+/// place in the traceback, so the message is the first line then.
 pub fn located(text: &str) -> ScriptError {
     let syntax = text.contains("syntax error");
-    let parsed = text.find(CHUNK_START).and_then(|start| {
-        let rest = &text[start + CHUNK_START.len()..];
-        let (file, rest) = rest.split_once(CHUNK_END)?;
-        let (line, rest) = rest.split_once(':')?;
-        let message = rest.lines().next().unwrap_or_default().trim();
-        Some(ScriptError { file: Some(file.to_owned()), line: line.trim().parse().ok(), message: message.to_owned(), syntax })
-    });
-    parsed.unwrap_or_else(|| ScriptError { file: None, line: None, message: text.lines().next().unwrap_or_default().trim().to_owned(), syntax })
+    let first = text.lines().next().unwrap_or_default();
+    let (place, message) = match chunk_place(first) {
+        Some((file, line, message)) => (Some((file, line)), message),
+        None => (chunk_place(text).map(|(file, line, _)| (file, line)), first),
+    };
+    ScriptError { file: place.map(|(file, _)| file.to_owned()), line: place.and_then(|(_, line)| line.trim().parse().ok()), message: message.trim().to_owned(), syntax }
+}
+
+/// The first place `text` names: its file, its line, and what follows.
+fn chunk_place(text: &str) -> Option<(&str, &str, &str)> {
+    let (_, rest) = text.split_once(CHUNK_START)?;
+    let (file, rest) = rest.split_once(CHUNK_END)?;
+    let (line, rest) = rest.split_once(':')?;
+    Some((file, line, rest))
 }
 
 #[cfg(test)]
@@ -40,6 +47,15 @@ mod tests {
         assert_eq!(
             located(text),
             ScriptError { file: Some("keyboard.luau".into()), line: Some(12), message: "attempt to index nil with 'on_draw'".into(), syntax: false }
+        );
+    }
+
+    #[test]
+    fn an_error_from_a_built_in_takes_its_place_from_the_traceback() {
+        let text = "running config.luau: bad argument #2: expected string\nstack traceback:\n\t[C]: in function 'key'\n\t[string \"config.luau\"]:3: in function <[string \"config.luau\"]:1>\n";
+        assert_eq!(
+            located(text),
+            ScriptError { file: Some("config.luau".into()), line: Some(3), message: "running config.luau: bad argument #2: expected string".into(), syntax: false }
         );
     }
 

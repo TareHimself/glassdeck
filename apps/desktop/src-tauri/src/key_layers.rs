@@ -20,7 +20,7 @@ use specta::Type;
 use crate::logged::logged;
 use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
 
-const LAYER_EXTENSION: &str = ".layer.json";
+pub(crate) const LAYER_EXTENSION: &str = ".layer.json";
 
 /// A layer as the screens edit it: the file's fields, without its format.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -110,7 +110,7 @@ pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
     Ok(LayerList { layers, unreadable })
 }
 
-fn read_layer_file(path: &Path) -> anyhow::Result<LayerFile> {
+pub(crate) fn read_layer_file(path: &Path) -> anyhow::Result<LayerFile> {
     Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
 }
 
@@ -233,7 +233,7 @@ fn summarize_key_set(folder: &Path, scratch: &Path) -> Result<Option<KeySetSumma
 }
 
 /// Packs the folder and reads the keys its `config.luau` declares, then its designed keys, as glassdeckd does.
-fn declared(folder: &Path, id: &QualifiedId, scratch: &Path) -> anyhow::Result<Vec<SetKey>> {
+pub(crate) fn declared(folder: &Path, id: &QualifiedId, scratch: &Path) -> anyhow::Result<Vec<SetKey>> {
     in_own_folder(scratch, |own| declared_in(folder, id, own))
 }
 
@@ -346,7 +346,7 @@ pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch:
 }
 
 /// Runs `run` in a new folder under `scratch`, then removes it: several keys of one set draw at once.
-fn in_own_folder<T>(scratch: &Path, run: impl FnOnce(&Path) -> anyhow::Result<T>) -> anyhow::Result<T> {
+pub(crate) fn in_own_folder<T>(scratch: &Path, run: impl FnOnce(&Path) -> anyhow::Result<T>) -> anyhow::Result<T> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let own = scratch.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
     fs::create_dir_all(&own)?;

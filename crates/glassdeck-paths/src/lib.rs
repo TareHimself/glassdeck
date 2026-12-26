@@ -88,6 +88,11 @@ impl DataFolder {
         self.0.join("app")
     }
 
+    /// How `glassdeck mcp` reaches the running app.
+    pub fn mcp(&self) -> PathBuf {
+        self.app().join("mcp.json")
+    }
+
     /// The app's and glassdeckd's logs.
     pub fn logs(&self) -> PathBuf {
         self.0.join("logs")

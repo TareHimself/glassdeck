@@ -736,16 +736,6 @@ mod tests {
         assert_eq!(resumed.played(true, second(20)).at(second(20)), 12.0, "playing again changes nothing");
     }
 
-    /// `GLASSDECK_NATIVE`, else the workspace's `target/native`, where native/build.py puts them.
-    fn native_for_tests() -> Option<PathBuf> {
-        let native = crate::native::chosen_native_libraries().unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"));
-        if native.is_dir() {
-            return Some(native);
-        }
-        eprintln!("skipped: no native libraries in {} (run native/build.py)", native.display());
-        None
-    }
-
     /// A session whose updates all land in the returned list
     fn recording(native: PathBuf) -> (Session, Rc<std::cell::RefCell<Vec<CanvasChange>>>) {
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -772,7 +762,7 @@ mod tests {
 
     #[test]
     fn the_new_canvas_template_compiles_and_draws_a_frame() {
-        let Some(native) = native_for_tests() else { return };
+        let Some(native) = crate::native::native_for_tests() else { return };
         let (mut cx, seen) = recording(native);
         let mut running = show(&mut cx, None, &crate::backgrounds::canvas_template(), &serde_json::Map::new()).unwrap();
         step(&cx, &mut running, true).unwrap();
@@ -786,7 +776,7 @@ mod tests {
 
     #[test]
     fn a_still_does_not_run_host_luau() {
-        let Some(native) = native_for_tests() else { return };
+        let Some(native) = crate::native::native_for_tests() else { return };
         let slang = Slang::load(&native).unwrap();
         let mut files = crate::backgrounds::canvas_template();
         let fetching = "script.on_options(function() net.get(\"https://api.example.com/\") end)
@@ -816,7 +806,7 @@ mod tests {
 
     #[test]
     fn showing_a_canvas_again_reuses_its_compiled_shader() {
-        let Some(native) = native_for_tests() else { return };
+        let Some(native) = crate::native::native_for_tests() else { return };
         let (mut cx, _) = recording(native);
         let files = ink_files();
         let values = serde_json::Map::new();
@@ -829,7 +819,7 @@ mod tests {
     /// the very next frame.
     #[test]
     fn a_pressed_key_reaches_the_canvas_script() {
-        let Some(native) = native_for_tests() else { return };
+        let Some(native) = crate::native::native_for_tests() else { return };
         let (mut cx, seen) = recording(native);
         let mut running = show(&mut cx, None, &ink_files(), &serde_json::Map::new()).unwrap();
         step(&cx, &mut running, true).unwrap();
@@ -851,7 +841,7 @@ mod tests {
     /// Ink's keyboard.luau hears a key and writes it into the inputs, and its shader's dye rises from under that key.
     #[test]
     fn ink_pushes_dye_out_from_under_a_pressed_key() {
-        let Some(native) = native_for_tests() else { return };
+        let Some(native) = crate::native::native_for_tests() else { return };
         let slang = Slang::load(&native).unwrap();
         let files = ink_files();
         let compiled = compile(&slang, &files).unwrap();
@@ -906,7 +896,7 @@ mod tests {
     /// on a canvas that had none, instead of being thrown about by flow that kept speeding itself up.
     #[test]
     fn ink_settles_after_a_lot_of_presses() {
-        let Some(native) = native_for_tests() else { return };
+        let Some(native) = crate::native::native_for_tests() else { return };
         let slang = Slang::load(&native).unwrap();
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/canvases/ink");
         let files: Vec<SourceFile> = [CANVAS_SOURCE, KEYBOARD_SCRIPT]

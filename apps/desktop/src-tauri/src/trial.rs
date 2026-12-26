@@ -436,11 +436,8 @@ mod tests {
 
     #[test]
     fn a_canvas_thats_tried_runs_both_halves() {
-        let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native");
-        let Ok(slang) = Slang::load(&native) else {
-            eprintln!("skipped: Slang isn't built in {} (run native/build.py)", native.display());
-            return;
-        };
+        let Some(native) = crate::native::native_for_tests() else { return };
+        let slang = Slang::load(&native).unwrap();
         let library = Library::new("canvas", "0.1.0");
         let new = crate::backgrounds::NewBackground { title: "Sky".into(), id: "local.user.sky".into(), content: crate::backgrounds::NewContent::Canvas };
         backgrounds::create_background(&library.root(), new).unwrap();
