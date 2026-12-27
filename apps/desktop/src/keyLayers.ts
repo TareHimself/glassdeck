@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import type { Listed } from "./library";
+import { importsOf, useImportCount } from "./imports";
 import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage } from "./bindings";
 
 type Library<T> = Listed<{ items: T[]; unreadable: UnreadablePackage[] }>;
@@ -18,19 +19,21 @@ async function reloadKeySets() {
   useKeySetStore.setState({ listed: result.status === "ok" ? { state: "ready", items: result.data.sets, unreadable: result.data.unreadable } : { state: "failed", error: result.error } });
 }
 
-/** The library's layers, read again each time a screen using them opens. */
+/** The library's layers, read again each time a screen using them opens, and after an import. */
 export function useLayers(): Library<LayerItem> {
+  const imports = useImportCount();
   useEffect(() => {
     void reloadLayers();
-  }, []);
+  }, [imports]);
   return useLayerStore((s) => s.listed);
 }
 
-/** The library's key sets, read again each time a screen using them opens. */
+/** The library's key sets, read again each time a screen using them opens, and after an import. */
 export function useKeySets(): Library<KeySetSummary> {
+  const imports = useImportCount();
   useEffect(() => {
     void reloadKeySets();
-  }, []);
+  }, [imports]);
   return useKeySetStore((s) => s.listed);
 }
 
@@ -127,7 +130,7 @@ export function withoutDraft(state: unknown): Record<string, unknown> {
 /** What a key shows: the key as its set draws it. */
 export type Face = { src: string };
 
-const stampOf = (set: KeySetSummary) => `${set.id}|${set.version}|${JSON.stringify(set.keys)}`;
+const stampOf = (set: KeySetSummary) => `${set.id}|${set.version}|${importsOf(set.id)}|${JSON.stringify(set.keys)}`;
 type Faces = Record<string, string>;
 /** The faces drawn for each stamp, and each set's last ones, shown until it's drawn again. */
 const useFaceStore = create<{ drawn: Record<string, Faces>; last: Record<string, Faces> }>(() => ({ drawn: {}, last: {} }));

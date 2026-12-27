@@ -537,6 +537,7 @@ pub fn rename_package(root: &Path, id: &QualifiedId, title: &str) -> Result<(), 
 
 /// Moves the package's folder to the Recycle Bin, so a mistaken delete can be undone there.
 pub fn delete_package(root: &Path, id: &QualifiedId) -> Result<(), LibraryError> {
+    let _editing = editing();
     let folder = package_folder(root, id)?.path;
     trash::delete(&folder).map_err(|e| failed(&format!("moving {} to the Recycle Bin", folder.display()))(e.into()))
 }

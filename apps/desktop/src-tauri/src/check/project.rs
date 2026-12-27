@@ -8,6 +8,7 @@ use glassdeck_key_layers::doc::{LAYERS_FOLDER, LAYER_FORMAT, LayerFile, layer_fi
 use glassdeck_package::{DeckManifest, MANIFEST, QualifiedId};
 
 use crate::key_layers::{LAYER_EXTENSION, read_layer_file};
+use crate::projects::ItemId;
 
 pub struct Project {
     pub packages: Vec<FoundPackage>,
@@ -27,16 +28,12 @@ pub struct FoundLayer {
 }
 
 impl Project {
-    pub fn library_package(library: &Path, id: &QualifiedId) -> Result<Self> {
-        let path = library.join(id.as_str());
-        ensure!(path.is_dir(), "the library has no {id}");
-        Ok(Self { packages: vec![FoundPackage { id: id.to_string(), path }], layers: Vec::new() })
-    }
-
-    pub fn library_layer(library: &Path, id: &str) -> Result<Self> {
-        let path = library.join(LAYERS_FOLDER).join(layer_file_name(id)?);
-        ensure!(path.is_file(), "the library has no layer {id}");
-        Ok(Self { packages: Vec::new(), layers: vec![FoundLayer { id: id.to_owned(), path }] })
+    pub fn library_item(library: &Path, item: &ItemId) -> Result<Self> {
+        let (id, path) = (item.as_str().to_owned(), item.find_in_library(library)?);
+        Ok(match item {
+            ItemId::Package(_) => Self { packages: vec![FoundPackage { id, path }], layers: Vec::new() },
+            ItemId::Layer { .. } => Self { packages: Vec::new(), layers: vec![FoundLayer { id, path }] },
+        })
     }
 
     /// `folder` is one package, or has packages in it and their layers in `layers/`.
@@ -45,14 +42,20 @@ impl Project {
         if folder.join(MANIFEST).is_file() {
             return Ok(Self { packages: vec![FoundPackage::at(folder)], layers: Vec::new() });
         }
-        let project = Self {
-            packages: sorted_paths(folder)?.iter().filter(|path| is_package(path)).map(|path| FoundPackage::at(path)).collect(),
-            layers: layers_in(&folder.join(LAYERS_FOLDER))?,
-        };
+        let project = Self::found_in(folder)?;
         if project.packages.is_empty() && project.layers.is_empty() {
             bail!("{} has no {MANIFEST}, no packages in folders of their own, and no layers in {LAYERS_FOLDER}/", folder.display());
         }
         Ok(project)
+    }
+
+    /// The packages and layers in `folder`, which there may be none of.
+    pub fn found_in(folder: &Path) -> Result<Self> {
+        let paths = if folder.is_dir() { sorted_paths(folder)? } else { Vec::new() };
+        Ok(Self {
+            packages: paths.iter().filter(|path| is_package(path)).map(|path| FoundPackage::at(path)).collect(),
+            layers: layers_in(&folder.join(LAYERS_FOLDER))?,
+        })
     }
 
     pub fn package(&self, id: &str) -> Option<&FoundPackage> {
@@ -61,7 +64,7 @@ impl Project {
 }
 
 impl FoundPackage {
-    fn at(path: &Path) -> Self {
+    pub fn at(path: &Path) -> Self {
         let id = match DeckManifest::read(path) {
             Ok((manifest, _)) => QualifiedId::new(manifest.kind, &manifest.id).to_string(),
             Err(_) => name_of(path),
@@ -71,7 +74,7 @@ impl FoundPackage {
 }
 
 impl FoundLayer {
-    fn at(path: PathBuf) -> Self {
+    pub fn at(path: PathBuf) -> Self {
         let name = name_of(&path);
         let id = name.strip_suffix(LAYER_EXTENSION).filter(|id| layer_file_name(id).is_ok()).map(str::to_owned);
         Self { id: id.unwrap_or(name), path }
@@ -86,9 +89,9 @@ impl FoundLayer {
     }
 }
 
-/// Also a folder that is named as a package and has no manifest, which is a mistake to report.
+/// A folder whose name starts with a dot, such as `.git`, never is one. Also a folder that is named as a package and has no manifest, which is a mistake to report.
 pub fn is_package(path: &Path) -> bool {
-    path.is_dir() && (path.join(MANIFEST).is_file() || QualifiedId::parse(&name_of(path)).is_ok())
+    !name_of(path).starts_with('.') && path.is_dir() && (path.join(MANIFEST).is_file() || QualifiedId::parse(&name_of(path)).is_ok())
 }
 
 /// Every JSON file, as one with a wrong name is likely a layer that Glassdeck doesn't show.

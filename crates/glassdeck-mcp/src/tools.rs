@@ -1,5 +1,7 @@
 //! The tools: their names, descriptions and arguments.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -12,6 +14,21 @@ pub enum Call {
     ApiTypes { kind: ApiKind },
     /// `target`: a library id, or a folder's full path
     Check { target: String },
+    /// `folder` is a full path, here and below
+    Make {
+        folder: String,
+        kind: ApiKind,
+        title: String,
+        #[serde(default)]
+        id: Option<String>,
+    },
+    Copy { folder: String, ids: Vec<String> },
+    /// `replace`: by id, the revision of the library's version that may be replaced
+    Import {
+        folder: String,
+        #[serde(default)]
+        replace: BTreeMap<String, String>,
+    },
 }
 
 impl Call {
@@ -43,6 +60,16 @@ pub struct Tool {
     pub description: &'static str,
     /// A JSON schema for the arguments
     pub arguments: Value,
+    pub writes: Writes,
+}
+
+/// What a tool does to files, in a project folder or the library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Writes {
+    Nothing,
+    /// New files, and never over what is there
+    Adds,
+    Replaces,
 }
 
 pub fn tools() -> Vec<Tool> {
@@ -52,17 +79,20 @@ pub fn tools() -> Vec<Tool> {
             description: "List every package and key layer in the user's Glassdeck library: widgets, key effects, backgrounds, key sets, controllers and layers. \
                           One that can't be read says why.",
             arguments: arguments(&json!({}), &[]),
+            writes: Writes::Nothing,
         },
         Tool {
             name: "read",
             description: "Read a package or layer from the user's Glassdeck library: its text files, and the name and size of the others.",
             arguments: arguments(&json!({ "id": { "type": "string", "description": "An id from `list`, such as widget.local.user.clock, or a layer's, such as music" } }), &["id"]),
+            writes: Writes::Nothing,
         },
         Tool {
             name: "api_types",
             description: "Get what you need to write a Glassdeck package: the Luau types each of its scripts is checked against, and a small example that passes `check`. \
                           For a layer, the file format instead. Read this before writing one.",
             arguments: arguments(&json!({ "kind": { "type": "string", "enum": ApiKind::ALL } }), &["kind"]),
+            writes: Writes::Nothing,
         },
         Tool {
             name: "check",
@@ -72,8 +102,56 @@ pub fn tools() -> Vec<Tool> {
                 &json!({ "target": { "type": "string", "description": "A library id, such as widget.local.user.clock, or a folder's full path, such as C:\\projects\\my-keys" } }),
                 &["target"],
             ),
+            writes: Writes::Nothing,
+        },
+        Tool {
+            name: "make",
+            description: "Start a package or layer in a project folder: writes the same starter as the app's New button, which passes `check`. The folder is made if it isn't there. \
+                          Nothing is written over, and the user's library isn't changed.",
+            arguments: arguments(
+                &json!({
+                    "folder": folder_argument(),
+                    "kind": { "type": "string", "enum": ApiKind::ALL },
+                    "title": { "type": "string", "description": "The name the user sees" },
+                    "id": { "type": "string", "description": "A package's id, such as local.user.clock. Left out, it's made from the title. A layer's always is" }
+                }),
+                &["folder", "kind", "title"],
+            ),
+            writes: Writes::Adds,
+        },
+        Tool {
+            name: "copy",
+            description: "Copy packages and layers from the user's library to a project folder with all their files, to change them there. The folder is made if it isn't there. \
+                          If one is in the folder already, nothing is written. The library isn't changed.",
+            arguments: arguments(
+                &json!({ "folder": folder_argument(), "ids": { "type": "array", "items": { "type": "string" }, "description": "Ids from `list`" } }),
+                &["folder", "ids"],
+            ),
+            writes: Writes::Adds,
+        },
+        Tool {
+            name: "import",
+            description: "Put a project folder's packages and layers in the user's library, all or none. The folder is one package, or has packages in it and their layers in layers/. \
+                          The keyboard only changes once the user presses Apply in Glassdeck. If `check` finds mistakes, nothing is imported and you get them. If the user changed or \
+                          deleted something since this folder last had it, nothing is imported and you get what differs: put it in your files, then import again with `replace`.",
+            arguments: arguments(
+                &json!({
+                    "folder": folder_argument(),
+                    "replace": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "Only after an import that stopped: the ids it named, each with the revision it gave, to import over that version of the user's"
+                    }
+                }),
+                &["folder"],
+            ),
+            writes: Writes::Replaces,
         },
     ]
+}
+
+fn folder_argument() -> Value {
+    json!({ "type": "string", "description": "The project folder's full path, such as C:\\projects\\my-keys. Not in AppData" })
 }
 
 fn arguments(properties: &Value, required: &[&str]) -> Value {
@@ -89,9 +167,19 @@ mod tests {
         for tool in tools() {
             let mut given = serde_json::Map::new();
             for (name, schema) in tool.arguments["properties"].as_object().unwrap() {
-                given.insert(name.clone(), schema.get("enum").map_or_else(|| json!("anything"), |values| values[0].clone()));
+                given.insert(name.clone(), example_of(schema));
             }
             Call::parse(tool.name, given.into()).unwrap();
+        }
+    }
+
+    fn example_of(schema: &Value) -> Value {
+        match (schema["type"].as_str().unwrap(), &schema["enum"]) {
+            ("string", Value::Null) => json!("anything"),
+            ("string", values) => values[0].clone(),
+            ("array", _) => json!(["anything"]),
+            ("object", _) => json!({ "anything": "anything" }),
+            (other, _) => panic!("no example of {other}"),
         }
     }
 

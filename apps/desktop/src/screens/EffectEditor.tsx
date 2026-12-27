@@ -114,7 +114,7 @@ export function EffectEditor() {
   );
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
 
-  const editKey = JSON.stringify([files, draws, linger]);
+  const editKey = JSON.stringify([files, draws, linger, editor.imports]);
   const settledKey = useSettled(editKey, EDIT_SETTLE_MS);
   const previewKey = ready ? settledKey : null;
   const savedEffect = ready ? loaded.summary : null;

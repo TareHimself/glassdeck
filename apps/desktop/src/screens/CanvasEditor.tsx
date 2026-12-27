@@ -145,7 +145,7 @@ export function CanvasEditor({ id }: { id: string }) {
     );
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded.state === "ready", filesKey]);
+  }, [loaded.state === "ready", filesKey, editor.imports]);
 
   const togglePlay = () => {
     setPlaying(!playing);

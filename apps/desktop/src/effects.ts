@@ -12,6 +12,7 @@ import {
   type Program,
   type ScriptError,
 } from "./bindings";
+import { importsOf, useImportCount } from "./imports";
 import { Latest } from "./latest";
 import { describeLibraryError, useListed } from "./library";
 import { nextPreviewRun } from "./previews";
@@ -76,7 +77,9 @@ export function useStripKeys(): LayerKey[] | null {
 
 export type EffectStill = { state: "loading" } | { state: "ready"; picture: EffectPicture | null } | { state: "failed"; reason: string };
 
-const useStills = create<{ [id: string]: EffectStill | undefined }>(() => ({}));
+/** By effect and how often it was imported, as an import can change what it draws. */
+const useStills = create<{ [key: string]: EffectStill | undefined }>(() => ({}));
+const stillKey = (id: string, imports: number) => `${id}|${imports}`;
 
 function stillOf(result: Awaited<ReturnType<typeof commands.effectStill>>): EffectStill {
   if (result.status === "ok") return { state: "ready", picture: result.data };
@@ -86,12 +89,13 @@ function stillOf(result: Awaited<ReturnType<typeof commands.effectStill>>): Effe
 
 /** A press of J drawn by the effect `id`, asked for once until `forgetEffectStill`. */
 export function useEffectStill(id: string): EffectStill {
-  const still = useStills((s) => s[id]);
+  const at = stillKey(id, useImportCount(id));
+  const still = useStills((s) => s[at]);
   useEffect(() => {
     if (still) return;
-    useStills.setState({ [id]: { state: "loading" } });
-    void commands.effectStill(previewedOf(id)).then((result) => useStills.setState({ [id]: stillOf(result) }));
-  }, [id, still]);
+    useStills.setState({ [at]: { state: "loading" } });
+    void commands.effectStill(previewedOf(id)).then((result) => useStills.setState({ [at]: stillOf(result) }));
+  }, [id, at, still]);
   return still ?? { state: "loading" };
 }
 
@@ -111,7 +115,7 @@ export function useStartingStill(program: Program): EffectStill {
 
 /** After an effect is saved, its still is drawn again. */
 export function forgetEffectStill(id: string) {
-  useStills.setState({ [id]: undefined });
+  useStills.setState({ [stillKey(id, importsOf(id))]: undefined });
 }
 
 export type EffectRun = { state: "running" } | { state: "failed"; error: ScriptError };

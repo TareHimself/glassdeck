@@ -5,6 +5,7 @@ import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 import { BareLayout, Layout } from "./Layout";
 import { QuitDialog } from "./components/QuitDialog";
 import { followGlassdeckd } from "./glassdeckd";
+import { followImports } from "./imports";
 import { followKeyboard } from "./keyboard";
 import { followUpdates } from "./keyboardUpdate";
 import { followQuitting } from "./quit";
@@ -103,6 +104,10 @@ followKeyboard().catch((error: unknown) => {
 
 followUpdates().catch((error: unknown) => {
   console.error("following keyboard updates", error);
+});
+
+followImports().catch((error: unknown) => {
+  console.error("following imports", error);
 });
 
 followQuitting().catch((error: unknown) => {

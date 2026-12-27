@@ -5,6 +5,7 @@ import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { commands, events, type LibraryError, type VideoBackground, type VideoFacts } from "../bindings";
 import { Button, ButtonRow, Card, Dialog, Inline, Text } from "../ui";
+import { useImportCount } from "../imports";
 import { fileSrc } from "../previews";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
@@ -88,6 +89,7 @@ export function VideoPage({ id }: { id: string }) {
     else setProblem(result.error);
   };
 
+  const imports = useImportCount(id);
   useEffect(() => {
     void reload();
     const listening = events.videoUpdate.listen(({ payload }) => {
@@ -97,7 +99,7 @@ export function VideoPage({ id }: { id: string }) {
     });
     return () => void listening.then((unlisten) => unlisten());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, imports]);
 
   const applying = useApplyTheme();
   if (!loaded) return problem ? <Problem>{describeLibraryError(problem)}</Problem> : <PageHeader back={back} title="" />;
@@ -159,7 +161,7 @@ export function VideoPage({ id }: { id: string }) {
               <video
                 ref={player}
                 className={mediaClass.fill}
-                src={fileSrc(video.path)}
+                src={fileSrc(video.path, imports)}
                 autoPlay
                 loop
                 muted

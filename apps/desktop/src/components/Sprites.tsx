@@ -30,7 +30,7 @@ export function spriteFacts(file: ResourceFile, sprite: SpriteView): string {
 }
 
 /** Each part's picture, read once per version of the sprite and let go when it changes. */
-function usePartUrls(id: string, half: Half, sprite: ReadySprite, version: number): string[] {
+function usePartUrls(id: string, half: Half, sprite: ReadySprite, version: string): string[] {
   const [urls, setUrls] = useState<string[]>([]);
   const key = sprite.parts.map((p) => p.path).join("|");
   useEffect(() => {
@@ -87,7 +87,7 @@ function SpriteFrame({ sprite, urls, frame, box }: { sprite: ReadySprite; urls: 
 }
 
 /** A sprite playing, for a tile or the drawer. */
-export function SpritePlayer({ id, half, sprite, version, box }: { id: string; half: Half; sprite: ReadySprite; version: number; box: number }) {
+export function SpritePlayer({ id, half, sprite, version, box }: { id: string; half: Half; sprite: ReadySprite; version: string; box: number }) {
   const urls = usePartUrls(id, half, sprite, version);
   const [frame] = useSpriteClock(sprite.delays, true);
   return <SpriteFrame sprite={sprite} urls={urls} frame={frame} box={box} />;
@@ -195,7 +195,7 @@ export function TimingDialog({
   id: string;
   file: ResourceFile;
   sprite: ReadySprite;
-  version: number;
+  version: string;
   onDone: (list: ResourceList | null) => void;
 }) {
   const urls = usePartUrls(id, file.half, sprite, version);

@@ -127,7 +127,10 @@ pub fn read_image(root: &Path, id: &QualifiedId) -> Result<ImageBackground, Libr
 /// Puts a new picture in place of the background's.
 pub fn replace(root: &Path, id: &QualifiedId, source: &Path) -> Result<ImageBackground, LibraryError> {
     let folder = typed_background(root, id, BackgroundKind::Image)?;
-    write(&folder, &prepare(source)?)?;
+    let picture = prepare(source)?;
+    let editing = crate::library::editing();
+    write(&folder, &picture)?;
+    drop(editing);
     read_image(root, id)
 }
 

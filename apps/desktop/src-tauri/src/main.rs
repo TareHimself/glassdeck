@@ -25,6 +25,7 @@ mod native;
 mod options;
 mod outbox;
 mod preview;
+mod projects;
 mod quit;
 mod resources;
 mod revision;
@@ -194,7 +195,7 @@ fn bindings() -> Builder<tauri::Wry> {
             commands::app::reveal_app_log,
             commands::keyboard::save_keyboard_logs,
         ])
-        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, WidgetLayerUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
+        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, WidgetLayerUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, mcp::LibraryChanged, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
         .constant("PANEL_SIZE", library::panel_size())
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
@@ -219,6 +220,17 @@ fn say_cant_start(why: &str) {
     let text = HSTRING::from(format!("Glassdeck can't start: {why}."));
     // SAFETY: both strings outlive the call, and it needs no window.
     unsafe { MessageBoxW(None, &text, w!("Glassdeck"), MB_OK | MB_ICONERROR) };
+}
+
+/// Lets the pages load the library's pictures and stills.
+fn allow_stills(app: &tauri::AppHandle) {
+    let Ok(root) = library::root() else { return };
+    let scope = app.asset_protocol_scope();
+    for folder in [root.clone(), stills::thumbnails(&root)] {
+        if let Err(e) = scope.allow_directory(&folder, true) {
+            eprintln!("allowing stills in {}: {e}", folder.display());
+        }
+    }
 }
 
 fn main() {
@@ -276,6 +288,9 @@ fn main() {
         .invoke_handler(bindings.invoke_handler())
         .setup(move |app| {
             bindings.mount_events(app);
+            if let Err(e) = projects::recover(&data) {
+                eprintln!("error: putting the library back after an import that stopped halfway: {e:#}");
+            }
             tray::install(app.handle())?;
             commands::keyboard::keep_key_actuations(app.handle().clone());
             app.manage(Preview::start(app.handle().clone(), Arc::clone(&secrets)));
@@ -284,14 +299,7 @@ fn main() {
             app.manage(WidgetLayer::start(app.handle().clone(), Arc::clone(&secrets)));
             app.manage(CanvasPreview::start(app.handle().clone(), native_libraries().ok(), Arc::clone(&secrets)));
             app.manage(stills::Stills::start(app.handle().clone(), native_libraries().ok()));
-            if let Ok(root) = library::root() {
-                let scope = app.asset_protocol_scope();
-                for folder in [root.clone(), stills::thumbnails(&root)] {
-                    if let Err(e) = scope.allow_directory(&folder, true) {
-                        eprintln!("allowing stills in {}: {e}", folder.display());
-                    }
-                }
-            }
+            allow_stills(app.handle());
             if let Err(e) = lsp::clear_temporary(&lsp::temporary_root()) {
                 eprintln!("deleting the language servers' old files: {e}");
             }
@@ -310,7 +318,7 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 handle.state::<Glassdeckd>().relay_events(handle.clone()).await;
             });
-            mcp::start(&data);
+            mcp::start(app.handle().clone(), &data);
             // Last, as the window's commands need everything above.
             for window in &app.config().app.windows {
                 tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.data_directory(data.app().join("browser")).build()?;

@@ -1,8 +1,11 @@
 //! An AI program's side: the real `glassdeck mcp` against the app's real server, over a library of the samples.
 
+mod writing;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use glassdeck_mcp::ApiKind;
@@ -11,9 +14,10 @@ use serde_json::{Value, json};
 use tauri::async_runtime::{JoinHandle, block_on, spawn};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};
 
-use super::server;
+use super::{Answers, server};
 use crate::check::Folders;
 use crate::native::native_for_tests;
+use crate::projects::{ItemId, RunningApp};
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
@@ -21,6 +25,21 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 struct Room {
     folder: PathBuf,
     native: PathBuf,
+    changed: Changed,
+}
+
+/// Every id that the app was told changed.
+#[derive(Clone, Default)]
+struct Changed(Arc<Mutex<Vec<String>>>);
+
+impl RunningApp for Changed {
+    fn check_idle(&self, _: &ItemId) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn library_changed(&self, ids: &[ItemId]) {
+        self.0.lock().unwrap().extend(ids.iter().map(|id| id.as_str().to_owned()));
+    }
 }
 
 impl Room {
@@ -31,14 +50,14 @@ impl Room {
     fn with_checkers(name: &str, native: PathBuf) -> Self {
         let folder = std::env::temp_dir().join(format!("glassdeck-mcp-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let room = Self { folder, native };
+        let room = Self { folder, native, changed: Changed::default() };
         fs::create_dir_all(room.library()).unwrap();
         fs::create_dir_all(room.project()).unwrap();
         room
     }
 
     fn library(&self) -> PathBuf {
-        self.folder.join("library")
+        self.folder.join("Glassdeck").join("library")
     }
 
     fn project(&self) -> PathBuf {
@@ -142,9 +161,9 @@ impl Ai {
 }
 
 async fn open_app(room: &Room) -> JoinHandle<anyhow::Result<()>> {
-    let (folders, file) = (room.folders(), room.connection_file());
+    let (answers, file) = (Answers { folders: room.folders(), app: Box::new(room.changed.clone()) }, room.connection_file());
     let _ = fs::remove_file(&file);
-    let app = spawn(async move { server::serve(folders, &file).await });
+    let app = spawn(async move { server::serve(answers, &file).await });
     while !room.connection_file().is_file() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -173,7 +192,7 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
         let mut ai = Ai::start(room.connection_file()).await;
         let tools = ai.ask("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list", "read", "api_types", "check"]);
+        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import"]);
 
         let listed = ai.call("list", json!({})).await.unwrap();
         let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();
@@ -380,7 +399,7 @@ fn an_ai_is_told_to_open_glassdeck_when_its_closed() {
 }
 
 #[test]
-fn the_tools_change_no_file() {
+fn the_tools_that_read_change_no_file() {
     let Some(native) = native_for_tests() else { return };
     let room = Room::with_checkers("unchanged", native);
     for folder in [room.library(), room.project()] {

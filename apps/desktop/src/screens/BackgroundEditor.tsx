@@ -3,6 +3,7 @@ import { useParams } from "react-router";
 import { commands, type BackgroundSummary, type LibraryError } from "../bindings";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
+import { useImportCount } from "../imports";
 import { describeLibraryError } from "../library";
 import { CanvasEditor } from "./CanvasEditor";
 import { ImagePage } from "./ImagePage";
@@ -18,13 +19,14 @@ export function BackgroundEditor() {
   const id = useParams().id ?? "";
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
 
+  const imports = useImportCount(id);
   useEffect(() => {
     void commands.listBackgrounds().then((result) => {
       if (result.status === "error") return setLoaded({ state: "failed", error: result.error });
       const background = result.data.backgrounds.find((b) => b.id === id);
       setLoaded(background ? { state: "ready", background } : { state: "failed", error: { kind: "not_found", id } });
     });
-  }, [id]);
+  }, [id, imports]);
 
   switch (loaded.state) {
     case "loading":

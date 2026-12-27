@@ -188,7 +188,7 @@ test("a sprite whose file path has brackets and a quote shows its picture", asyn
   await page.goto(WIDGET);
   await page.getByRole("tab", { name: "Resources" }).click();
   const frame = page.getByRole("button", { name: "run (1).sprite.json" }).locator("span[style*='background-image']");
-  await expect(frame).toHaveCSS("background-image", /^url\("http:\/\/asset\.localhost\/.*run%20\(1\)\.sprite\.1\.png\?v=\d+"\)$/);
+  await expect(frame).toHaveCSS("background-image", /^url\("http:\/\/asset\.localhost\/.*run%20\(1\)\.sprite\.1\.png\?v=[\d-]+"\)$/);
   expect((await loaded).ok()).toBe(true);
 });
 

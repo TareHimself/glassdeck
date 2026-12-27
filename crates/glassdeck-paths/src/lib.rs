@@ -38,6 +38,10 @@ impl DataFolder {
         Self(library.parent().unwrap_or(library).to_owned())
     }
 
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
     /// The app's library: one folder per package.
     pub fn library(&self) -> PathBuf {
         self.0.join("library")
@@ -91,6 +95,16 @@ impl DataFolder {
     /// How `glassdeck mcp` reaches the running app.
     pub fn mcp(&self) -> PathBuf {
         self.app().join("mcp.json")
+    }
+
+    /// What each project folder last had from the library.
+    pub fn imports(&self) -> PathBuf {
+        self.app().join("imports")
+    }
+
+    /// Only there while an import runs. It's beside the library, so moving files between them is one step.
+    pub fn importing(&self) -> PathBuf {
+        self.0.join("importing")
     }
 
     /// The app's and glassdeckd's logs.

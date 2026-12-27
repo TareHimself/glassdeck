@@ -121,7 +121,7 @@ export function WidgetEditor() {
     );
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded.state, filesKey]);
+  }, [loaded.state, filesKey, editor.imports]);
 
   useEffect(() => {
     if (started.current && size) void commands.previewResize(size);

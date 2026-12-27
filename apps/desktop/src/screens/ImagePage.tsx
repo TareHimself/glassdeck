@@ -1,5 +1,6 @@
 import { checkLibrary, useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
+import { useImportCount } from "../imports";
 import { fileSrc } from "../previews";
 import { useEffect, useState } from "react";
 import { commands, type ImageBackground, type LibraryError } from "../bindings";
@@ -24,12 +25,13 @@ export function ImagePage({ id }: { id: string }) {
   const replacing = usePicker(commands.pickImage, (source) => commands.replaceImage(id, source));
   const replaced = replacing.picking.state === "chosen" ? replacing.picking.chosen.value : null;
 
+  const imports = useImportCount(id);
   useEffect(() => {
     void commands.readImage(id).then((result) => {
       if (result.status === "ok") setLoaded({ image: result.data, at: Date.now() });
       else setProblem(result.error);
     });
-  }, [id]);
+  }, [id, imports]);
 
   useEffect(() => {
     if (!replaced) return;

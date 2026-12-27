@@ -174,7 +174,7 @@ impl Drop for TemporaryFolder {
     }
 }
 
-/// How to run a server: its program, arguments, the folder it works in, and the settings to answer its
+/// How to run a server: its program, arguments, the package's folder, and the settings to answer its
 /// `workspace/configuration` requests with, by section.
 #[derive(Debug)]
 pub struct Launch {
@@ -183,6 +183,13 @@ pub struct Launch {
     pub folder: PathBuf,
     pub settings: serde_json::Map<String, serde_json::Value>,
     files: Option<TemporaryFolder>,
+}
+
+impl Launch {
+    /// Not the package's folder, as Windows wouldn't let an import replace that while the server runs.
+    fn starts_in(&self) -> &Path {
+        self.files.as_ref().map_or(&self.folder, |files| &files.0)
+    }
 }
 
 /// The program for `server`, from the native libraries folder, working in the package's `folder`. What it
@@ -311,7 +318,7 @@ impl Sessions {
     /// Starts the server; its messages arrive as `Output::Message` until `Output::Exited`.
     pub fn start(&self, launch: Launch) -> Result<LspSession, LspError> {
         let mut command = Command::new(&launch.program);
-        command.args(&launch.args).current_dir(&launch.folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.args(&launch.args).current_dir(launch.starts_in()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hide_console(&mut command);
         let mut child = command.spawn().map_err(|e| logged(&format!("starting {}", launch.program.display()), &e.into(), LspError::Unavailable))?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
@@ -483,6 +490,24 @@ mod tests {
 
     fn next(rx: &mpsc::Receiver<Output>) -> Output {
         rx.recv_timeout(Duration::from_secs(10)).expect("the server answered")
+    }
+
+    #[test]
+    fn a_packages_folder_can_be_moved_while_its_servers_run() {
+        let Some(native) = crate::native::native_for_tests() else { return };
+        let room = std::env::temp_dir().join(format!("glassdeck-lsp-moved-{}", std::process::id()));
+        let (folder, moved) = (room.join("package"), room.join("moved"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
+        let (sessions, rx) = sessions();
+        for server in [LspServer::LuauKeyboard, LspServer::Slang] {
+            let session = sessions.start(launch(server, &types, &folder, &native, &room.join("servers")).unwrap()).unwrap();
+            sessions.send(session, &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "processId": null, "rootUri": file_uri(&folder), "capabilities": {} } }).to_string()).unwrap();
+            assert!(matches!(next(&rx), Output::Message(_)), "{server:?} runs");
+        }
+        std::fs::rename(&folder, &moved).unwrap();
+        sessions.stop_all();
+        std::fs::remove_dir_all(&room).unwrap();
     }
 
     #[test]
