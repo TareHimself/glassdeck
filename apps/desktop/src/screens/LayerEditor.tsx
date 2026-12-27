@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { commands, type KeySetOptions, type KeySetSummary, type Layer, type LibraryError, type OptionsPanel, type Placed, type Value } from "../bindings";
 import { OptionControls, type OptionsLayout } from "../components/OptionControls";
+import { ChangedOnDisk } from "../components/ChangedOnDisk";
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
-import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
+import { itemsOf, keyOf, layerDraftOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
+import { useLayerSource } from "../layerSource";
 import { describeLibraryError } from "../library";
 import { Button, Card, Inline, Stack, Text, Title } from "../ui";
 import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, SetSettings, layerClass, type ChipData } from "../components/LayerEditorParts";
@@ -20,10 +22,6 @@ const PLUS = (
     <path d="M12 5v14M5 12h14" />
   </svg>
 );
-
-type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; error: LibraryError };
-
-const EMPTY_LAYER: Layer = { name: "New layer", sets: {}, slots: {} };
 
 /** A key being dragged from the palette, and the key under it that it would land on. */
 type Dragged = ChipData & { over: number | null };
@@ -87,31 +85,15 @@ export function LayerEditor() {
   const sets = itemsOf(useKeySets());
   const faceOf = useFaces(sets);
   const layout = usePanelLayout();
-  const [loaded, setLoaded] = useState<Loaded>(id ? { state: "loading" } : { state: "ready" });
-  const [layer, setLayer] = useState<Layer>(handed?.layer ?? EMPTY_LAYER);
-  const [saved, setSaved] = useState<string | null>(null);
+  const { loaded, layer, change, opened, dirty, problem, save, asked } = useLayerSource(id, handed, (made) => void navigate(`/layers/${made}`, { replace: true, state: withoutDraft(location.state) }));
   const [slot, setSlot] = useState<number | null>(null);
   const [dragged, setDragged] = useState<Dragged | null>(null);
   const sensors = useDragSensors();
   const [filter, setFilter] = useState(handed?.picked ?? ALL_KEYS);
-  const [problem, setProblem] = useState<LibraryError | null>(null);
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const placedFace = usePlacedFaces(sets, [layer]);
   const pickedName = layout && slot !== null ? (layout.slots[slot] ?? null) : null;
   const options = useLayerOptions(layer, pickedName ? layer.slots[pickedName] : undefined);
-
-
-  useEffect(() => {
-    if (!id) return;
-    void commands.listLayers().then((result) => {
-      if (result.status === "error") return setLoaded({ state: "failed", error: result.error });
-      const found = result.data.layers.find((l) => l.id === id);
-      if (!found) return setLoaded({ state: "failed", error: { kind: "not_found", id } });
-      setLayer(handed?.editor === `/layers/${id}` ? handed.layer : found.layer);
-      setSaved(JSON.stringify(found.layer));
-      setLoaded({ state: "ready" });
-    });
-  }, [id, handed]);
 
   useEffect(() => {
     if (!layout || slot !== null || loaded.state !== "ready") return;
@@ -128,23 +110,10 @@ export function LayerEditor() {
     );
   if (loaded.state === "loading" || !layout) return null;
 
-  const dirty = saved !== JSON.stringify(layer);
   const slotNameAt = (i: number) => layout.slots[i] ?? null;
   const placedAt = (i: number) => {
     const name = slotNameAt(i);
     return name ? layer.slots[name] : undefined;
-  };
-  const change = (next: Layer) => {
-    setLayer(next);
-    setProblem(null);
-  };
-
-  const save = async () => {
-    const result = await commands.saveLayer(id ?? null, layer);
-    if (result.status === "error") return setProblem(result.error);
-    setSaved(JSON.stringify(layer));
-    await reloadLayers();
-    if (!id) void navigate(`/layers/${result.data}`, { replace: true, state: withoutDraft(location.state) });
   };
 
   const press = (i: number) => {
@@ -167,8 +136,7 @@ export function LayerEditor() {
     const target = keyUnder(event);
     const name = target === null ? null : slotNameAt(target);
     if (target === null || !name) return;
-    setLayer((l) => ({ ...l, slots: { ...l.slots, [name]: { set: chip.set, key: chip.key, options: {} } } }));
-    setProblem(null);
+    change((l) => ({ ...l, slots: { ...l.slots, [name]: { set: chip.set, key: chip.key, options: {} } } }));
     setSlot(target);
   };
 
@@ -191,7 +159,7 @@ export function LayerEditor() {
     change({ ...layer, sets: rest, slots });
     setFilter(ALL_KEYS);
   };
-  const addSet = () => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, picked: null }) });
+  const addSet = () => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, picked: null, opened }) });
   const palette = layerSets
     .filter((setId) => filter === ALL_KEYS || filter === setId)
     .flatMap((setId) => (sets.find((s) => s.id === setId)?.keys ?? []).map((key) => ({ setId, key })));
@@ -228,6 +196,7 @@ export function LayerEditor() {
             {dirty || !id ? "Save" : "Saved"}
           </Button>
         </Inline>
+        {opened && <ChangedOnDisk title={opened.name} asked={asked} />}
         {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
         <Inline gap="xl" align="stretch" className="flex-1 min-h-0">

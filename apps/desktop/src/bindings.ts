@@ -30,13 +30,18 @@ export const commands = {
 	listWidgets: (options?: InvokeOptions) => typedError<WidgetList, LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
 	listLayers: (options?: InvokeOptions) => typedError<LayerList, LibraryError>(__TAURI_INVOKE("list_layers", undefined, options)),
-	/**  Saves a layer, as a new one when `id` is null. Returns its id. */
-	saveLayer: (id: string | null, layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("save_layer", { id, layer }, options)),
+	/**  Saves a new layer. Returns its id. */
+	createLayer: (layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("create_layer", { layer }, options)),
+	/**
+	 *  Saves over a layer while its content hash is still `opened`, or puts it back when `opened` is null
+	 *  because it was deleted. Returns its new content hash.
+	 */
+	saveLayer: (id: string, opened: string | null, layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("save_layer", { id, opened, layer }, options)),
 	deleteLayer: (id: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("delete_layer", { id }, options)),
 	listKeySets: (options?: InvokeOptions) => typedError<KeySetList, LibraryError>(__TAURI_INVOKE("list_key_sets", undefined, options)),
 	createKeySet: (keySet: NewKeySet, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("create_key_set", { keySet }, options)),
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
-	saveKeySet: (id: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit, designed }, options)),
+	saveKeySet: (id: string, opened: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<Saved<KeySetSummary>, LibraryError>(__TAURI_INVOKE("save_key_set", { id, opened, edit, designed }, options)),
 	drawPressedKey: (id: string, key: string, w: number, h: number, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_pressed_key", { id, key, w, h }, options)),
 	/**  A key as a layer places it, drawn with its own options and the layer's for its set. */
 	drawPlacedKey: (id: string, key: string, options: { [key in string]: Value }, setOptions: { [key in string]: Value }, w: number, h: number, _options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_placed_key", { id, key, options, setOptions, w, h }, _options)),
@@ -49,7 +54,7 @@ export const commands = {
 	/**  A new controller, under the first free id. */
 	createController: (options?: InvokeOptions) => typedError<ControllerSummary, LibraryError>(__TAURI_INVOKE("create_controller", undefined, options)),
 	readController: (id: string, options?: InvokeOptions) => typedError<ControllerSource, LibraryError>(__TAURI_INVOKE("read_controller", { id }, options)),
-	saveController: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<ControllerSummary, LibraryError>(__TAURI_INVOKE("save_controller", { id, edit }, options)),
+	saveController: (id: string, opened: string, edit: SourceEdit, options?: InvokeOptions) => typedError<Saved<ControllerSummary>, LibraryError>(__TAURI_INVOKE("save_controller", { id, opened, edit }, options)),
 	/**  luau-check over a controller's scripts, typed as a controller's. */
 	checkController: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_controller", { id }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
@@ -83,7 +88,7 @@ export const commands = {
 	/**  Every video conversion running or failed since the app started, by qualified id. */
 	videoConversions: (options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: ConversionState }>("video_conversions", undefined, options),
 	readCanvas: (id: string, options?: InvokeOptions) => typedError<CanvasSource, LibraryError>(__TAURI_INVOKE("read_canvas", { id }, options)),
-	saveCanvas: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<BackgroundSummary, LibraryError>(__TAURI_INVOKE("save_canvas", { id, edit }, options)),
+	saveCanvas: (id: string, opened: string, edit: SourceEdit, options?: InvokeOptions) => typedError<Saved<BackgroundSummary>, LibraryError>(__TAURI_INVOKE("save_canvas", { id, opened, edit }, options)),
 	/**  Compiles the canvas as saved and type-checks its scripts. */
 	checkCanvas: (id: string, options?: InvokeOptions) => typedError<CanvasCheck, LibraryError>(__TAURI_INVOKE("check_canvas", { id }, options)),
 	/**  Compiles a canvas's unsaved files and starts drawing them; frames arrive as `CanvasUpdate`s. */
@@ -103,11 +108,11 @@ export const commands = {
 	/**  Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled. */
 	importWidget: (options?: InvokeOptions) => typedError<WidgetSummary | null, LibraryError>(__TAURI_INVOKE("import_widget", undefined, options)),
 	readWidget: (id: string, options?: InvokeOptions) => typedError<WidgetSource, LibraryError>(__TAURI_INVOKE("read_widget", { id }, options)),
-	saveWidget: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("save_widget", { id, edit }, options)),
+	saveWidget: (id: string, opened: string, edit: SourceEdit, options?: InvokeOptions) => typedError<Saved<WidgetSummary>, LibraryError>(__TAURI_INVOKE("save_widget", { id, opened, edit }, options)),
 	listEffects: (options?: InvokeOptions) => typedError<EffectList, LibraryError>(__TAURI_INVOKE("list_effects", undefined, options)),
 	createEffect: (effect: NewEffect, options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("create_effect", { effect }, options)),
 	readEffect: (id: string, options?: InvokeOptions) => typedError<EffectSource, LibraryError>(__TAURI_INVOKE("read_effect", { id }, options)),
-	saveEffect: (id: string, edit: EffectEdit, options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("save_effect", { id, edit }, options)),
+	saveEffect: (id: string, opened: string, edit: EffectEdit, options?: InvokeOptions) => typedError<Saved<EffectSummary>, LibraryError>(__TAURI_INVOKE("save_effect", { id, opened, edit }, options)),
 	/**
 	 *  Checks the effect as saved: a shader effect's shader compiles, and the scripts type-check. Gives its
 	 *  language servers the effect's types.
@@ -405,6 +410,7 @@ export type CanvasCheck = {
 export type CanvasSource = {
 	background: BackgroundSummary,
 	files: SourceFile[],
+	revision: string,
 };
 
 /**  Something the canvas preview did, in the run it belongs to. */
@@ -423,6 +429,7 @@ export type Computer = {
 export type ControllerSource = {
 	controller: ControllerSummary,
 	files: SourceFile[],
+	revision: string,
 };
 
 export type ControllerSummary = {
@@ -535,6 +542,7 @@ export type EffectPreviewUpdate = {
 export type EffectSource = {
 	effect: EffectSummary,
 	files: SourceFile[],
+	revision: string,
 };
 
 export type EffectSummary = {
@@ -711,6 +719,7 @@ export type KeySetOptions = {
 export type KeySetSource = {
 	key_set: KeySetSummary,
 	files: SourceFile[],
+	revision: string,
 };
 
 export type KeySetSummary = {
@@ -828,6 +837,10 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 { kind: "checker_unavailable" } | 
 /**  A folder in the library that can't be opened as its package; `id` is the folder's name */
 { kind: "unreadable"; id: string; why: Unopenable } | 
+/**  Files that changed since the editor opened them; saving over `revision` replaces them as they are now */
+{ kind: "changed_on_disk"; revision: string } | 
+/**  A layer deleted since the editor opened it */
+{ kind: "deleted_on_disk" } | 
 /**  A resource name, move or file the gallery can't use */
 { kind: "invalid_resource"; reason: string } | 
 /**  A secret's name or value that can't be kept */
@@ -1099,6 +1112,12 @@ export type ResourceList = {
  *  the keyboard. Its `keyboard.luau` runs on the keyboard either way.
  */
 export type RunsOn = "keyboard" | "host";
+
+/**  What a save answers with: the package as it is now, and the revision its editor saves over next. */
+export type Saved<S> = {
+	summary: S,
+	revision: string,
+};
 
 /**  The key scanner by what it's doing. */
 export type Scanner = 
@@ -1425,6 +1444,7 @@ export type WidgetList = {
 export type WidgetSource = {
 	widget: WidgetSummary,
 	files: SourceFile[],
+	revision: string,
 };
 
 export type WidgetSummary = {

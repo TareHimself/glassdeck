@@ -57,7 +57,7 @@ export function WidgetEditor() {
     id,
     order: SCRIPT_ORDER,
     read: () => commands.readWidget(id).then(openedAs((source) => source.widget)),
-    save: (source) => commands.saveWidget(id, source),
+    save: (revision, source) => commands.saveWidget(id, revision, source),
     check: () => commands.checkWidget(id),
     opened: (widget) => setSizeIndex(widget.sizing.kind === "range" ? 1 : 0),
     saved: () => runLog.saved(runStatus),

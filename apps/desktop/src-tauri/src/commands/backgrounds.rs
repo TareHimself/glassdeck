@@ -12,6 +12,7 @@ use crate::library::{self, LibraryError, SourceEdit, SourceFile};
 use crate::lsp;
 use crate::native::native_libraries;
 use crate::preview;
+use crate::revision::Saved;
 use crate::stills;
 use crate::videos::{self, Conversions, ConversionState, VideoBackground, VideoCut, VideoFacts};
 use super::{allow_file, in_library, pick};
@@ -167,10 +168,10 @@ pub async fn read_canvas(id: String) -> Result<CanvasSource, LibraryError> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_canvas(stills: State<'_, stills::Stills>, id: String, edit: SourceEdit) -> Result<BackgroundSummary, LibraryError> {
+pub async fn save_canvas(stills: State<'_, stills::Stills>, id: String, opened: String, edit: SourceEdit) -> Result<Saved<BackgroundSummary>, LibraryError> {
     let id = library::parse_id(&id)?;
-    let saved = in_library(move |root| backgrounds::save_canvas(root, &id, edit)).await?;
-    stills.saved(saved.id.clone());
+    let saved = in_library(move |root| backgrounds::save_canvas(root, &id, &opened, edit)).await?;
+    stills.saved(saved.summary.id.clone());
     Ok(saved)
 }
 

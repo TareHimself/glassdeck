@@ -86,12 +86,14 @@ export function EffectEditor() {
     id,
     order: SHADER_ORDER,
     read: () => commands.readEffect(id).then(openedAs((source) => source.effect)),
-    save: (source) => commands.saveEffect(id, { source, draws, linger }),
+    save: (revision, source) => commands.saveEffect(id, revision, { source, draws, linger }),
     check: () => commands.checkEffect(id),
-    opened: (effect) => {
+    opened: (effect, load) => {
       setDraws(effect.draws);
       setLingerText(String(effect.linger ?? 0));
-      setTab(orderOf(effect.program)[0] ?? "keyboard.luau");
+      const has = orderOf(effect.program);
+      setTab((open) => (load === "newer" && (has.includes(open) || open === RESOURCES_TAB) ? open : (has[0] ?? "keyboard.luau")));
+      if (load === "newer") forgetEffectStill(id);
     },
     saved: () => {
       runLog.saved(runStatus);

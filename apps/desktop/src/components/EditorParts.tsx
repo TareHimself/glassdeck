@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import type { LibraryError } from "../bindings";
 import { describeLibraryError } from "../library";
+import type { AskedAboutDisk } from "../savingOver";
 import { Button, Input, PlainButton, SettingLabel, Stack, Text } from "../ui";
+import { ChangedOnDisk } from "./ChangedOnDisk";
 import { PageHeader, type Back } from "./PageHeader";
 import pageStyles from "./Page.module.css";
 import { Problem } from "./Problem";
@@ -68,7 +70,7 @@ export function EditorUnopened({ back, loaded }: { back: Back; loaded: { state: 
   );
 }
 
-type EditorRun = { dirty: boolean; runCheck: () => Promise<unknown>; pack: () => Promise<unknown>; save: () => Promise<unknown> };
+type EditorRun = { loaded: { state: "loading" } | { state: "failed" } | { state: "ready"; summary: { title: string } }; asked: AskedAboutDisk | null; dirty: boolean; runCheck: () => Promise<unknown>; pack: () => Promise<unknown>; save: () => Promise<unknown> };
 
 /** An editor's header buttons. Save is the main one unless `apply`, an Apply button, comes after it. */
 export function EditorActions({ editor, pack = true, apply }: { editor: EditorRun; pack?: boolean; apply?: ReactNode }) {
@@ -81,6 +83,7 @@ export function EditorActions({ editor, pack = true, apply }: { editor: EditorRu
         {editor.dirty ? "Save" : "Saved"}
       </Button>
       {apply}
+      {editor.loaded.state === "ready" && <ChangedOnDisk title={editor.loaded.summary.title} asked={editor.asked} />}
     </>
   );
 }

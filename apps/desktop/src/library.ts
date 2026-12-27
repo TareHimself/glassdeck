@@ -48,6 +48,10 @@ export function describeLibraryError(error: LibraryError): string {
     case "not_an_effect":
     case "not_a_background":
       return `That .deck can't be imported: ${error.reason}`;
+    case "changed_on_disk":
+      return "It changed after you opened it here.";
+    case "deleted_on_disk":
+      return "It was deleted after you opened it here.";
     case "unreadable":
       return describeUnreadable({ id: error.id, why: error.why });
   }

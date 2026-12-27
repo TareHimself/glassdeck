@@ -45,6 +45,7 @@ import type {
   PanelItem,
   PlacedSource,
   QuitState,
+  Saved,
   SourceEdit,
   DesignedKeyEdit,
   SourceFile,
@@ -94,9 +95,10 @@ const state = {
   effects: library.effects ?? structuredClone(EFFECTS),
   layers: library.layers ?? structuredClone(LAYERS),
   keySets: library.keySets ?? structuredClone(KEY_SETS),
-  keySetFiles: new Map<string, SourceFile[]>(),
   controllers: library.controllers ?? ([] as ControllerSummary[]),
-  controllerFiles: new Map<string, SourceFile[]>(),
+  /** The files of each package that was saved, or changed by another program */
+  savedFiles: new Map<string, SourceFile[]>(),
+  brokenLayers: new Set<string>(),
   /** The key effect preview's run, while one is shown */
   effectRun: null as number | null,
   theme: { ...structuredClone(THEME), ...library.theme, ...(library.stacks && { stacks: library.stacks }) },
@@ -261,6 +263,66 @@ function background(id: string): BackgroundSummary {
   const found = state.backgrounds.find((b) => b.id === id);
   if (!found) throw notFound(id);
   return found;
+}
+
+type EditablePackage = { id: string; title: string; version: string };
+
+/** A package's files as they are on disk now. */
+function filesOnDisk(id: string): SourceFile[] {
+  const saved = state.savedFiles.get(id);
+  if (saved) return structuredClone(saved);
+  switch (id.split(".")[0]) {
+    case "widget":
+      return widgetFiles(id);
+    case "background":
+      return canvasFiles(id);
+    case "effect":
+      return effectFiles(id);
+    case "key_set":
+      return structuredClone(KEY_SET_FILES);
+    case "controller":
+      return structuredClone(CONTROLLER_FILES);
+    default:
+      throw new Error(`${id} has no files`);
+  }
+}
+
+function editable(id: string): EditablePackage {
+  const found = [...state.widgets, ...state.backgrounds, ...state.effects, ...state.keySets, ...state.controllers].find((p) => p.id === id);
+  if (!found) throw notFound(id);
+  return found;
+}
+
+/** What an editor opens beside a package's summary. */
+function opened(id: string): { files: SourceFile[]; revision: string } {
+  const files = filesOnDisk(id);
+  const { title, version, ...settings } = editable(id) as EditablePackage & Partial<EffectSummary & KeySetSummary>;
+  return { files, revision: JSON.stringify([title, version, settings.draws, settings.linger, settings.keys?.map((k) => k.design && k), files]) };
+}
+
+/** Saves an editor's edit while the package is at the revision it opened, as the app does. */
+function saveOver<S extends EditablePackage>(summary: S, revision: unknown, { title, version, files }: SourceEdit, settings: Partial<S> = {}): Saved<S> {
+  const now = opened(summary.id).revision;
+  if (now !== revision) throw { kind: "changed_on_disk", revision: now } satisfies LibraryError;
+  state.savedFiles.set(summary.id, files);
+  Object.assign(summary, { title, version }, settings);
+  return { summary, revision: opened(summary.id).revision };
+}
+
+/** As when another program changes a layer's file, or deletes it. */
+function changeLayer(id: string, layer: Layer | null) {
+  state.layers = [...state.layers.filter((l) => l.id !== id), ...(layer ? [{ id, layer: structuredClone(layer) }] : [])];
+}
+
+/** As when another program writes something into a layer's file that isn't a layer. */
+function breakLayer(id: string) {
+  state.brokenLayers.add(id);
+  changeLayer(id, { name: "broken", sets: {}, slots: {} });
+}
+
+/** As when another program changes one of a package's source files. */
+function changeSource(id: string, name: string, text: string) {
+  state.savedFiles.set(id, filesOnDisk(id).map((f) => (f.name === name ? { name, text } : f)));
 }
 
 const glassdeckd = (update: GlassdeckdUpdate) => void emit("glassdeckd-update", update);
@@ -831,23 +893,23 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
-  list_layers: () => ({ layers: state.layers.map(layerItem).sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [] }),
-  save_layer: ({ id, layer }) => {
+  list_layers: () => ({ layers: state.layers.filter((l) => !state.brokenLayers.has(l.id)).map(layerItem).sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [...state.brokenLayers].map((id) => ({ id, why: "files_unreadable" as const })) }),
+  create_layer: ({ layer }) => {
     const saved = layer as Layer;
     if (saved.name.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;
     const taken = (slug: string) => state.layers.some((l) => l.id === slug);
-    let newId = id as string | null;
-    if (newId === null) {
-      const base = saved.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "layer";
-      newId = base;
-      for (let n = 2; taken(newId); n++) newId = `${base}-${n}`;
-      state.layers.push({ id: newId, layer: structuredClone(saved) });
-    } else {
-      const found = state.layers.find((l) => l.id === newId);
-      if (!found) throw { kind: "not_found", id: newId } satisfies LibraryError;
-      found.layer = structuredClone(saved);
-    }
-    return newId;
+    const base = saved.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "layer";
+    let id = base;
+    for (let n = 2; taken(id); n++) id = `${base}-${n}`;
+    state.layers.push({ id, layer: structuredClone(saved) });
+    return id;
+  },
+  save_layer: ({ id, opened, layer }) => {
+    const found = state.layers.find((l) => l.id === id);
+    const revision = found ? layerItem(found).content_hash : null;
+    if (revision !== opened) throw (revision === null ? { kind: "deleted_on_disk" } : { kind: "changed_on_disk", revision }) satisfies LibraryError;
+    changeLayer(id as string, layer as Layer);
+    return JSON.stringify(layer);
   },
   delete_layer: ({ id }) => {
     state.layers = state.layers.filter((l) => l.id !== id);
@@ -860,17 +922,14 @@ const handlers: Record<string, (args: Args) => unknown> = {
     state.keySets.push(made);
     return made;
   },
-  read_key_set: ({ id }) => ({ key_set: keySet(id as string), files: state.keySetFiles.get(id as string) ?? structuredClone(KEY_SET_FILES) }),
-  save_key_set: ({ id, edit, designed }) => {
-    const { title, version, files } = edit as SourceEdit;
-    state.keySetFiles.set(id as string, files);
+  read_key_set: ({ id }) => ({ key_set: keySet(id as string), ...opened(id as string) }),
+  save_key_set: ({ id, opened, edit, designed }) => {
+    const source = edit as SourceEdit;
     const set = keySet(id as string);
-    const config = files.find((f) => f.name === "config.luau")?.text ?? "";
-    const scripted = [...config.matchAll(/^key\("([a-z_][a-z0-9_]*)",\s*"([^"]*)"(.*)$/gm)].map(([, id, title, rest]) => ({ id, title, prevents_default: /prevents_default\s*=\s*true/.test(rest ?? ""), design: null }));
+    const config = source.files.find((f) => f.name === "config.luau")?.text ?? "";
+    const scripted = [...config.matchAll(/^key\("([a-z_][a-z0-9_]*)",\s*"([^"]*)"(.*)$/gm)].map(([, id = "", title = "", rest]) => ({ id, title, prevents_default: /prevents_default\s*=\s*true/.test(rest ?? ""), design: null }));
     const designs = (designed as DesignedKeyEdit[]).map((k) => ({ id: k.id, title: k.title, prevents_default: false, design: k.design }));
-    const saved = Object.assign({ ...set }, { title, version, keys: [...scripted, ...designs] });
-    state.keySets = state.keySets.map((s) => (s === set ? saved : s));
-    return saved;
+    return saveOver(set, opened, source, { keys: [...scripted, ...designs] });
   },
   draw_set_keys: ({ id, w, h }) => {
     wholePixels(w, h);
@@ -898,12 +957,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     state.controllers.push(made);
     return made;
   },
-  read_controller: ({ id }) => ({ controller: controller(id as string), files: state.controllerFiles.get(id as string) ?? structuredClone(CONTROLLER_FILES) }),
-  save_controller: ({ id, edit }) => {
-    const { title, version, files } = edit as SourceEdit;
-    state.controllerFiles.set(id as string, files);
-    return Object.assign(controller(id as string), { title, version });
-  },
+  read_controller: ({ id }) => ({ controller: controller(id as string), ...opened(id as string) }),
+  save_controller: ({ id, opened, edit }) => saveOver(controller(id as string), opened, edit as SourceEdit),
   check_controller: () => ({ problems: [], checked: 3 }),
   list_effects: () => ({ effects: state.effects, unreadable: halfCopies("effect") }),
   create_effect: ({ effect: created }) => {
@@ -911,12 +966,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const made = makeEffect(id, title, program);
     return made;
   },
-  read_effect: ({ id }) => ({ effect: effect(id as string), files: effectFiles(id as string) }),
-  save_effect: ({ id, edit }) => {
+  read_effect: ({ id }) => ({ effect: effect(id as string), ...opened(id as string) }),
+  save_effect: ({ id, opened, edit }) => {
     const { source, draws, linger } = edit as EffectEdit;
-    Object.assign(effect(id as string), { title: source.title, version: source.version, draws, linger });
+    const saved = saveOver(effect(id as string), opened, source, { draws, linger });
     state.contents.set(id as string, JSON.stringify(edit));
-    return effect(id as string);
+    return saved;
   },
   check_effect: () => ({ shader_error: null, problems: [], checked: 1 }),
   copy_ring: () => {
@@ -990,10 +1045,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return summary;
   },
   canvas_template: () => CANVAS_FILES,
-  read_canvas: ({ id }) => ({ background: background(id as string), files: canvasFiles(id as string) }),
-  save_canvas: ({ id, edit }) => {
-    state.contents.set(id as string, JSON.stringify((edit as SourceEdit).files));
-    return background(id as string);
+  read_canvas: ({ id }) => ({ background: background(id as string), ...opened(id as string) }),
+  save_canvas: ({ id, opened, edit }) => {
+    const source = edit as SourceEdit;
+    const saved = saveOver(background(id as string), opened, source);
+    state.contents.set(id as string, JSON.stringify(source.files));
+    return saved;
   },
   check_canvas: () => ({ shader_error: null, problems: [], checked: 3 }),
   preview_canvas: ({ files, run }) => {
@@ -1022,7 +1079,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   stop_widget_layer: () => undefined,
-  read_widget: ({ id }) => ({ widget: widget(id as string), files: widgetFiles(id as string) }),
+  read_widget: ({ id }) => ({ widget: widget(id as string), ...opened(id as string) }),
   list_resources: ({ id }) => resourceList(id as string),
   read_resource: ({ id, half, path }) => resourcesOf(id as string).files.find((f) => f.half === half && f.path === path)?.text ?? "",
   resource_file: ({ id, half, path }) => {
@@ -1107,7 +1164,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     }
     return resourceList(id as string);
   },
-  save_widget: ({ id }) => widget(id as string),
+  save_widget: ({ id, opened, edit }) => saveOver(widget(id as string), opened, edit as SourceEdit),
   check_widget: () => ({ problems: [], checked: 2 }),
   format_luau: ({ text }) => (text as string).replace(/[ \t]+$/gm, ""),
   widget_options: ({ id, source, values }) => optionsPanel(id as string, source as string, values as Args),
@@ -1387,7 +1444,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; keySetFiles: (id: string) => SourceFile[] | undefined; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; savedFiles: (id: string) => SourceFile[] | undefined; changeSource: typeof changeSource; changeLayer: typeof changeLayer; breakLayer: typeof breakLayer; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
   }
 }
 
@@ -1395,6 +1452,9 @@ declare global {
 function dragFiles(type: "enter" | "drop" | "leave", paths: string[] = []) {
   void emit(`tauri://drag-${type}`, { paths, position: { x: 400, y: 300 } });
 }
+
+/** An answer as the real app sends it, which later changes in here don't reach. */
+const copied = (answer: unknown): unknown => (answer instanceof Promise ? answer.then((value: unknown) => structuredClone(value)) : structuredClone(answer));
 
 export function installMockBackend() {
   state.status.applied = appliedNow();
@@ -1416,10 +1476,10 @@ export function installMockBackend() {
       if (!handler) throw new Error(`mock backend: no handler for ${cmd}`);
       commandCalls.set(cmd, (commandCalls.get(cmd) ?? 0) + 1);
       const waiting = heldCalls.get(cmd);
-      if (!waiting) return handler((payload ?? {}) as Args);
+      if (!waiting) return copied(handler((payload ?? {}) as Args));
       let outcome: () => unknown;
       try {
-        const answer = handler((payload ?? {}) as Args);
+        const answer = copied(handler((payload ?? {}) as Args));
         outcome = () => answer;
       } catch (refusal) {
         outcome = () => {
@@ -1438,5 +1498,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, keySetFiles: (id) => state.keySetFiles.get(id), holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, savedFiles: (id) => state.savedFiles.get(id), changeSource, changeLayer, breakLayer, holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
 }

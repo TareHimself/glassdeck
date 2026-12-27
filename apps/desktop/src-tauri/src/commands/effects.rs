@@ -10,6 +10,7 @@ use crate::lsp;
 use crate::native::native_libraries;
 use crate::preview;
 use crate::resources;
+use crate::revision::Saved;
 use crate::script_errors;
 use super::{in_library, pick};
 
@@ -39,9 +40,9 @@ pub async fn read_effect(id: String) -> Result<effects::EffectSource, LibraryErr
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_effect(id: String, edit: effects::EffectEdit) -> Result<effects::EffectSummary, LibraryError> {
+pub async fn save_effect(id: String, opened: String, edit: effects::EffectEdit) -> Result<Saved<effects::EffectSummary>, LibraryError> {
     let id = library::parse_id(&id)?;
-    in_library(move |root| effects::save_effect(root, &id, edit)).await
+    in_library(move |root| effects::save_effect(root, &id, &opened, edit)).await
 }
 
 /// Checks the effect as saved: a shader effect's shader compiles, and the scripts type-check. Gives its

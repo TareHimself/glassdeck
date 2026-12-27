@@ -15,6 +15,7 @@ use crate::native::native_libraries;
 use crate::options::{self, OptionsPanel};
 use crate::preview::{self, Preview};
 use crate::resources;
+use crate::revision::Saved;
 use crate::secrets::ChosenSecrets;
 use crate::stills;
 use crate::videos::Conversions;
@@ -110,10 +111,10 @@ pub async fn read_widget(id: String) -> Result<WidgetSource, LibraryError> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_widget(stills: State<'_, stills::Stills>, id: String, edit: SourceEdit) -> Result<WidgetSummary, LibraryError> {
+pub async fn save_widget(stills: State<'_, stills::Stills>, id: String, opened: String, edit: SourceEdit) -> Result<Saved<WidgetSummary>, LibraryError> {
     let id = library::parse_id(&id)?;
-    let saved = in_library(move |root| library::save_widget(root, &id, edit)).await?;
-    stills.saved(saved.id.clone());
+    let saved = in_library(move |root| library::save_widget(root, &id, &opened, edit)).await?;
+    stills.saved(saved.summary.id.clone());
     Ok(saved)
 }
 

@@ -13,7 +13,7 @@ use super::packages::files_under;
 use crate::backgrounds::{NewBackground, NewContent, create_background};
 use crate::controllers::create_controller;
 use crate::effects::{NewEffect, Program, create_effect};
-use crate::key_layers::{Layer, NewKeySet, Placed, create_key_set, in_own_folder, save_layer};
+use crate::key_layers::{Layer, NewKeySet, Placed, create_key_set, create_layer, in_own_folder};
 use crate::library::{Dims, LibraryError, NewWidget, Sizing, create_widget};
 
 const TITLE: &str = "Example";
@@ -42,7 +42,7 @@ fn make_example(kind: ApiKind, project: &Path, scratch: &Path) -> Result<String,
         ApiKind::Controller => create_controller(project).map(|made| made.id),
         ApiKind::Layer => {
             let set = create_key_set(project, NewKeySet { title, id }, scratch)?;
-            save_layer(project, None, example_layer(&set.id, &set.keys[0].id))?;
+            create_layer(project, example_layer(&set.id, &set.keys[0].id))?;
             Ok(set.id)
         }
     }
