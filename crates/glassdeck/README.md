@@ -21,6 +21,10 @@ glassdeck theme my-theme.json --library my-library
 
 `options` prints the background's options, or a widget's with `--widget N` (its place in the theme, counting from 0). Add a name and a value to set one, as in the example. The value is checked against the package's `config.luau` before anything is sent. `glassdeck status` prints whether the keyboard is connected, what it's showing, and any blocked packages.
 
+## Connecting an AI
+
+`glassdeck mcp` is an MCP server for AI programs such as Claude Code. It passes each tool call to the Glassdeck app, so the app has to be open. The [guide](../../docs/guides/ai.md) shows how to add it.
+
 ## Packing and recording
 
 ```sh

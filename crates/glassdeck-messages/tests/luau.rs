@@ -11,13 +11,11 @@ const MESSAGES: &str = "type Track = { title: string, artist: string }\nexport t
 
 fn checker() -> Option<LuauChecker> {
     let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native");
-    match LuauChecker::load(&native) {
-        Ok(checker) => Some(checker),
-        Err(e) => {
-            eprintln!("skipped: the Luau checker isn't built in {} ({e:#})", native.display());
-            None
-        }
+    if !native.is_dir() {
+        eprintln!("skipped: no native libraries in {} (run native/build.py)", native.display());
+        return None;
     }
+    Some(LuauChecker::load(&native).unwrap())
 }
 
 #[test]

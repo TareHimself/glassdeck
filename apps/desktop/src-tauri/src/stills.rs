@@ -306,12 +306,9 @@ mod tests {
 
     #[test]
     fn a_canvas_still_is_one_drawn_frame() {
-        let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native");
+        let Some(native) = crate::native::native_for_tests() else { return };
         let mut slang = None;
-        let Ok(slang) = loaded(&mut slang, Some(&native)) else {
-            eprintln!("skipped: Slang isn't built in {} (run native/build.py)", native.display());
-            return;
-        };
+        let slang = loaded(&mut slang, Some(&native)).unwrap();
         let jpeg = crate::canvas_preview::render_still(slang, &backgrounds::canvas_template(), 0.0).unwrap();
         assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
         let image = image::load_from_memory(&jpeg).unwrap();

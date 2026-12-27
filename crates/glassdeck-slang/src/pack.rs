@@ -289,6 +289,25 @@ pub struct CheckedScripts {
     pub types: ScriptTypes,
 }
 
+/// Compiles a canvas folder's shader, then type-checks its scripts. A shader that doesn't compile is an error.
+pub fn canvas_folder_problems(slang: &Slang, luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
+    shader_folder_problems(luau, folder, CANVAS_SOURCE, |sources| Ok(compile_canvas(slang, sources)?.types))
+}
+
+/// As `canvas_folder_problems`, for a shader effect.
+pub fn shader_effect_folder_problems(slang: &Slang, luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
+    shader_folder_problems(luau, folder, EFFECT_SOURCE, |sources| Ok(compile_shader_effect(slang, sources)?.types))
+}
+
+fn shader_folder_problems(luau: &LuauChecker, folder: &Path, source: &str, compile: impl FnOnce(&CanvasSources) -> Result<ScriptTypes>) -> Result<CheckedScripts> {
+    let path = folder.join(source);
+    let shader = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let scripts = ScriptSources::read(folder)?;
+    let sources = scripts.with_shader(&shader, source);
+    let types = compile(&sources)?;
+    Ok(CheckedScripts { check: canvas_problems(luau, &types, &sources)?, types })
+}
+
 /// Type-checks each of a widget's scripts, unless blank.
 pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
     scripted_problems(luau, folder, ScriptTypes::widget)

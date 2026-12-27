@@ -1,0 +1,425 @@
+//! An AI program's side: the real `glassdeck mcp` against the app's real server, over a library of the samples.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use glassdeck_mcp::ApiKind;
+use glassdeck_package::{DeckManifest, QualifiedId};
+use serde_json::{Value, json};
+use tauri::async_runtime::{JoinHandle, block_on, spawn};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};
+
+use super::server;
+use crate::check::Folders;
+use crate::native::native_for_tests;
+
+const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+
+/// A test's own folder, with a `library` and a `project` in it.
+struct Room {
+    folder: PathBuf,
+    native: PathBuf,
+}
+
+impl Room {
+    fn new(name: &str) -> Self {
+        Self::with_checkers(name, PathBuf::new())
+    }
+
+    fn with_checkers(name: &str, native: PathBuf) -> Self {
+        let folder = std::env::temp_dir().join(format!("glassdeck-mcp-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let room = Self { folder, native };
+        fs::create_dir_all(room.library()).unwrap();
+        fs::create_dir_all(room.project()).unwrap();
+        room
+    }
+
+    fn library(&self) -> PathBuf {
+        self.folder.join("library")
+    }
+
+    fn project(&self) -> PathBuf {
+        self.folder.join("project")
+    }
+
+    fn connection_file(&self) -> PathBuf {
+        self.folder.join("mcp.json")
+    }
+
+    fn folders(&self) -> Folders {
+        Folders { library: self.library(), native: self.native.clone(), scratch: self.folder.join("scratch") }
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// Copies a sample from `content/` into `into`, named by its id as the library does. Returns that id.
+fn add_sample(into: &Path, sample: &str) -> String {
+    let from = Path::new(REPO).join("content").join(sample);
+    let (manifest, _) = DeckManifest::read(&from).unwrap();
+    let id = QualifiedId::new(manifest.kind, &manifest.id).to_string();
+    copy(&from, &into.join(&id));
+    id
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() { copy(&path, &target) } else { fs::copy(&path, &target).map(drop).unwrap() }
+    }
+}
+
+fn add_layer(into: &Path, id: &str, layer: &Value) {
+    let folder = into.join("layers");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(format!("{id}.layer.json")), serde_json::to_vec_pretty(layer).unwrap()).unwrap();
+}
+
+/// Adds a key drawn from a picture to the key set in `folder`.
+fn design_key(folder: &Path, id: &str) {
+    let look = folder.join("assets/keyboard/look.svg");
+    fs::create_dir_all(look.parent().unwrap()).unwrap();
+    fs::write(look, r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><path d="M0 0h8v8H0z"/></svg>"#).unwrap();
+    let file = folder.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["details"]["designed"] = json!([{ "id": id, "title": "Designed", "look": "look.svg" }]);
+    fs::write(file, manifest.to_string()).unwrap();
+}
+
+/// An AI program that has only been told to run `glassdeck mcp`.
+struct Ai {
+    say: WriteHalf<DuplexStream>,
+    hear: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    asked: u32,
+}
+
+impl Ai {
+    async fn start(connection_file: PathBuf) -> Self {
+        let (ours, theirs) = duplex(64 * 1024);
+        let (input, output) = split(theirs);
+        spawn(glassdeck::mcp::serve(connection_file, input, output));
+        let (hear, say) = split(ours);
+        let mut ai = Self { say, hear: BufReader::new(hear).lines(), asked: 0 };
+        let hello = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } });
+        assert_eq!(ai.ask("initialize", hello).await["result"]["serverInfo"]["name"], "glassdeck");
+        ai.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await;
+        ai
+    }
+
+    async fn send(&mut self, message: &Value) {
+        self.say.write_all(format!("{message}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.asked += 1;
+        self.send(&json!({ "jsonrpc": "2.0", "id": self.asked, "method": method, "params": params })).await;
+        let answer = tokio::time::timeout(Duration::from_secs(60), self.hear.next_line()).await.expect("no answer in a minute");
+        serde_json::from_str(&answer.unwrap().expect("glassdeck mcp stopped")).unwrap()
+    }
+
+    /// The tool's answer, or what the AI is told instead.
+    async fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
+        let answer = self.ask("tools/call", json!({ "name": tool, "arguments": arguments })).await;
+        if let Some(message) = answer["error"]["message"].as_str() {
+            return Err(message.to_owned());
+        }
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        if answer["result"]["isError"] == true { Err(text.to_owned()) } else { Ok(serde_json::from_str(text).unwrap()) }
+    }
+
+    async fn check(&mut self, target: &str) -> Value {
+        self.call("check", json!({ "target": target })).await.unwrap()
+    }
+}
+
+async fn open_app(room: &Room) -> JoinHandle<anyhow::Result<()>> {
+    let (folders, file) = (room.folders(), room.connection_file());
+    let _ = fs::remove_file(&file);
+    let app = spawn(async move { server::serve(folders, &file).await });
+    while !room.connection_file().is_file() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    app
+}
+
+fn problem_at(report: &Value, file: &str, line: u32, message: &str) {
+    let problems = report["problems"].as_array().unwrap();
+    let found = problems.iter().any(|p| p["file"] == file && p["line"] == line && p["message"].as_str().unwrap().contains(message));
+    assert!(found, "no {message:?} at {file}:{line} in {report:#}");
+}
+
+#[test]
+fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
+    let room = Room::new("list");
+    let clock = add_sample(&room.library(), "widgets/clock");
+    let broken = add_sample(&room.library(), "effects/ripple");
+    fs::write(room.library().join(&broken).join("manifest.json"), "{ \"format\": 1,").unwrap();
+    fs::create_dir(room.library().join("widget.local.user.empty")).unwrap();
+    add_layer(&room.library(), "music", &json!({ "format": 1, "name": "Music" }));
+    add_layer(&room.library(), "Loud", &json!({ "format": 1, "name": "Loud" }));
+    add_layer(&room.library(), "later", &json!({ "format": 99, "name": "Later" }));
+    fs::write(room.library().join("layers/music.json"), "{}").unwrap();
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        let tools = ai.ask("tools/list", json!({})).await;
+        let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["list", "read", "api_types", "check"]);
+
+        let listed = ai.call("list", json!({})).await.unwrap();
+        let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();
+        assert_eq!(listed["items"].as_array().unwrap().len(), 7);
+        assert_eq!((item(&clock)["type"].as_str(), item(&clock)["title"].as_str()), (Some("widget"), Some("Clock")));
+        assert!(item(&clock)["version"].is_string());
+        assert_eq!((item("music")["type"].as_str(), item("music")["title"].as_str()), (Some("layer"), Some("Music")));
+        assert_eq!(item(&broken)["type"], "effect");
+        assert!(item(&broken)["unreadable"].as_str().unwrap().contains("EOF"));
+        for misnamed in ["Loud.layer.json", "music.json"] {
+            assert!(item(misnamed)["unreadable"].as_str().unwrap().contains("named <id>.layer.json"), "{misnamed}");
+        }
+        assert!(item("later")["unreadable"].as_str().unwrap().contains("99"));
+        for listed in listed["items"].as_array().unwrap().iter().filter(|item| item["unreadable"].is_null()) {
+            assert!(ai.call("read", json!({ "id": listed["id"] })).await.is_ok(), "listed but not read: {listed}");
+        }
+        assert!(item("widget.local.user.empty")["unreadable"].as_str().unwrap().contains("manifest.json"));
+        app.abort();
+    });
+}
+
+#[test]
+fn an_ai_reads_a_packages_and_a_layers_files() {
+    let room = Room::new("read");
+    let clock = add_sample(&room.library(), "widgets/clock");
+    let assets = room.library().join(&clock).join("assets/keyboard");
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(assets.join("dot.png"), [0x89, b'P', b'N', b'G', 0, 1]).unwrap();
+    fs::write(assets.join("large.txt"), "x".repeat(256 * 1024 + 1)).unwrap();
+    fs::write(assets.join("limit.txt"), "x".repeat(256 * 1024)).unwrap();
+    add_layer(&room.library(), "music", &json!({ "format": 1, "name": "Music" }));
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        let read = ai.call("read", json!({ "id": clock })).await.unwrap();
+        let file = |name: &str| read["files"].as_array().unwrap().iter().find(|file| file["name"] == name).unwrap_or_else(|| panic!("no {name}")).clone();
+        let script = fs::read_to_string(room.library().join(&clock).join("keyboard.luau")).unwrap();
+        assert_eq!(file("keyboard.luau"), json!({ "name": "keyboard.luau", "size": script.len(), "text": script }));
+        assert_eq!(file("assets/keyboard/dot.png"), json!({ "name": "assets/keyboard/dot.png", "size": 6 }));
+        assert_eq!(file("assets/keyboard/large.txt"), json!({ "name": "assets/keyboard/large.txt", "size": 256 * 1024 + 1 }));
+        assert!(file("assets/keyboard/limit.txt")["text"].is_string());
+
+        let layer = ai.call("read", json!({ "id": "music" })).await.unwrap();
+        assert!(layer["files"][0]["text"].as_str().unwrap().contains("Music"));
+        for wrong in ["widget.local.user.nope", "nope", "../library", "C:\\Windows"] {
+            assert!(ai.call("read", json!({ "id": wrong })).await.is_err(), "{wrong} was read");
+        }
+        app.abort();
+    });
+}
+
+#[test]
+fn an_ai_gets_types_and_an_example_that_passes_for_every_kind() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("types", native);
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        for kind in ApiKind::ALL {
+            let answer = ai.call("api_types", json!({ "kind": kind })).await.unwrap();
+            assert_eq!(answer["types"].as_array().unwrap().is_empty(), kind == ApiKind::Layer, "{kind:?}");
+            let project = room.project().join(format!("{kind:?}"));
+            for file in answer["example"].as_array().unwrap() {
+                let path = project.join(file["path"].as_str().unwrap());
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, file["text"].as_str().unwrap()).unwrap();
+            }
+            let report = ai.check(project.to_str().unwrap()).await;
+            assert_eq!(report["problems"], json!([]), "{kind:?}");
+            assert!(!report["checked"].as_array().unwrap().is_empty(), "{kind:?}");
+        }
+        app.abort();
+    });
+}
+
+#[test]
+fn an_ai_finds_a_packages_mistakes_at_their_file_and_line() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("mistakes", native);
+    let project = room.project();
+    let fine = add_sample(&project, "widgets/clock");
+    let broken = |sample: &str, name: &str, file: &str, text: &str| {
+        let folder = project.join(name);
+        copy(&Path::new(REPO).join("content").join(sample), &folder);
+        fs::write(folder.join(file), text).unwrap();
+        folder.to_str().unwrap().to_owned()
+    };
+    let typed = broken("widgets/clock", "typed", "keyboard.luau", "script.on_draw(function(ui: Ui)\n    local wrong: number = \"text\"\nend)\n");
+    let crashing = broken("widgets/clock", "crashing", "config.luau", "local a: any = nil\nprint(a.b)\n");
+    let built_in = broken("key-sets/media", "built-in", "config.luau", "\n\nkey(\"a\", { titl = \"x\" } :: any)\n");
+    let looping = broken("widgets/clock", "looping", "config.luau", "while true do end\n");
+    let canvas = broken("canvases/gradient", "canvas", "canvas.slang", "import glassdeck;\n\nfloat broken( { return nope; }\n");
+    let effect = broken("effects/ripple", "effect", "effect.slang", "import glassdeck;\nfloat broken( { return nope; }\n");
+    let manifest = broken("widgets/clock", "manifest", "manifest.json", "{\n  \"format\": 1,\n  \"title\" \n}");
+    let field = broken("widgets/clock", "field", "manifest.json", "{\n  \"format\": 1,\n  \"id\": \"local.user.a\",\n  \"title\": 5,\n  \"version\": \"1.0.0\",\n  \"type\": \"widget\"\n}");
+    let missing = broken("widgets/clock", "missing", "notes.txt", "");
+    fs::remove_file(Path::new(&missing).join("keyboard.luau")).unwrap();
+    let clash = room.folder.join("alone/clash");
+    copy(&Path::new(REPO).join("content/key-sets/media"), &clash);
+    design_key(&clash, "play");
+    let in_library = add_sample(&room.library(), "widgets/weather");
+    fs::write(room.library().join(&in_library).join("keyboard.luau"), "local wrong: number = \"text\"\n").unwrap();
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        let report = ai.check(project.join(&fine).to_str().unwrap()).await;
+        assert_eq!(report["problems"], json!([]));
+        assert_eq!(report["checked"][0]["in"], fine);
+        problem_at(&ai.check(&typed).await, "keyboard.luau", 2, "'number'");
+        problem_at(&ai.check(&crashing).await, "config.luau", 2, "attempt to index nil");
+        problem_at(&ai.check(&built_in).await, "config.luau", 3, "bad argument");
+        let stopped = ai.check(&looping).await;
+        assert_eq!(stopped["problems"].as_array().unwrap().len(), 1, "{stopped:#}");
+        let shader = ai.check(&canvas).await;
+        problem_at(&shader, "canvas.slang", 3, "unexpected");
+        assert_eq!(shader["checked"][0]["files"], json!(["manifest.json", "canvas.slang"]), "the check stops at the shader");
+        let clash = ai.check(clash.to_str().unwrap()).await;
+        assert!(clash["problems"][0]["message"].as_str().unwrap().contains("the designed key play has the id of a key"), "{clash:#}");
+        assert_eq!(clash["checked"][0]["files"], json!(["manifest.json", "keyboard.luau", "config.luau"]));
+        problem_at(&ai.check(&effect).await, "effect.slang", 2, "unexpected");
+        problem_at(&ai.check(&manifest).await, "manifest.json", 4, "expected");
+        problem_at(&ai.check(&field).await, "manifest.json", 4, "string");
+        let missing = ai.check(&missing).await;
+        assert!(missing["problems"][0]["message"].as_str().unwrap().contains("keyboard.luau"), "{missing:#}");
+        problem_at(&ai.check(&in_library).await, "keyboard.luau", 1, "'number'");
+
+        let all = ai.check(project.to_str().unwrap()).await;
+        assert_eq!(all["checked"].as_array().unwrap().len(), 10, "{all:#}");
+        let says = |text: &str| all["problems"].as_array().unwrap().iter().any(|p| p["message"].as_str().unwrap().contains(text));
+        assert!(says("the folders crashing and looping have the same id"), "{all:#}");
+        for wrong in ["project", "C:\\no\\such\\folder", room.folder.to_str().unwrap()] {
+            assert!(ai.call("check", json!({ "target": wrong })).await.is_err(), "{wrong} was checked");
+        }
+        app.abort();
+    });
+}
+
+#[test]
+fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("layers", native);
+    let media = add_sample(&room.library(), "key-sets/media");
+    let shortcuts = add_sample(&room.library(), "key-sets/shortcuts");
+    let own = add_sample(&room.project(), "key-sets/shortcuts");
+    fs::write(room.project().join(&own).join("config.luau"), "key(\"mine\", \"Mine\")\n").unwrap();
+    fs::write(room.project().join(&own).join("keyboard.luau"), "").unwrap();
+    let nowhere = "key_set.local.user.nowhere";
+    let wrong = json!({
+        "format": 1, "name": "Wrong",
+        "sets": { &media: {}, nowhere: {} },
+        "slots": {
+            "KC_F7": { "set": media, "key": "plya" },
+            "KC_F8": { "set": nowhere, "key": "a" },
+            "KC_NOPE": { "set": media, "key": "play" },
+            "F9": { "set": media, "key": "play" },
+            "KC_F10": { "set": shortcuts, "key": "mine" },
+        }
+    });
+    let right = json!({
+        "format": 1, "name": "Right", "sets": { &media: {}, &own: {} },
+        "slots": { "KC_F7": { "set": media, "key": "play" }, "key:3": { "set": own, "key": "mine" } }
+    });
+    add_layer(&room.project(), "wrong", &wrong);
+    add_layer(&room.project(), "right", &right);
+    add_layer(&room.library(), "right", &right);
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        let report = ai.check(room.project().to_str().unwrap()).await;
+        let problems = report["problems"].as_array().unwrap();
+        let found: BTreeMap<String, &Value> = problems.iter().map(|p| (format!("{} {}", p["in"].as_str().unwrap(), p["key"].as_str().unwrap_or("-")), p)).collect();
+        assert_eq!(found.keys().collect::<Vec<_>>(), ["wrong -", "wrong F9", "wrong KC_F10", "wrong KC_F7", "wrong KC_NOPE"], "{report:#}");
+        assert!(found["wrong -"]["message"].as_str().unwrap().contains(nowhere));
+        assert!(found["wrong KC_F7"]["message"].as_str().unwrap().contains("plya"));
+        assert_eq!(found["wrong KC_NOPE"]["severity"], "warning");
+
+        let library = ai.check("right").await;
+        assert_eq!(library["problems"].as_array().unwrap().len(), 1, "the library's own set has no key mine: {library:#}");
+        assert_eq!(library["problems"][0]["key"], "key:3");
+        app.abort();
+    });
+}
+
+#[test]
+fn an_ai_is_told_to_open_glassdeck_when_its_closed() {
+    let room = Room::new("closed");
+    block_on(async {
+        let mut ai = Ai::start(room.connection_file()).await;
+        assert!(ai.call("list", json!({})).await.unwrap_err().contains("open Glassdeck"), "before it was ever open");
+        let app = open_app(&room).await;
+        assert!(ai.call("list", json!({})).await.is_ok(), "once it opens");
+        app.abort();
+        let _ = app.await;
+        assert!(ai.call("list", json!({})).await.unwrap_err().contains("open Glassdeck"), "after it closed");
+        let app = open_app(&room).await;
+        assert!(ai.call("list", json!({})).await.is_ok(), "once it opens again");
+
+        let mut connection: Value = serde_json::from_slice(&fs::read(room.connection_file()).unwrap()).unwrap();
+        connection["token"] = json!("wrong");
+        fs::write(room.connection_file(), connection.to_string()).unwrap();
+        assert!(ai.call("list", json!({})).await.unwrap_err().contains("wrong token"));
+        app.abort();
+    });
+}
+
+#[test]
+fn the_tools_change_no_file() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("unchanged", native);
+    for folder in [room.library(), room.project()] {
+        add_sample(&folder, "widgets/clock");
+        add_sample(&folder, "canvases/gradient");
+        add_sample(&folder, "key-sets/media");
+        add_layer(&folder, "music", &json!({ "format": 1, "name": "Music" }));
+    }
+    let before = [files_of(&room.library()), files_of(&room.project())];
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        let listed = ai.call("list", json!({})).await.unwrap();
+        for item in listed["items"].as_array().unwrap() {
+            ai.call("read", json!({ "id": item["id"] })).await.unwrap();
+            ai.call("check", json!({ "target": item["id"] })).await.unwrap();
+        }
+        for kind in ApiKind::ALL {
+            ai.call("api_types", json!({ "kind": kind })).await.unwrap();
+        }
+        ai.call("check", json!({ "target": room.project() })).await.unwrap();
+        app.abort();
+    });
+    assert!(before == [files_of(&room.library()), files_of(&room.project())]);
+    assert_eq!(fs::read_dir(room.folder.join("scratch")).unwrap().count(), 0, "the scratch folder is emptied");
+}
+
+type FileState = (Vec<u8>, SystemTime);
+
+fn files_of(folder: &Path) -> BTreeMap<PathBuf, FileState> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_of(&path));
+        } else {
+            let modified = fs::metadata(&path).unwrap().modified().unwrap();
+            files.insert(path.clone(), (fs::read(&path).unwrap(), modified));
+        }
+    }
+    files
+}

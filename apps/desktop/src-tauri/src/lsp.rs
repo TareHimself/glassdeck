@@ -564,11 +564,6 @@ mod tests {
         assert_eq!(sessions.stop(session), Err(LspError::NoSession { session }));
     }
 
-    /// `target/native`, where `native/build.py` puts the servers.
-    fn native() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native")
-    }
-
     /// The next message `matches` accepts, skipping the rest (logs, progress, other notifications).
     fn wait_for(rx: &mpsc::Receiver<Output>, matches: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
         loop {
@@ -586,16 +581,13 @@ mod tests {
 
     #[test]
     fn luau_lsp_reports_errors_and_completes_from_our_definitions() {
-        let native = native();
+        let Some(native) = crate::native::native_for_tests() else { return };
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("config.luau"), "option('seconds', field.toggle(true))").unwrap();
         let temporary = folder.join("temporary");
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
-        let Ok(launch) = launch(LspServer::LuauKeyboard, &types, &folder, &native, &temporary) else {
-            eprintln!("skipped: luau-lsp isn't built in {} (run native/build.py)", native.display());
-            return;
-        };
+        let launch = launch(LspServer::LuauKeyboard, &types, &folder, &native, &temporary).unwrap();
         let (sessions, rx) = sessions();
         let session = sessions.start(launch).unwrap();
         let root = file_uri(&folder);
@@ -644,15 +636,12 @@ mod tests {
 
     #[test]
     fn host_luau_knows_its_api_although_it_uses_types_from_common() {
-        let native = native();
+        let Some(native) = crate::native::native_for_tests() else { return };
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-host-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let temporary = folder.join("temporary");
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
-        let Ok(launch) = launch(LspServer::LuauHost, &types, &folder, &native, &temporary) else {
-            eprintln!("skipped: luau-lsp isn't built in {} (run native/build.py)", native.display());
-            return;
-        };
+        let launch = launch(LspServer::LuauHost, &types, &folder, &native, &temporary).unwrap();
         let (sessions, rx) = sessions();
         let session = sessions.start(launch).unwrap();
         let root = file_uri(&folder);
@@ -678,16 +667,13 @@ mod tests {
 
     #[test]
     fn slangd_uses_the_shared_glassdeck_module_not_an_old_one_in_the_package() {
-        let native = native();
+        let Some(native) = crate::native::native_for_tests() else { return };
         let scratch = std::env::temp_dir().join(format!("glassdeck-slangd-test-{}", std::process::id()));
         let (folder, temporary) = (scratch.join("package"), scratch.join("temporary"));
         std::fs::create_dir_all(folder.join("old")).unwrap();
         std::fs::write(folder.join("old/glassdeck.slang"), "public struct OutOfDate { public float x; };\n").unwrap();
         let types = ScriptTypes::untyped(PackageType::Background, &folder).unwrap();
-        let Ok(launch) = launch(LspServer::Slang, &types, &folder, &native, &temporary) else {
-            eprintln!("skipped: slangd isn't built in {} (run native/build.py)", native.display());
-            return;
-        };
+        let launch = launch(LspServer::Slang, &types, &folder, &native, &temporary).unwrap();
         let settings = launch.settings.clone();
         let (sessions, rx) = sessions();
         let session = sessions.start(launch).unwrap();
