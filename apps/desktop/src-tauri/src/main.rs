@@ -27,6 +27,7 @@ mod outbox;
 mod preview;
 mod quit;
 mod resources;
+mod revision;
 mod script_errors;
 mod secrets;
 mod settings;
@@ -80,6 +81,7 @@ fn bindings() -> Builder<tauri::Wry> {
             commands::packages::list_widgets,
             commands::packages::create_widget,
             commands::key_layers::list_layers,
+            commands::key_layers::create_layer,
             commands::key_layers::save_layer,
             commands::key_layers::delete_layer,
             commands::key_layers::list_key_sets,

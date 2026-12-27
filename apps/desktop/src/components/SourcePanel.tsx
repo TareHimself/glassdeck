@@ -132,6 +132,20 @@ function useForgetFilesOnLeaving() {
   );
 }
 
+/** Gives the files of the other tabs their newest text, as Monaco keeps the text each had when it was last open. */
+function useNewestText(files: Record<string, string>, tab: string) {
+  const open = useRef(tab);
+  useEffect(() => {
+    const typedIn = open.current === tab ? tab : null;
+    open.current = tab;
+    for (const model of monaco.editor.getModels()) {
+      const name = Object.keys(files).find((name) => name !== typedIn && model.uri.path === `/${name}`);
+      const text = name === undefined ? undefined : files[name];
+      if (text !== undefined && model.getValue().replaceAll("\r\n", "\n") !== text.replaceAll("\r\n", "\n")) model.setValue(text);
+    }
+  }, [files, tab]);
+}
+
 const NO_LINES: LineRange[] = [];
 
 function useHighlightedLines(lines: LineRange[], editor: monaco.editor.IStandaloneCodeEditor | null, tab: string) {
@@ -171,6 +185,7 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
   const editorMounted = editor !== null;
   const languageUnavailable = useLanguageServers(language, tab, editorMounted);
   useForgetFilesOnLeaving();
+  useNewestText(files, tab);
   useRunErrorMarker(runError, `${tab}:${editorMounted}`);
   useProblemMarkers(problems, `${tab}:${editorMounted}`);
   useHighlightedLines(highlighted, editor, tab);

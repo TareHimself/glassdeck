@@ -190,7 +190,7 @@ test("a new scripted key is declared in config.luau and handled in keyboard.luau
   await expect(page.getByRole("tab", { name: "config.luau", selected: true })).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
-  const files = await page.evaluate((id) => window.glassdeckMock?.keySetFiles(id), obs);
+  const files = await page.evaluate((id) => window.glassdeckMock?.savedFiles(id), obs);
   const text = (name: string) => files?.find((f) => f.name === name)?.text ?? "";
   expect(text("config.luau")).toContain('key("scripted_1", "New scripted key", { prevents_default = true })');
   for (const handler of ["on_pressed(function(key: Key)", "on_released(function(key: Key)", "on_draw(function(key: Key, ui: Ui)"]) expect(text("keyboard.luau")).toContain(`scripted_1_key.${handler}`);

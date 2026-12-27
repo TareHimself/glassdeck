@@ -19,6 +19,7 @@ use specta::Type;
 
 use crate::logged::logged;
 use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
+use crate::revision::{self, Saved};
 
 pub(crate) const LAYER_EXTENSION: &str = ".layer.json";
 
@@ -114,22 +115,50 @@ pub(crate) fn read_layer_file(path: &Path) -> anyhow::Result<LayerFile> {
     Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
 }
 
-/// Saves `layer` as `id`, or as a new layer named for it when `id` is None. Returns its id.
-pub fn save_layer(root: &Path, id: Option<String>, layer: Layer) -> Result<String, LibraryError> {
+/// Saves `layer` as a new one named for it. Returns its id.
+pub fn create_layer(root: &Path, layer: Layer) -> Result<String, LibraryError> {
+    let _editing = library::editing();
+    let id = free_layer_id(root, &layer.name)?;
+    write_layer(root, &id, layer)?;
+    Ok(id)
+}
+
+/// Saves over the layer `id` while its content hash is still `opened`, which is None once it was deleted.
+/// Returns its new one.
+pub fn save_layer(root: &Path, id: &str, opened: Option<&str>, layer: Layer) -> Result<String, LibraryError> {
+    let _editing = library::editing();
+    match layer_hash(&layer_path(root, id)?)? {
+        now if now.as_deref() == opened => write_layer(root, id, layer),
+        Some(revision) => Err(LibraryError::ChangedOnDisk { revision }),
+        None => Err(LibraryError::DeletedOnDisk),
+    }
+}
+
+/// The content hash of the layer at `path`, or of its text when that isn't a layer. None when there is no file.
+fn layer_hash(path: &Path) -> Result<Option<String>, LibraryError> {
+    let text = match fs::read(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(format!("reading {}", path.display()))(e)),
+    };
+    let hash = match serde_json::from_slice::<LayerFile>(&text) {
+        Ok(layer) => json_hash(&layer),
+        Err(_) => json_hash(&text),
+    };
+    hash.map(Some).map_err(failed("working out a layer's content hash"))
+}
+
+fn write_layer(root: &Path, id: &str, layer: Layer) -> Result<String, LibraryError> {
     if layer.name.trim().is_empty() {
         return Err(LibraryError::InvalidTitle { reason: "Give the layer a name".into() });
     }
-    let id = match id {
-        Some(id) => id,
-        None => free_layer_id(root, &layer.name)?,
-    };
-    let path = layer_path(root, &id)?;
+    let path = layer_path(root, id)?;
     let file = LayerFile::from(layer);
     let folder = layers_folder(root);
     fs::create_dir_all(&folder).map_err(io(format!("creating {}", folder.display())))?;
     let text = serde_json::to_vec_pretty(&file).map_err(|e| failed("writing a layer")(e.into()))?;
     glassdeck_paths::write_atomically(&path, &text).map_err(|e| failed(&format!("writing {}", path.display()))(e.into()))?;
-    Ok(id)
+    json_hash(&file).map_err(failed("working out a layer's content hash"))
 }
 
 /// The layer's name as an id, with -2, -3 and on when that's taken.
@@ -158,6 +187,7 @@ fn layer_id_of(name: &str) -> String {
 }
 
 pub fn delete_layer(root: &Path, id: &str) -> Result<(), LibraryError> {
+    let _editing = library::editing();
     let path = layer_path(root, id)?;
     if !path.is_file() {
         return Err(LibraryError::NotFound { id: id.to_owned() });
@@ -255,6 +285,7 @@ const SCRIPTS: [&str; 2] = [CONFIG_SCRIPT, KEYBOARD_SCRIPT];
 pub struct KeySetSource {
     pub key_set: KeySetSummary,
     pub files: Vec<SourceFile>,
+    pub revision: String,
 }
 
 fn summarized(folder: &Path, id: &QualifiedId, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
@@ -263,23 +294,26 @@ fn summarized(folder: &Path, id: &QualifiedId, scratch: &Path) -> Result<KeySetS
 
 pub fn read_key_set(root: &Path, id: &QualifiedId, scratch: &Path) -> Result<KeySetSource, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
-    Ok(KeySetSource { key_set: summarized(&folder, id, scratch)?, files: library::read_sources(&folder, &SCRIPTS)? })
+    let (files, revision) = revision::open(&folder, &SCRIPTS)?;
+    Ok(KeySetSource { key_set: summarized(&folder, id, scratch)?, files, revision })
 }
 
-pub fn save_key_set(root: &Path, id: &QualifiedId, edit: SourceEdit, designed: Vec<DesignedKeyEdit>, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
+pub fn save_key_set(root: &Path, id: &QualifiedId, opened: &str, edit: SourceEdit, designed: Vec<DesignedKeyEdit>, scratch: &Path) -> Result<Saved<KeySetSummary>, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
     let designed = designed_details(designed)?;
-    library::write_sources_and(&folder, edit, &SCRIPTS, |manifest| {
-        let details = manifest.entry("details").or_insert_with(|| Json::Object(Map::new()));
-        let Json::Object(details) = details else { return Err(failed(&format!("saving {}", folder.display()))(anyhow!("the manifest's details aren't an object"))) };
-        if designed.is_empty() {
-            details.remove("designed");
-        } else {
-            details.insert("designed".into(), serde_json::to_value(designed).expect("designed keys serialize"));
-        }
-        Ok(())
-    })?;
-    summarized(&folder, id, scratch)
+    let revision = revision::save_over(&folder, &SCRIPTS, opened, || library::write_sources_and(&folder, edit, &SCRIPTS, |manifest| set_designed(manifest, &designed)))?;
+    Ok(Saved { summary: summarized(&folder, id, scratch)?, revision })
+}
+
+fn set_designed(manifest: &mut Map<String, Json>, designed: &[DesignedKey]) -> Result<(), LibraryError> {
+    let details = manifest.entry("details").or_insert_with(|| Json::Object(Map::new()));
+    let Json::Object(details) = details else { return Err(failed("saving a key set")(anyhow!("the manifest's details aren't an object"))) };
+    if designed.is_empty() {
+        details.remove("designed");
+    } else {
+        details.insert("designed".into(), serde_json::to_value(designed).expect("designed keys serialize"));
+    }
+    Ok(())
 }
 
 /// The manifest's designed keys, each with an id and a title, no id twice.
@@ -419,16 +453,46 @@ mod tests {
         root
     }
 
+    fn revision_of(root: &Path, id: &QualifiedId, scratch: &Path) -> String {
+        read_key_set(root, id, scratch).unwrap().revision
+    }
+
     #[test]
     fn layers_save_under_a_free_id_and_list_back() {
         let root = scratch("layers");
         let layer = Layer { name: "Music keys".into(), sets: BTreeMap::from([("key_set.local.user.media".into(), Map::new())]), slots: BTreeMap::from([("KC_F8".into(), Placed { set: "key_set.local.user.media".into(), key: "play".into(), options: Map::new() })]) };
-        assert_eq!(save_layer(&root, None, layer.clone()).unwrap(), "music-keys");
-        assert_eq!(save_layer(&root, None, layer.clone()).unwrap(), "music-keys-2");
+        assert_eq!(create_layer(&root, layer.clone()).unwrap(), "music-keys");
+        assert_eq!(create_layer(&root, layer.clone()).unwrap(), "music-keys-2");
         let listed = list_layers(&root).unwrap();
         assert_eq!(listed.layers.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["music-keys", "music-keys-2"]);
         assert_eq!(listed.layers[0].layer, layer);
-        assert!(save_layer(&root, Some("music-keys".into()), Layer { name: " ".into(), ..layer }).is_err(), "a name is needed");
+        assert!(save_layer(&root, "music-keys", Some(&listed.layers[0].content_hash), Layer { name: " ".into(), ..layer }).is_err(), "a name is needed");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_layer_is_saved_only_over_the_version_that_was_opened() {
+        let root = scratch("layer-revisions");
+        let named = |name: &str| Layer { name: name.into(), sets: BTreeMap::new(), slots: BTreeMap::new() };
+        let on_disk = || list_layers(&root).unwrap().layers.first().map(|item| (item.layer.name.clone(), item.content_hash.clone()));
+        let id = create_layer(&root, named("Music")).unwrap();
+        let (_, opened) = on_disk().unwrap();
+        let saved = save_layer(&root, &id, Some(&opened), named("Louder")).unwrap();
+        assert_eq!(on_disk().unwrap(), ("Louder".into(), saved.clone()));
+
+        let stale = save_layer(&root, &id, Some(&opened), named("Mine"));
+        assert!(matches!(stale, Err(LibraryError::ChangedOnDisk { revision }) if revision == saved));
+        assert_eq!(on_disk().unwrap().0, "Louder", "a refused save writes nothing");
+
+        fs::write(layer_path(&root, &id).unwrap(), b"{ broken \xff").unwrap();
+        let Err(LibraryError::ChangedOnDisk { revision }) = save_layer(&root, &id, Some(&saved), named("Mine")) else { panic!("a broken layer is another version") };
+        let saved = save_layer(&root, &id, Some(&revision), named("Mine")).unwrap();
+
+        fs::remove_file(layer_path(&root, &id).unwrap()).unwrap();
+        assert!(matches!(save_layer(&root, &id, Some(&saved), named("Mine")), Err(LibraryError::DeletedOnDisk)));
+        assert!(on_disk().is_none());
+        save_layer(&root, &id, None, named("Back")).unwrap();
+        assert_eq!(on_disk().unwrap().0, "Back");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -537,7 +601,7 @@ mod tests {
         let file = |name: &str, text: &str| SourceFile { name: name.into(), text: text.into() };
         let config = "option(\"accent\", field.color(color.hex(\"#ff0000\")))\nkey(\"scene\", \"Scene\", nil, function() option(\"number\", field.number(1)) end)\n";
         let keyboard = "local accent = color.hex(\"#ff0000\")\nscript.on_options(function(options) accent = options.accent end)\nscript.keys.scene.on_draw(function(key, ui) ui:rect({ size = vector.create(ui.size.x, key.options.number), fill = accent }) end)\n";
-        save_key_set(&root, &id, SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![file(CONFIG_SCRIPT, config), file(KEYBOARD_SCRIPT, keyboard)] }, Vec::new(), &scratch).unwrap();
+        save_key_set(&root, &id, &revision_of(&root, &id, &scratch), SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![file(CONFIG_SCRIPT, config), file(KEYBOARD_SCRIPT, keyboard)] }, Vec::new(), &scratch).unwrap();
         let draw = |options: Json, set_options: Json| draw_placed_key(&root, &id, "scene", options.as_object().unwrap().clone(), set_options.as_object().unwrap().clone(), (16, 16), &scratch).unwrap();
         let none = serde_json::json!({});
         let plain = draw(none.clone(), none.clone());
@@ -558,10 +622,10 @@ mod tests {
         assert_eq!(read.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), [CONFIG_SCRIPT, KEYBOARD_SCRIPT]);
         let config = "key(\"record\", \"Record\", { prevents_default = true })\nkey(\"replay\", \"Replay\")\n";
         let edit = |text: &str| SourceEdit { title: "OBS".into(), version: "1.0.1".into(), files: vec![SourceFile { name: CONFIG_SCRIPT.into(), text: text.into() }] };
-        let saved = save_key_set(&root, &id, edit(config), Vec::new(), &scratch).unwrap();
+        let Saved { summary: saved, revision } = save_key_set(&root, &id, &read.revision, edit(config), Vec::new(), &scratch).unwrap();
         assert_eq!(saved.version, "1.0.1");
         assert_eq!(saved.keys, [SetKey { id: "record".into(), title: "Record".into(), prevents_default: true, design: None }, SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false, design: None }]);
-        let broken = save_key_set(&root, &id, edit("error(\"no\")"), Vec::new(), &scratch).unwrap();
+        let broken = save_key_set(&root, &id, &revision, edit("error(\"no\")"), Vec::new(), &scratch).unwrap().summary;
         assert!(broken.problem.is_some(), "a config.luau that fails says why");
         assert!(read_key_set(&root, &QualifiedId::parse("widget.local.user.obs").unwrap(), &scratch).is_err(), "only key sets open here");
         fs::remove_dir_all(&root).unwrap();
@@ -580,7 +644,7 @@ mod tests {
         let edit = SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![empty(CONFIG_SCRIPT), empty(KEYBOARD_SCRIPT)] };
         let design = KeyDesign { look: "icons/replay.svg".into(), tint: Some("#ff0000ff".into()) };
         let replay = DesignedKeyEdit { id: "replay".into(), title: "Replay".into(), design: design.clone() };
-        let saved = save_key_set(&root, &id, edit.clone(), vec![replay], &scratch).unwrap();
+        let Saved { summary: saved, revision } = save_key_set(&root, &id, &revision_of(&root, &id, &scratch), edit.clone(), vec![replay], &scratch).unwrap();
         assert_eq!(saved.problem, None);
         assert_eq!(saved.keys, [SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false, design: Some(design.clone()) }]);
         assert!(draw_placed_key(&root, &id, "replay", Map::new(), Map::new(), (24, 24), &scratch).unwrap().starts_with("data:image/png;base64,"));
@@ -590,8 +654,28 @@ mod tests {
             DesignedKeyEdit { id: "a".into(), title: "A".into(), design: design.clone() },
             DesignedKeyEdit { id: "a".into(), title: "B".into(), design },
         ];
-        assert!(matches!(save_key_set(&root, &id, edit.clone(), twice, &scratch), Err(LibraryError::InvalidId { .. })));
-        assert!(save_key_set(&root, &id, edit, Vec::new(), &scratch).unwrap().keys.is_empty(), "taking them all out empties the set");
+        assert!(matches!(save_key_set(&root, &id, &revision, edit.clone(), twice, &scratch), Err(LibraryError::InvalidId { .. })));
+        assert!(save_key_set(&root, &id, &revision, edit, Vec::new(), &scratch).unwrap().summary.keys.is_empty(), "taking them all out empties the set");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_key_set_whose_designed_keys_changed_on_disk_isnt_saved_over() {
+        let root = scratch("designed-on-disk");
+        let scratch = root.join(".scratch");
+        let made = create_key_set(&root, NewKeySet { title: "OBS".into(), id: "local.user.obs-changed".into() }, &scratch).unwrap();
+        let id = QualifiedId::parse(&made.id).unwrap();
+        let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
+        let key = |tint: &str| DesignedKeyEdit { id: "replay".into(), title: "Replay".into(), design: KeyDesign { look: "replay.svg".into(), tint: Some(tint.into()) } };
+        let edit = SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: Vec::new() };
+        let red = save_key_set(&root, &id, &revision_of(&root, &id, &scratch), edit.clone(), vec![key("#ff0000ff")], &scratch).unwrap();
+
+        let manifest = folder.join(MANIFEST);
+        let theirs = fs::read_to_string(&manifest).unwrap().replace("#ff0000ff", "#00ff00ff");
+        fs::write(&manifest, &theirs).unwrap();
+        let stale = save_key_set(&root, &id, &red.revision, edit, vec![key("#0000ffff")], &scratch);
+        assert!(matches!(stale, Err(LibraryError::ChangedOnDisk { .. })));
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), theirs);
         fs::remove_dir_all(&root).unwrap();
     }
 

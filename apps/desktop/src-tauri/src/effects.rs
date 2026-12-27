@@ -12,9 +12,10 @@ use serde_json::json;
 use specta::Type;
 
 use crate::library::{create_package, write_files, NewPackage, 
-    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, unpack_into_library, list_packages, manifest_text, read_manifest, read_sources,
-    typed_folder, write_manifest, write_sources,
+    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, unpack_into_library, list_packages, manifest_text, read_sources,
+    typed_folder, write_sources_and,
 };
+use crate::revision::{self, Saved};
 
 /// What draws an effect's presses, as the app shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -121,6 +122,7 @@ pub struct EffectList {
 pub struct EffectSource {
     pub effect: EffectSummary,
     pub files: Vec<SourceFile>,
+    pub revision: String,
 }
 
 /// What the effect editor saves: its scripts, title and version, and where and how long it draws.
@@ -250,8 +252,9 @@ fn create(root: &Path, new: &NewPackage, program: Program) -> Result<EffectSumma
 pub fn read_effect(root: &Path, id: &QualifiedId) -> Result<EffectSource, LibraryError> {
     let folder = effect_folder(root, id)?;
     let effect = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
-    let files = read_sources(&folder, files_of(effect.program))?;
-    Ok(EffectSource { effect, files })
+    let (mut files, revision) = revision::open(&folder, &SHADER_FILES)?;
+    files.retain(|file| files_of(effect.program).contains(&file.name.as_str()));
+    Ok(EffectSource { effect, files, revision })
 }
 
 /// A shader effect that starts as the built-in ring looks, named as its copy.
@@ -289,24 +292,26 @@ pub fn check_effect(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Eff
     Ok((EffectCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 }, Some(compiled.types)))
 }
 
-/// Saves the editor's scripts, title and version, and where and how long the effect draws.
-pub fn save_effect(root: &Path, id: &QualifiedId, edit: EffectEdit) -> Result<EffectSummary, LibraryError> {
+/// Saves the editor's files, title and version, and where and how long the effect draws. The effect becomes
+/// the kind the editor has, also when another program made it the other one.
+pub fn save_effect(root: &Path, id: &QualifiedId, opened: &str, edit: EffectEdit) -> Result<Saved<EffectSummary>, LibraryError> {
     let folder = effect_folder(root, id)?;
-    write_effect(&folder, edit)?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })
+    let revision = revision::save_over(&folder, &SHADER_FILES, opened, || write_effect(&folder, edit))?;
+    let summary = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
+    Ok(Saved { summary, revision })
 }
 
 /// Writes the editor's scripts, title and version, and where and how long the effect draws, into an
 /// effect's folder: the library's, or the preview's copy of it.
 pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError> {
-    let (current, _) = DeckManifest::read(folder).map_err(crate::library::bad_manifest(folder))?;
-    let program = current.manifest().map_err(crate::library::bad_manifest(folder))?.effect().map(|details| details.program).ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("it isn't a key effect")))?;
-    let details = EffectDetails::new(program, edit.draws.into(), edit.linger).map_err(|reason| LibraryError::InvalidEffect { reason })?;
-    write_sources(folder, edit.source, files_of(program.into()))?;
-    let mut deck = read_manifest(folder)?;
+    let has_shader = edit.source.files.iter().any(|file| file.name == EFFECT_SOURCE);
+    let program = if has_shader { Program::Shader } else { Program::Script };
+    let details = EffectDetails::new(program.into(), edit.draws.into(), edit.linger).map_err(|reason| LibraryError::InvalidEffect { reason })?;
     let written = write_details::<DeckFormat>(&Kind::Effect(details)).expect("an effect's details serialize");
-    deck.insert("details".into(), json!(written));
-    write_manifest(folder, &deck)
+    write_sources_and(folder, edit.source, files_of(program), |deck| {
+        deck.insert("details".into(), json!(written));
+        Ok(())
+    })
 }
 
 pub fn export_effect(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
@@ -345,10 +350,10 @@ mod tests {
         assert!(opened.files[0].text.contains("script.on_draw_press"));
 
         let source = SourceEdit { title: "Glow".into(), version: "1.1.0".into(), files: opened.files.clone() };
-        let saved = save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), EffectEdit { source, draws: Draws::WholeBoard, linger: 1.5 }).unwrap();
+        let Saved { summary: saved, revision } = save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), &opened.revision, EffectEdit { source, draws: Draws::WholeBoard, linger: 1.5 }).unwrap();
         assert_eq!((saved.version.as_str(), saved.draws, saved.linger), ("1.1.0", Draws::WholeBoard, 1.5));
         let source = SourceEdit { title: "Glow".into(), version: "1.1.0".into(), files: opened.files };
-        assert!(matches!(save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), EffectEdit { source, draws: Draws::AroundKey, linger: 20.0 }), Err(LibraryError::InvalidEffect { .. })));
+        assert!(matches!(save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), &revision, EffectEdit { source, draws: Draws::AroundKey, linger: 20.0 }), Err(LibraryError::InvalidEffect { .. })));
 
         let listed = list_effects(&root).unwrap();
         assert_eq!(listed.effects.len(), 1);

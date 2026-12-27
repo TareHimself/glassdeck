@@ -88,7 +88,7 @@ export function CanvasEditor({ id }: { id: string }) {
     id,
     order: FILES,
     read: () => commands.readCanvas(id).then(openedAs((source) => source.background)),
-    save: (source) => commands.saveCanvas(id, source),
+    save: (revision, source) => commands.saveCanvas(id, revision, source),
     check: () => commands.checkCanvas(id),
     saved: () => runLog.saved(runStatus),
   });

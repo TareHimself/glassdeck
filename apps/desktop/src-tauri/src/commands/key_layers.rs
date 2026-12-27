@@ -7,6 +7,7 @@ use crate::key_layers;
 use crate::library::{self, LibraryError, SourceEdit};
 use crate::options;
 use crate::resources;
+use crate::revision::Saved;
 use super::in_library;
 
 /// Where the declarations pass packs key sets to run them.
@@ -20,11 +21,19 @@ pub async fn list_layers() -> Result<key_layers::LayerList, LibraryError> {
     in_library(key_layers::list_layers).await
 }
 
-/// Saves a layer, as a new one when `id` is null. Returns its id.
+/// Saves a new layer. Returns its id.
 #[tauri::command]
 #[specta::specta]
-pub async fn save_layer(id: Option<String>, layer: key_layers::Layer) -> Result<String, LibraryError> {
-    in_library(move |root| key_layers::save_layer(root, id, layer)).await
+pub async fn create_layer(layer: key_layers::Layer) -> Result<String, LibraryError> {
+    in_library(move |root| key_layers::create_layer(root, layer)).await
+}
+
+/// Saves over a layer while its content hash is still `opened`, or puts it back when `opened` is null
+/// because it was deleted. Returns its new content hash.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_layer(id: String, opened: Option<String>, layer: key_layers::Layer) -> Result<String, LibraryError> {
+    in_library(move |root| key_layers::save_layer(root, &id, opened.as_deref(), layer)).await
 }
 
 #[tauri::command]
@@ -52,9 +61,9 @@ pub async fn read_key_set(id: String) -> Result<key_layers::KeySetSource, Librar
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_key_set(id: String, edit: SourceEdit, designed: Vec<key_layers::DesignedKeyEdit>) -> Result<key_layers::KeySetSummary, LibraryError> {
+pub async fn save_key_set(id: String, opened: String, edit: SourceEdit, designed: Vec<key_layers::DesignedKeyEdit>) -> Result<Saved<key_layers::KeySetSummary>, LibraryError> {
     let id = library::parse_id(&id)?;
-    in_library(move |root| key_layers::save_key_set(root, &id, edit, designed, &key_set_scratch())).await
+    in_library(move |root| key_layers::save_key_set(root, &id, &opened, edit, designed, &key_set_scratch())).await
 }
 
 #[tauri::command]
@@ -132,7 +141,7 @@ pub async fn read_controller(id: String) -> Result<controllers::ControllerSource
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_controller(id: String, edit: SourceEdit) -> Result<controllers::ControllerSummary, LibraryError> {
+pub async fn save_controller(id: String, opened: String, edit: SourceEdit) -> Result<Saved<controllers::ControllerSummary>, LibraryError> {
     let id = library::parse_id(&id)?;
-    in_library(move |root| controllers::save_controller(root, &id, edit)).await
+    in_library(move |root| controllers::save_controller(root, &id, &opened, edit)).await
 }

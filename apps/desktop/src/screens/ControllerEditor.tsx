@@ -25,7 +25,7 @@ export function ControllerEditor() {
     id,
     order: SCRIPT_ORDER,
     read: () => commands.readController(id).then(openedAs((source) => source.controller)),
-    save: (source) => commands.saveController(id, source),
+    save: (revision, source) => commands.saveController(id, revision, source),
     check: () => commands.checkController(id),
   });
   const { loaded, files, setFiles, check } = editor;

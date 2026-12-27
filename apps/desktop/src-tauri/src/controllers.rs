@@ -9,6 +9,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::library::{self, create_package, write_files, NewPackage, first_version, manifest_text, LibraryError, SourceEdit, SourceFile};
+use crate::revision::{self, Saved};
 
 /// The scripts a controller's editor shows. It has no options.
 const SCRIPTS: [&str; 3] = [KEYBOARD_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT];
@@ -46,6 +47,7 @@ pub struct ControllerSummary {
 pub struct ControllerSource {
     pub controller: ControllerSummary,
     pub files: Vec<SourceFile>,
+    pub revision: String,
 }
 
 fn summary(folder: &Path, id: &QualifiedId) -> Result<ControllerSummary, LibraryError> {
@@ -55,13 +57,14 @@ fn summary(folder: &Path, id: &QualifiedId) -> Result<ControllerSummary, Library
 
 pub fn read_controller(root: &Path, id: &QualifiedId) -> Result<ControllerSource, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::Controller)?;
-    Ok(ControllerSource { controller: summary(&folder, id)?, files: library::read_sources(&folder, &SCRIPTS)? })
+    let (files, revision) = revision::open(&folder, &SCRIPTS)?;
+    Ok(ControllerSource { controller: summary(&folder, id)?, files, revision })
 }
 
-pub fn save_controller(root: &Path, id: &QualifiedId, edit: SourceEdit) -> Result<ControllerSummary, LibraryError> {
+pub fn save_controller(root: &Path, id: &QualifiedId, opened: &str, edit: SourceEdit) -> Result<Saved<ControllerSummary>, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::Controller)?;
-    library::write_sources(&folder, edit, &SCRIPTS)?;
-    summary(&folder, id)
+    let revision = revision::save_over(&folder, &SCRIPTS, opened, || library::write_sources(&folder, edit, &SCRIPTS))?;
+    Ok(Saved { summary: summary(&folder, id)?, revision })
 }
 
 /// A new controller under the first free id, whose scripts turn layers on by the app in front.
@@ -93,7 +96,7 @@ mod tests {
         let read = read_controller(&root, &id).unwrap();
         assert_eq!(read.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), SCRIPTS);
         let edit = SourceEdit { title: "Desk keys".into(), version: "1.0.1".into(), files: vec![SourceFile { name: HOST_SCRIPT.into(), text: "-- quiet\n".into() }] };
-        assert_eq!(save_controller(&root, &id, edit).unwrap(), ControllerSummary { id: first.id.clone(), title: "Desk keys".into(), version: "1.0.1".into() });
+        assert_eq!(save_controller(&root, &id, &read.revision, edit).unwrap().summary, ControllerSummary { id: first.id.clone(), title: "Desk keys".into(), version: "1.0.1".into() });
         assert_eq!(read_controller(&root, &id).unwrap().files[1].text, "-- quiet\n");
         assert!(read_controller(&root, &QualifiedId::parse("widget.local.user.my-keys").unwrap()).is_err(), "only controllers open here");
 

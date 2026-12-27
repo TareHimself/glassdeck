@@ -87,8 +87,21 @@ export function layerKeySets(layers: Layer[]): string[] {
   return [...new Set(layers.flatMap((l) => Object.keys(l.sets)))];
 }
 
-/** Router state that carries a layer being edited to the key set picker and back, so unsaved edits come back too. */
-export type LayerDraft = { layer: Layer; editor: string; picked: string | null };
+/**
+ * Router state that carries a layer being edited to the key set picker and back, so unsaved edits come back too.
+ * `opened` is what the edits started from, null for a new layer.
+ */
+export type LayerDraft = { layer: Layer; editor: string; picked: string | null; opened: OpenedLayer | null };
+
+/** A layer as it was last read or saved, by the content hash a save has to find on disk still. */
+export type OpenedLayer = { name: string; text: string; revision: string };
+
+function openedLayerOf(draft: object): OpenedLayer | null {
+  const opened: unknown = "opened" in draft ? draft.opened : null;
+  if (typeof opened !== "object" || opened === null || !("name" in opened) || !("text" in opened) || !("revision" in opened)) return null;
+  const { name, text, revision } = opened;
+  return typeof name === "string" && typeof text === "string" && typeof revision === "string" ? { name, text, revision } : null;
+}
 
 export function layerDraftOf(state: unknown): LayerDraft | null {
   if (typeof state !== "object" || state === null || !("layerDraft" in state)) return null;
@@ -97,7 +110,7 @@ export function layerDraftOf(state: unknown): LayerDraft | null {
   const layer: unknown = draft.layer;
   if (typeof layer !== "object" || layer === null || !("name" in layer) || typeof layer.name !== "string" || !("sets" in layer) || !("slots" in layer)) return null;
   const picked = "picked" in draft && typeof draft.picked === "string" ? draft.picked : null;
-  return { layer: layer as Layer, editor: draft.editor, picked };
+  return { layer: layer as Layer, editor: draft.editor, picked, opened: openedLayerOf(draft) };
 }
 
 export function withLayerDraft(state: unknown, draft: LayerDraft): Record<string, unknown> {

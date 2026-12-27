@@ -81,25 +81,32 @@ export function KeySetEditor() {
   const log = useDebugLog();
   const narrow = useMediaQuery("(max-width: 900px)");
 
+  /** Lets go of what was drawn or added before the set's files were as `summary` lists them. */
+  const showFresh = (summary: KeySetSummary) => {
+    setAdded([]);
+    setPressedFaces(new Map());
+    forgetFaces(summary);
+  };
+
   const editor = useSourceEditor({
     id,
     order: SCRIPT_ORDER,
     read: () => commands.readKeySet(id).then(openedAs((source) => source.key_set)),
-    save: (source) => commands.saveKeySet(id, source, designedRef.current),
+    save: (revision, source) => commands.saveKeySet(id, revision, source, designedRef.current),
     check: () => commands.checkKeySet(id),
-    opened: (summary) => {
+    opened: (summary, load) => {
       setDesigned(designedOf(summary));
+      if (load === "newer") {
+        showFresh(summary);
+        return;
+      }
       const first = summary.keys[0];
       if (first) {
         setPicked({ kind: first.design ? "designed" : "scripted", id: first.id });
         setKeyTab(first.design ? "designed" : "scripted");
       }
     },
-    saved: (summary) => {
-      setAdded([]);
-      setPressedFaces(new Map());
-      forgetFaces(summary);
-    },
+    saved: (summary) => showFresh(summary),
     edited: (summary) => JSON.stringify(designedOf(summary)) !== JSON.stringify(designed),
     refuse: (): LibraryError | null => {
       const lookless = designedRef.current.find((key) => !key.design.look);

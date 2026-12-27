@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::library::{create_package, write_files, NewPackage, LibraryError, PackageFolder, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, read_sources, typed_folder, unpack_into_library, write_sources};
+use crate::revision::{self, Saved};
 use crate::videos::{self, Conversion, VideoCut, VideoRecord};
 
 /// What marks a folder as a video background: where its video came from and how it was cut.
@@ -197,6 +198,7 @@ pub const CANVAS_FILES: [&str; 5] = [CANVAS_SOURCE, KEYBOARD_SCRIPT, CONFIG_SCRI
 pub struct CanvasSource {
     pub background: BackgroundSummary,
     pub files: Vec<SourceFile>,
+    pub revision: String,
 }
 
 fn canvas_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
@@ -205,14 +207,16 @@ fn canvas_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError>
 
 pub fn read_canvas(root: &Path, id: &QualifiedId) -> Result<CanvasSource, LibraryError> {
     let folder = canvas_folder(root, id)?;
+    let (files, revision) = revision::open(&folder, &CANVAS_FILES)?;
     let background = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
-    Ok(CanvasSource { background, files: read_sources(&folder, &CANVAS_FILES)? })
+    Ok(CanvasSource { background, files, revision })
 }
 
-pub fn save_canvas(root: &Path, id: &QualifiedId, edit: SourceEdit) -> Result<BackgroundSummary, LibraryError> {
+pub fn save_canvas(root: &Path, id: &QualifiedId, opened: &str, edit: SourceEdit) -> Result<Saved<BackgroundSummary>, LibraryError> {
     let folder = canvas_folder(root, id)?;
-    write_sources(&folder, edit, &CANVAS_FILES)?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })
+    let revision = revision::save_over(&folder, &CANVAS_FILES, opened, || write_sources(&folder, edit, &CANVAS_FILES))?;
+    let summary = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
+    Ok(Saved { summary, revision })
 }
 
 /// Makes `at` seconds the moment the canvas's still is drawn from, in its `manifest.json`.
@@ -408,10 +412,10 @@ mod tests {
         let names: Vec<&str> = source.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, CANVAS_FILES);
         let edit = SourceEdit { title: "Dawn".into(), version: "1.1.0".into(), files: vec![SourceFile { name: HOST_SCRIPT.into(), text: "-- later\n".into() }] };
-        let saved = save_canvas(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), edit).unwrap();
+        let Saved { summary: saved, revision } = save_canvas(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), &source.revision, edit).unwrap();
         assert_eq!((saved.title.as_str(), saved.version.as_str()), ("Dawn", "1.1.0"));
         let stray = SourceEdit { title: "Dawn".into(), version: "1.1.0".into(), files: vec![SourceFile { name: "manifest.json".into(), text: String::new() }] };
-        assert!(save_canvas(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), stray).is_err());
+        assert!(save_canvas(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), &revision, stray).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 

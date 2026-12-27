@@ -15,6 +15,7 @@ use anyhow::anyhow;
 use glassdeck_package::{NeedsNewer, NewerFormat};
 
 use crate::logged::logged;
+use crate::revision::{self, Saved};
 
 /// A widget's smallest side, when it may be any size.
 pub const SMALLEST_WIDGET: u32 = 8;
@@ -91,6 +92,10 @@ pub enum LibraryError {
     CheckerUnavailable,
     /// A folder in the library that can't be opened as its package; `id` is the folder's name
     Unreadable { id: String, why: Unopenable },
+    /// Files that changed since the editor opened them; saving over `revision` replaces them as they are now
+    ChangedOnDisk { revision: String },
+    /// A layer deleted since the editor opened it
+    DeletedOnDisk,
     /// A resource name, move or file the gallery can't use
     InvalidResource { reason: String },
     /// A secret's name or value that can't be kept
@@ -580,6 +585,7 @@ pub struct SourceFile {
 pub struct WidgetSource {
     pub widget: WidgetSummary,
     pub files: Vec<SourceFile>,
+    pub revision: String,
 }
 
 /// What an editor saves: its scripts, and the title and version for `manifest.json`.
@@ -602,6 +608,7 @@ pub(crate) fn read_sources(folder: &Path, names: &[&str]) -> Result<Vec<SourceFi
 }
 
 /// Writes an editor's files, which must be among `names`, and the title and version into `manifest.json`.
+/// A save into the library goes through [`revision::save_over`].
 pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> Result<(), LibraryError> {
     write_sources_and(folder, edit, names, |_| Ok(()))
 }
@@ -616,7 +623,6 @@ pub(crate) fn write_sources_and(folder: &Path, edit: SourceEdit, names: &[&str],
     if let Some(stray) = edit.files.iter().find(|f| !names.contains(&f.name.as_str())) {
         return Err(failed("saving a widget")(anyhow!("{} isn't a file the editor writes", stray.name)));
     }
-    let _editing = editing();
     let mut deck = read_manifest(folder)?;
     deck.insert("title".into(), json!(title));
     deck.insert("version".into(), json!(version.to_string()));
@@ -630,14 +636,16 @@ pub(crate) fn write_sources_and(folder: &Path, edit: SourceEdit, names: &[&str],
 
 pub fn read_widget(root: &Path, id: &QualifiedId) -> Result<WidgetSource, LibraryError> {
     let folder = widget_folder(root, id)?;
+    let (files, revision) = revision::open(&folder, &SCRIPTS)?;
     let widget = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
-    Ok(WidgetSource { widget, files: read_sources(&folder, &SCRIPTS)? })
+    Ok(WidgetSource { widget, files, revision })
 }
 
-pub fn save_widget(root: &Path, id: &QualifiedId, edit: SourceEdit) -> Result<WidgetSummary, LibraryError> {
+pub fn save_widget(root: &Path, id: &QualifiedId, opened: &str, edit: SourceEdit) -> Result<Saved<WidgetSummary>, LibraryError> {
     let folder = widget_folder(root, id)?;
-    write_sources(&folder, edit, &SCRIPTS)?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })
+    let revision = revision::save_over(&folder, &SCRIPTS, opened, || write_sources(&folder, edit, &SCRIPTS))?;
+    let summary = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
+    Ok(Saved { summary, revision })
 }
 
 #[cfg(test)]
@@ -748,13 +756,14 @@ mod tests {
         let names: Vec<&str> = source.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, SCRIPTS);
         assert!(!source.widget.runs_on_host, "an empty host.luau is no host half");
+        let opened = source.revision;
         let host = SourceFile { name: HOST_SCRIPT.into(), text: "script.every(1, function() end)\n".into() };
-        let saved = save_widget(&root, &id("widget.local.user.weather"), SourceEdit { title: "Sky".into(), version: "1.1.0".into(), files: vec![host] }).unwrap();
+        let Saved { summary: saved, revision } = save_widget(&root, &id("widget.local.user.weather"), &opened, SourceEdit { title: "Sky".into(), version: "1.1.0".into(), files: vec![host] }).unwrap();
         assert_eq!((saved.title.as_str(), saved.version.as_str(), saved.runs_on_host), ("Sky", "1.1.0", true));
         let bad_version = SourceEdit { title: "Sky".into(), version: "1.1".into(), files: vec![] };
-        assert!(matches!(save_widget(&root, &id("widget.local.user.weather"), bad_version), Err(LibraryError::InvalidVersion { .. })));
+        assert!(matches!(save_widget(&root, &id("widget.local.user.weather"), &revision, bad_version), Err(LibraryError::InvalidVersion { .. })));
         let stray = SourceEdit { title: "Sky".into(), version: "1.1.0".into(), files: vec![SourceFile { name: "../x.luau".into(), text: String::new() }] };
-        assert!(save_widget(&root, &id("widget.local.user.weather"), stray).is_err());
+        assert!(save_widget(&root, &id("widget.local.user.weather"), &revision, stray).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 }

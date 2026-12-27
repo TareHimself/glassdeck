@@ -45,6 +45,12 @@ function listenForLibraryChanges() {
   window.addEventListener("focus", changed);
 }
 
+/** Goes up each time the library may have changed outside the editor that asks. */
+export function useLibraryChangeCount(): number {
+  listenForLibraryChanges();
+  return useLibraryChanges((s) => s.count);
+}
+
 /** Whether applying a package would change the keyboard or what runs on this PC. */
 export function needsApplying(copy: LibraryCopy | undefined, applied: AppliedPackage | undefined, connected: boolean): boolean {
   switch (copy?.state) {
@@ -60,8 +66,7 @@ export function needsApplying(copy: LibraryCopy | undefined, applied: AppliedPac
 
 /** Whether any of these packages needs applying. */
 export function useNeedsApplying(ids: string[]): boolean {
-  listenForLibraryChanges();
-  const changes = useLibraryChanges((s) => s.count);
+  const changes = useLibraryChangeCount();
   const copies = useLibraryCopies();
   const status = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status : null));
   const applied = status?.applied;
