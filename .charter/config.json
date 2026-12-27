@@ -157,7 +157,7 @@
         "crates/glassdeckd/tests/start.rs"
       ],
       "instead": "native_for_tests in apps/desktop/src-tauri/src/native.rs, which skips only when the native folder is missing, then unwrap the load",
-      "why": "a library that is there but doesn't load would skip the test too, so it would pass while the feature is broken"
+      "why": "if the library is broken, the test skips instead of failing, so nobody notices"
     }
   ]
 }
