@@ -45,9 +45,10 @@ fn text(folder: &Path) -> &str {
     folder.to_str().unwrap()
 }
 
-/// The room's own things in the Recycle Bin.
+/// The room's own things in the Recycle Bin, which spells out a path that Windows had shortened (`RUNNER~1`).
 fn binned(room: &Room) -> Vec<trash::TrashItem> {
-    os_limited::list().unwrap().into_iter().filter(|item| item.original_parent.starts_with(&room.folder)).collect()
+    let name = room.folder.file_name().unwrap();
+    os_limited::list().unwrap().into_iter().filter(|item| item.original_parent.iter().any(|part| part == name)).collect()
 }
 
 fn empty_bin_of(room: &Room) {
