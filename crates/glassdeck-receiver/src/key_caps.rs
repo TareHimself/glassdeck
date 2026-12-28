@@ -44,7 +44,7 @@ pub struct KeyCaps {
 struct Inputs {
     keymap: Keymap,
     doc: CheckedDoc,
-    /// `doc` on `keymap`'s slots
+    /// `doc` on this keyboard's slots
     placed: Placed,
     layer: FwLayer,
     shift: bool,
@@ -183,14 +183,14 @@ impl KeyCaps {
             labels.keymap = keymap.clone();
         }
         self.inputs.keymap = keymap;
-        self.use_doc(self.inputs.doc.clone());
+        self.tell();
     }
 
     /// A new controller starts with every Controlled layer off.
     fn use_doc(&mut self, doc: CheckedDoc) {
-        let placed = doc.place(&self.inputs.keymap);
+        let placed = doc.place(self.inputs.keymap.variant());
         if !placed.unplaced.is_empty() {
-            println!("Key layers: no key sends {}, so nothing goes there", placed.unplaced.join(", "));
+            println!("Key layers: this keyboard has no {}, so nothing shows there", placed.unplaced.join(", "));
         }
         if doc.controller() != self.inputs.doc.controller() {
             self.inputs.controlled.clear();
@@ -266,20 +266,20 @@ fn checked(bytes: &[u8]) -> Result<CheckedDoc> {
 pub(crate) mod tests {
     use super::*;
     use glassdeck_layout::Variant;
-    use glassdeck_layout::keymap::KeyAction;
+    use glassdeck_layout::key_id::KeyId;
 
     const DOC: &str = r#"{
         "layers": {
             "music": { "format": 1, "name": "Music", "sets": { "key_set.local.user.media": {}, "key_set.local.user.shortcuts": {} },
-                "slots": { "KC_F8": { "set": "key_set.local.user.media", "key": "play" }, "KC_F9": { "set": "key_set.local.user.shortcuts", "key": "blank" } } },
+                "slots": { "F8": { "set": "key_set.local.user.media", "id": "play", "type": "action" }, "F9": { "set": "key_set.local.user.shortcuts", "id": "blank", "type": "action" } } },
             "game": { "format": 1, "name": "Game", "sets": { "key_set.local.user.shortcuts": {} },
-                "slots": { "KC_F8": { "set": "key_set.local.user.shortcuts", "key": "lock" } } } },
+                "slots": { "F8": { "set": "key_set.local.user.shortcuts", "id": "lock", "type": "action" } } } },
         "stacks": {
             "base": [ { "layer": "music" }, { "layer": "game", "controlled": true } ],
             "fn": [ { "layer": "game" } ] },
         "key_sets": {
-            "key_set.local.user.media": { "play": { "title": "Play", "prevents_default": true } },
-            "key_set.local.user.shortcuts": { "blank": { "title": "Blank", "prevents_default": true }, "lock": { "title": "Lock", "prevents_default": true } } }
+            "key_set.local.user.media": { "play": { "type": "action", "title": "Play", "prevents_default": true } },
+            "key_set.local.user.shortcuts": { "blank": { "type": "action", "title": "Blank", "prevents_default": true }, "lock": { "type": "action", "title": "Lock", "prevents_default": true } } }
     }"#;
 
     fn scratch(name: &str) -> PathBuf {
@@ -288,17 +288,17 @@ pub(crate) mod tests {
         folder
     }
 
-    fn slot_of(keymap: &Keymap, code: &str) -> usize {
-        keymap.base().iter().position(|a| matches!(a, KeyAction::Key { code: c, .. } if c == code)).unwrap()
+    fn slot_of(key: &str) -> usize {
+        KeyId::parse(key).unwrap().position(Variant::Ansi).unwrap()
     }
 
     pub(crate) const PLUGIN_DOC: &str = r#"{
         "layers": {
             "keys": { "format": 1, "name": "Keys",
                 "sets": { "key_set.local.user.test": { "options": { "account": "a" } } },
-                "slots": { "KC_F8": { "set": "key_set.local.user.test", "key": "play", "options": { "color": "red" } } } } },
+                "slots": { "F8": { "set": "key_set.local.user.test", "id": "play", "type": "action", "options": { "color": "red" } } } } },
         "stacks": { "base": [{ "layer": "keys" }] },
-        "key_sets": { "key_set.local.user.test": { "play": { "title": "Play", "prevents_default": true } } }
+        "key_sets": { "key_set.local.user.test": { "play": { "type": "action", "title": "Play", "prevents_default": true } } }
     }"#;
 
     #[test]
@@ -310,7 +310,7 @@ pub(crate) mod tests {
         let (widgets, inputs) = std::sync::mpsc::channel();
         let mut caps = KeyCaps::start(Some(labels), keymap, changes, Arc::new(ScannerOut::default()), widgets, &folder, Start::Remembered);
         caps.set_layers(PLUGIN_DOC.as_bytes()).unwrap();
-        let f8 = slot_of(&caps.inputs.keymap, "KC_F8");
+        let f8 = slot_of("F8");
 
         let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("the widget thread hears what's shown") };
         let keys = &shown["key_set.local.user.test"];
@@ -348,7 +348,7 @@ pub(crate) mod tests {
     fn layers_show_follow_fn_and_come_back_after_a_restart() {
         let folder = scratch("restart");
         let mut caps = caps(&folder);
-        let (f8, f9) = (slot_of(&caps.inputs.keymap, "KC_F8"), slot_of(&caps.inputs.keymap, "KC_F9"));
+        let (f8, f9) = (slot_of("F8"), slot_of("F9"));
         assert_eq!(placed_key(&caps, f8), None);
         caps.set_layers(DOC.as_bytes()).unwrap();
         assert_eq!(placed_key(&caps, f8), Some("play"), "the controlled game layer is off");
@@ -372,24 +372,22 @@ pub(crate) mod tests {
         let mut caps = caps(&folder);
         caps.set_layers(DOC.as_bytes()).unwrap();
         let before = caps.told.caps.clone();
-        assert!(caps.set_layers(DOC.replace("\"key\": \"play\"", "\"key\": \"rewind\"").as_bytes()).is_err());
+        assert!(caps.set_layers(DOC.replace("\"id\": \"play\"", "\"id\": \"rewind\"").as_bytes()).is_err());
         assert_eq!(caps.told.caps, before);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
-    fn a_remap_moves_a_key_placed_by_code() {
+    fn a_remap_leaves_what_a_layer_placed_where_it_is() {
         let folder = scratch("remap");
         let mut caps = caps(&folder);
         caps.set_layers(DOC.as_bytes()).unwrap();
-        let f8 = slot_of(&caps.inputs.keymap, "KC_F8");
+        let f8 = slot_of("F8");
         let text = include_str!("../../glassdeck-layout/keymaps/default.json").replace("\"KC_F8\"", "\"KC_SWAP\"").replace("\"KC_ESCAPE\"", "\"KC_F8\"").replace("\"KC_SWAP\"", "\"KC_ESCAPE\"");
         let remapped = Keymap::parse(&text, Variant::Ansi).unwrap();
-        let moved_to = slot_of(&remapped, "KC_F8");
-        assert_ne!(moved_to, f8);
         caps.set_keymap(remapped);
-        assert_eq!(placed_key(&caps, moved_to), Some("play"));
-        assert_eq!(placed_key(&caps, f8), None);
+        assert_eq!(placed_key(&caps, f8), Some("play"));
+        assert_eq!(caps.told.caps[slot_of("Escape")], Shown::Keyboard("F8".into()), "only what Keyboard shows follows the keymap");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -398,7 +396,7 @@ pub(crate) mod tests {
         let folder = scratch("bare");
         caps(&folder).set_layers(DOC.as_bytes()).unwrap();
         let mut bare = caps_from(&folder, Start::Bare);
-        let f8 = slot_of(&bare.inputs.keymap, "KC_F8");
+        let f8 = slot_of("F8");
         assert_eq!((placed_key(&bare, f8), bare.key_mask()), (None, KeyMask::default()));
         assert_eq!(placed_key(&caps(&folder), f8), Some("play"), "they're still kept");
 
@@ -426,7 +424,7 @@ pub(crate) mod tests {
         let folder = scratch("stopped");
         let mut caps = caps(&folder);
         caps.set_layers(DOC.as_bytes()).unwrap();
-        let (f8, f9) = (slot_of(&caps.inputs.keymap, "KC_F8"), slot_of(&caps.inputs.keymap, "KC_F9"));
+        let (f8, f9) = (slot_of("F8"), slot_of("F9"));
         caps.set_stopped([SetId("key_set.local.user.media".into())].into());
         assert_eq!(caps.told.caps[f8], Shown::Keyboard(caps.inputs.keymap.label(0, f8)));
         assert_eq!((caps.key_mask().scripted(false, f8), caps.key_mask().scripted(false, f9)), (false, true));
@@ -442,7 +440,7 @@ pub(crate) mod tests {
         let mut caps = caps(&folder);
         let doc = |id| with_controller(id).replace("\"controlled\": true", "\"controlled\": true, \"priority\": \"high\"");
         caps.set_layers(doc("one").as_bytes()).unwrap();
-        let f8 = slot_of(&caps.inputs.keymap, "KC_F8");
+        let f8 = slot_of("F8");
         caps.set_controlled(["Game".to_owned()].into());
         assert_eq!(placed_key(&caps, f8), Some("lock"));
         caps.set_layers(doc("two").as_bytes()).unwrap();

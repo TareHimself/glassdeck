@@ -69,20 +69,20 @@ pub type Options = serde_json::Map<String, serde_json::Value>;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SetId(pub String);
 
-/// A key its set declares.
+/// An action or a visual, by its id in its key set.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct KeyId(pub String);
+pub struct SetKeyId(pub String);
 
 /// A layer's id in the library, such as `music`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 pub struct LayerId(pub String);
 
-/// One key from a key set, put on one slot of a layer, with its per-key settings.
+/// An action or a visual from a key set, put on one slot of a layer, with its per-key settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placement {
     pub set: SetId,
-    pub key: KeyId,
+    pub key: SetKeyId,
     /// The key's own declaration: while it shows, the slot's stock code isn't sent
     pub prevents_default: bool,
     pub options: Arc<Options>,
@@ -242,7 +242,7 @@ mod tests {
     }
 
     fn key(name: &str, prevents_default: bool) -> Placement {
-        Placement { set: SetId("set".into()), key: KeyId(name.into()), prevents_default, options: Arc::default(), set_options: Arc::default() }
+        Placement { set: SetId("set".into()), key: SetKeyId(name.into()), prevents_default, options: Arc::default(), set_options: Arc::default() }
     }
 
     fn layer(slots: &[(usize, Placement)]) -> Layer {

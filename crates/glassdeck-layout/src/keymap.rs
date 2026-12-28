@@ -33,6 +33,7 @@ pub enum LayerControl {
 /// One layout's layers, each with an action per key in the layout's key order.
 #[derive(Clone, Debug)]
 pub struct Keymap {
+    variant: Variant,
     layers: Vec<Vec<KeyAction>>,
 }
 
@@ -97,7 +98,12 @@ impl Keymap {
             .into_iter()
             .map(|layer| layer.key_actions.into_iter().map(RawAction::parse).collect::<Result<Vec<_>>>())
             .collect::<Result<Vec<_>>>()?;
-        Ok(Self { layers })
+        Ok(Self { variant, layers })
+    }
+
+    /// The layout its keys are in the order of.
+    pub fn variant(&self) -> Variant {
+        self.variant
     }
 
     /// The label for `key` on `layer`; a transparent key shows the layer beneath it.

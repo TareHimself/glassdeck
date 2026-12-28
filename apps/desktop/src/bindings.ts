@@ -789,7 +789,7 @@ export type Layer = {
 	name: string,
 	/**  Each key set the layer uses, with its settings in this layer */
 	sets: { [key in string]: { [key in string]: Value } },
-	/**  By slot name, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them */
+	/**  By the id of the key each goes on, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them */
 	slots: { [key in string]: Placed },
 };
 
@@ -991,7 +991,7 @@ export type PanelLayout = {
 	keys: PanelRect[],
 	/**  Each key's label from the keymap's base layer, in the same order as `keys` */
 	labels: string[],
-	/**  Each key's name in a layer file, or null for a key that switches layers */
+	/**  Each key's id in a layer file, or null for an Fn key */
 	slots: (string | null)[],
 	widget_area: PanelRect,
 };
@@ -1004,11 +1004,11 @@ export type PanelRect = {
 	h: number | null,
 };
 
-export type Placed = {
-	set: string,
-	key: string,
-	options: { [key in string]: Value },
-};
+export type Placed = 
+/**  One of the set's scripted keys */
+{ type: "action"; set: string; id: string; options: { [key in string]: Value } } | 
+/**  One of its designed keys */
+{ type: "visual"; set: string; id: string };
 
 /**  One placed widget as the Overview's draft has it. */
 export type PlacedSource = {
@@ -1349,7 +1349,11 @@ export type TravelRead =
 { state: "keys"; keys: KeyTravel[]; actuation_mode: number } | { state: "not_reported"; firmware: string };
 
 /**  Why a library folder can't be opened as its package. */
-export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable";
+export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable" | 
+/**  A layer file that says something Glassdeck can't use; `reason` says what to write */
+{ layer_mistake: {
+	reason: string,
+} };
 
 /**  A library folder that can't be read. The rest still list. */
 export type UnreadablePackage = {

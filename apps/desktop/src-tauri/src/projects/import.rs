@@ -31,7 +31,7 @@ pub trait RunningApp: Send + Sync {
 #[derive(Clone)]
 pub struct AppliedSetup {
     pub theme: Theme,
-    /// Which copy of each package and layer that was
+    /// Which copy of each package and layer that was. One that isn't here isn't on the keyboard.
     pub copies: AppliedTheme,
 }
 

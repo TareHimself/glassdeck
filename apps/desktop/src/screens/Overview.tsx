@@ -11,7 +11,8 @@ import type { Theme } from "../bindings";
 import { describeError, shownTheme, themeProblem, useGlassdeckd, type ActiveTheme, type Connection } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { describeLibraryError } from "../library";
+import { unreadableLayers, useLayers } from "../keyLayers";
+import { describeLibraryError, describeUnreadable } from "../library";
 import { useKeyLayersTab } from "./KeyLayersTab";
 import { useLayoutTab } from "./LayoutTab";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
@@ -117,6 +118,7 @@ function OverviewOf({ draft, picture, themeProblem: unread }: { draft: Theme; pi
   const shown = useGlassdeckd(shownTheme);
   const cantShow = useGlassdeckd(themeProblem);
   const { apply, applying, problem } = useApplyTheme();
+  const unreadable = unreadableLayers(draft, useLayers());
   const edited = useMemo(() => !!shown && !sameTheme(draft, shown), [draft, shown]);
   const changed = useThemeNeedsApplying(draft);
 
@@ -137,7 +139,7 @@ function OverviewOf({ draft, picture, themeProblem: unread }: { draft: Theme; pi
         cantShow !== null && <Problem>{`The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
       )}
       {unread !== null && <Problem>{unread}</Problem>}
-      {[...new Set([...picture.library.problems, ...(tab.problems ?? [])])].map((text) => (
+      {[...new Set([...picture.library.problems, ...unreadable.map(describeUnreadable), ...(tab.problems ?? [])])].map((text) => (
         <Problem key={text}>{text}</Problem>
       ))}
       {picture.tilesFailed && <Problem>{describeLibraryError(picture.tilesFailed)}</Problem>}

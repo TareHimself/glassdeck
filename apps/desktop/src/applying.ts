@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
+import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedLayer, type AppliedPackage, type LayerItem, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
 import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
-import { itemsOf, layerKeySets, stackedLayers, useLayers } from "./keyLayers";
+import { itemsOf, layerKeySets, stackedLayers, unreadableLayers, useLayers } from "./keyLayers";
 import { describeLibraryError } from "./library";
 import { refreshWaitingSecrets, useSecrets } from "./secrets";
 
@@ -86,13 +86,20 @@ export function useNeedsApplying(ids: string[]): boolean {
   return used.some((id) => waiting.includes(id) || needsApplying(copies[id], status.applied.packages.find((a) => a.package === id), connected));
 }
 
+/** Also when glassdeckd left the layer out, because it couldn't use the copy that was applied. */
+export function layerNeedsApplying(own: LayerItem | undefined, applied: AppliedLayer | undefined): boolean {
+  return !applied || (own !== undefined && own.content_hash !== applied.content_hash);
+}
+
 /** Whether anything `theme` uses needs applying: its packages, its key layers, or a key set one of those uses. */
 export function useThemeNeedsApplying(theme: Theme | null): boolean {
-  const library = itemsOf(useLayers());
+  const listed = useLayers();
+  const library = itemsOf(listed);
   const applied = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status.applied.layers : null));
   const layers = theme ? stackedLayers(theme).flatMap((id) => library.find((l) => l.id === id) ?? []) : [];
   const packages = useNeedsApplying(theme ? [...packagesOf(theme), ...layerKeySets(layers.map((l) => l.layer))] : []);
-  return packages || (applied !== null && layers.some((l) => applied.find((a) => a.layer === l.id)?.content_hash !== l.content_hash));
+  if (packages || (theme && unreadableLayers(theme, listed).length > 0)) return true;
+  return applied !== null && theme !== null && stackedLayers(theme).some((id) => layerNeedsApplying(library.find((l) => l.id === id), applied.find((a) => a.layer === id)));
 }
 
 /** The packages a theme names itself. Its layers name more. */

@@ -58,14 +58,14 @@ export function describeLibraryError(error: LibraryError): string {
   }
 }
 
-const UNOPENABLE: Record<Unopenable, string> = {
+const UNOPENABLE: Record<Extract<Unopenable, string>, string> = {
   needs_newer_glassdeck: "It needs a newer Glassdeck.",
   manifest_mistake: "Its manifest.json has a mistake.",
   files_unreadable: "Its files can't be read.",
 };
 
 export function describeUnreadable({ id, why }: UnreadablePackage): string {
-  return `${id} can't be opened. ${UNOPENABLE[why]}`;
+  return `${id} can't be opened. ${typeof why === "string" ? UNOPENABLE[why] : `It has a mistake: ${why.layer_mistake.reason}`}`;
 }
 
 export function sizeLabel(sizing: Sizing): string {

@@ -202,7 +202,7 @@ function useKeyLooks(draft: Theme, layout: PanelLayout | null, view: View, selec
     const from = at ? layers.findIndex((l) => l.id === at.layer) : -1;
     const key = at && layers[from]?.layer.slots[at.slot];
     return {
-      cap: key ? { kind: "placed", face: placedFace(from, at.slot), title: keyOf(sets, key.set, key.key)?.key.title ?? key.key } : { kind: "plain", dim: dimmed && !isFn },
+      cap: key ? { kind: "placed", face: placedFace(from, at.slot), title: keyOf(sets, key.set, key.id)?.key.title ?? key.id } : { kind: "plain", dim: dimmed && !isFn },
       background: isFn && view === "fn" ? "var(--fn-cap)" : undefined,
       border: chosen[i] ? "2px solid var(--accent-soft)" : undefined,
     };

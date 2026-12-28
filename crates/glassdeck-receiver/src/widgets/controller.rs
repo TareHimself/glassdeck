@@ -106,7 +106,8 @@ impl Controllers {
 #[cfg(test)]
 mod tests {
     use glassdeck_layout::Variant;
-    use glassdeck_layout::keymap::{KeyAction, Keymap};
+    use glassdeck_layout::key_id::KeyId;
+    use glassdeck_layout::keymap::Keymap;
     use glassdeck_package::{Board, BoardPictures, NothingToCompile};
 
     use std::fs;
@@ -123,9 +124,9 @@ mod tests {
     const DOC: &str = r#"{
         "layers": {
             "game": { "format": 1, "name": "Game", "sets": { "key_set.local.user.shortcuts": {} },
-                "slots": { "KC_F8": { "set": "key_set.local.user.shortcuts", "key": "lock" } } } },
+                "slots": { "F8": { "set": "key_set.local.user.shortcuts", "id": "lock", "type": "action" } } } },
         "stacks": { "base": [ { "layer": "game", "controlled": true } ] },
-        "key_sets": { "key_set.local.user.shortcuts": { "lock": { "title": "Lock", "prevents_default": true } } },
+        "key_sets": { "key_set.local.user.shortcuts": { "lock": { "type": "action", "title": "Lock", "prevents_default": true } } },
         "controller": "controller.local.user.keys"
     }"#;
 
@@ -153,7 +154,7 @@ mod tests {
         let packages = folder.join("packages");
         install(&packages, &folder);
         let keymap = Keymap::default_for(Variant::Ansi);
-        let f8 = keymap.base().iter().position(|a| matches!(a, KeyAction::Key { code, .. } if code == "KC_F8")).unwrap();
+        let f8 = KeyId::parse("F8").unwrap().position(Variant::Ansi).unwrap();
         let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
         let scanner = Arc::new(ScannerOut::default());
         let (widgets, inputs) = std::sync::mpsc::channel();

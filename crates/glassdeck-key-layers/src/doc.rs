@@ -1,13 +1,14 @@
-//! Key layers as library files and as the keyboard gets them: slots by name, keys by set and id.
+//! Key layers as library files and as the keyboard gets them: which action or visual of a key set goes on which key.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use glassdeck_layout::keymap::{KeyAction, Keymap};
+use glassdeck_layout::Variant;
+use glassdeck_layout::key_id::KeyId;
 use serde::{Deserialize, Serialize};
 
-use crate::{KeyId, Layer, LayerId, Library, Options, Placement, SetId, Slot, Stacks};
+use crate::{Layer, LayerId, Library, Options, Placement, SetId, SetKeyId, Slot, Stacks};
 
 pub const LAYER_FORMAT: u32 = 1;
 
@@ -29,7 +30,7 @@ pub struct LayerFile {
     /// Each key set the layer uses, with its set-wide settings
     #[serde(default)]
     pub sets: BTreeMap<String, SetSettings>,
-    /// By slot name: a code such as `KC_F7`, which follows remaps, or a position such as `key:84`
+    /// By the id of the key each goes on, such as `F7`
     #[serde(default)]
     pub slots: BTreeMap<String, PlacedKey>,
 }
@@ -41,13 +42,100 @@ pub struct SetSettings {
     pub options: Options,
 }
 
+/// What a layer puts on a key: something a key set declares.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", try_from = "WrittenKey")]
+pub enum PlacedKey {
+    /// A script draws it, and runs when it's pressed
+    Action { set: String, id: String, options: Options },
+    /// Only changes how the key looks
+    Visual { set: String, id: String },
+}
+
+impl PlacedKey {
+    pub fn set(&self) -> &str {
+        match self {
+            Self::Action { set, .. } | Self::Visual { set, .. } => set,
+        }
+    }
+
+    /// Its id in its key set.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Action { id, .. } | Self::Visual { id, .. } => id,
+        }
+    }
+
+    pub fn key_type(&self) -> KeyType {
+        match self {
+            Self::Action { .. } => KeyType::Action,
+            Self::Visual { .. } => KeyType::Visual,
+        }
+    }
+
+    fn options(&self) -> Options {
+        match self {
+            Self::Action { options, .. } => options.clone(),
+            Self::Visual { .. } => Options::new(),
+        }
+    }
+}
+
+/// A placed key as a file has it, before it's known to make sense.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PlacedKey {
-    pub set: String,
-    pub key: String,
-    #[serde(default)]
-    pub options: Options,
+struct WrittenKey {
+    set: String,
+    id: Option<String>,
+    /// What `id` and `type` were before; read only to say so
+    key: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "type")]
+    key_type: Option<KeyType>,
+    options: Option<Options>,
+}
+
+const TYPES: &str = "\"type\": \"action\" for one a script draws and runs, or \"visual\" for one that only changes the look";
+
+impl TryFrom<WrittenKey> for PlacedKey {
+    type Error = DocError;
+
+    fn try_from(WrittenKey { set, id, key, key_type, options }: WrittenKey) -> Result<Self, DocError> {
+        if key.is_some() {
+            return Err(error(format!("write \"id\" instead of \"key\", and {TYPES}")));
+        }
+        let id = id.ok_or_else(|| error(format!("what a layer takes from {set} needs its \"id\" there")))?;
+        match (key_type, options) {
+            (Some(KeyType::Action), options) => Ok(Self::Action { set, id, options: options.unwrap_or_default() }),
+            (Some(KeyType::Visual), None) => Ok(Self::Visual { set, id }),
+            (Some(KeyType::Visual), Some(_)) => Err(error(format!("{id} is a visual, which has no options: leave them out"))),
+            (None, _) => Err(error(format!("{id} needs a type: write {TYPES}"))),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyType {
+    Action,
+    Visual,
+}
+
+impl KeyType {
+    fn article(self) -> &'static str {
+        match self {
+            Self::Action => "an",
+            Self::Visual => "a",
+        }
+    }
+}
+
+impl fmt::Display for KeyType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Action => "action",
+            Self::Visual => "visual",
+        })
+    }
 }
 
 /// What the keyboard is sent: the layers both stacks use, and the stacks.
@@ -56,7 +144,7 @@ pub struct PlacedKey {
 pub struct KeyLayersDoc {
     pub layers: BTreeMap<String, LayerFile>,
     pub stacks: Stacks,
-    /// The keys each installed key set the layers use declares, by set then key id. Built-in sets aren't listed.
+    /// What each installed key set the layers use declares, by set then id. Built-in sets aren't listed.
     #[serde(default)]
     pub key_sets: BTreeMap<String, DeclaredKeys>,
     /// The controller package that turns the Controlled layers on and off, by qualified id
@@ -66,12 +154,31 @@ pub struct KeyLayersDoc {
 
 pub type DeclaredKeys = BTreeMap<String, DeclaredKey>;
 
-/// What a key set's `script.key` says about one key.
+/// What a key set says about one of its actions or visuals.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeclaredKey {
-    pub title: String,
-    pub prevents_default: bool,
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DeclaredKey {
+    Action { title: String, prevents_default: bool },
+    Visual { title: String },
+}
+
+impl DeclaredKey {
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Action { title, .. } | Self::Visual { title } => title,
+        }
+    }
+
+    pub fn prevents_default(&self) -> bool {
+        matches!(self, Self::Action { prevents_default: true, .. })
+    }
+
+    pub fn key_type(&self) -> KeyType {
+        match self {
+            Self::Action { .. } => KeyType::Action,
+            Self::Visual { .. } => KeyType::Visual,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,39 +196,43 @@ fn error(text: String) -> DocError {
     DocError(text)
 }
 
-/// Where a layer puts a key, before the keyboard's keymap says which slot that is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SlotName {
-    /// The first key whose base keymap action sends this code
-    Code(String),
-    Position(Slot),
+/// The key called `name`, if a layer can put something on it.
+pub fn placeable(name: &str) -> Result<KeyId, DocError> {
+    let unknown = match KeyId::parse(name) {
+        Ok(key) => return why_not_placeable(key).map_or(Ok(key), Err),
+        Err(unknown) => unknown,
+    };
+    let why_not = unknown.instead().iter().find_map(|key| why_not_placeable(*key));
+    Err(match (unknown.instead(), why_not) {
+        (_, None) => error(unknown.to_string()),
+        ([ansi, iso], Some(why)) => error(format!("{name} isn't a key id. It is {ansi} on an ANSI keyboard and {iso} on an ISO one, and {why}")),
+        (_, Some(why)) => error(format!("{name} isn't a key id, and {why}")),
+    })
 }
 
-impl SlotName {
-    pub fn parse(name: &str) -> Result<Self, DocError> {
-        if let Some(position) = name.strip_prefix("key:") {
-            let slot = position.parse().ok().and_then(Slot::new);
-            return slot.map(Self::Position).ok_or_else(|| error(format!("{name} isn't a key position")));
-        }
-        if name.starts_with("KC_") && name.len() > 3 {
-            return Ok(Self::Code(name.to_owned()));
-        }
-        Err(error(format!("{name} is neither a code such as KC_F7 nor a position such as key:84")))
+fn why_not_placeable(key: KeyId) -> Option<DocError> {
+    if !key.is_on_a_board() {
+        return Some(error(format!("{key} can only be sent: the keyboard has no such key to put anything on")));
     }
-
-    pub fn resolve(&self, keymap: &Keymap) -> Option<Slot> {
-        match self {
-            Self::Position(slot) => Some(*slot),
-            Self::Code(code) => keymap
-                .base()
-                .iter()
-                .position(|action| matches!(action, KeyAction::Key { code: c, .. } if c == code))
-                .and_then(Slot::new),
-        }
-    }
+    key.sends().is_none().then(|| error(format!("nothing can be put on {key}, because the keyboard needs it to switch layers")))
 }
 
-/// A doc whose layers, slot names, keys and stack entries check out, before a keymap places it.
+/// What the key set declares under the id `placed` names, if that's of the type it says.
+pub fn declared_as<'a>(placed: &PlacedKey, declared: &'a DeclaredKeys) -> Result<&'a DeclaredKey, DocError> {
+    let (set, id, given) = (placed.set(), placed.id(), placed.key_type());
+    let Some(key) = declared.get(id) else {
+        let ids = declared.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+        let has = if ids.is_empty() { "nothing".to_owned() } else { ids };
+        return Err(error(format!("{set} has no {given} {id}; it has {has}")));
+    };
+    let is = key.key_type();
+    if is != given {
+        return Err(error(format!("{id} in {set} is {} {is}: write \"type\": \"{is}\"{}", is.article(), if is == KeyType::Visual { " and leave out options" } else { "" })));
+    }
+    Ok(key)
+}
+
+/// A doc whose layers, keys and stack entries check out, before a keyboard places it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckedDoc {
     layers: BTreeMap<LayerId, CheckedLayer>,
@@ -132,7 +243,7 @@ pub struct CheckedDoc {
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedLayer {
     name: String,
-    slots: Vec<(SlotName, Placement)>,
+    slots: Vec<(KeyId, Placement)>,
 }
 
 impl KeyLayersDoc {
@@ -154,25 +265,20 @@ impl KeyLayersDoc {
         let sets: BTreeMap<SetId, Arc<Options>> = file.sets.iter().map(|(set, settings)| (SetId(set.clone()), Arc::new(settings.options.clone()))).collect();
         let mut slots = Vec::with_capacity(file.slots.len());
         for (name, placed) in &file.slots {
-            let slot = SlotName::parse(name)?;
-            let set = SetId(placed.set.clone());
+            let key = placeable(name).map_err(|e| error(format!("the layer {id}: {e}")))?;
+            let set = SetId(placed.set().to_owned());
             let Some(set_options) = sets.get(&set).cloned() else {
-                return Err(error(format!("the layer {id} places a key from {} on {name} but doesn't use that key set", placed.set)));
+                return Err(error(format!("the layer {id} puts something from {} on {name} but its sets don't list that key set", placed.set())));
             };
-            let prevents_default = self.declared(&placed.set, &placed.key).ok_or_else(|| error(format!("{} has no key {}", placed.set, placed.key)))?;
-            let placement = Placement { set, key: KeyId(placed.key.clone()), prevents_default, options: Arc::new(placed.options.clone()), set_options };
-            slots.push((slot, placement));
+            let declared = declared_as(placed, &self.key_sets[placed.set()]).map_err(|e| error(format!("the layer {id} on {name}: {e}")))?;
+            let placement = Placement { set, key: SetKeyId(placed.id().to_owned()), prevents_default: declared.prevents_default(), options: Arc::new(placed.options()), set_options };
+            slots.push((key, placement));
         }
         Ok(CheckedLayer { name: file.name.clone(), slots })
     }
-
-    /// Whether `set`'s `key` prevents the default action, if the set has that key.
-    fn declared(&self, set: &str, key: &str) -> Option<bool> {
-        self.key_sets.get(set)?.get(key).map(|declared| declared.prevents_default)
-    }
 }
 
-/// The layers on this keyboard's slots, and the slot names its keymap has no key for.
+/// The layers on this keyboard's slots, and the keys they name that it doesn't have.
 #[derive(Clone, Debug, Default)]
 pub struct Placed {
     pub library: Library,
@@ -192,32 +298,25 @@ impl CheckedDoc {
         sets.chain(self.controller()).collect()
     }
 
-    pub fn place(&self, keymap: &Keymap) -> Placed {
+    pub fn place(&self, variant: Variant) -> Placed {
         let mut unplaced = Vec::new();
         let library = self
             .layers
             .iter()
             .map(|(id, layer)| {
                 let mut slots = BTreeMap::new();
-                for (name, placement) in &layer.slots {
-                    match name.resolve(keymap) {
+                for (key, placement) in &layer.slots {
+                    match key.position(variant).and_then(Slot::new) {
                         Some(slot) => {
                             slots.insert(slot, placement.clone());
                         }
-                        None => unplaced.push(format!("{} in {}", slot_name_text(name), id.0)),
+                        None => unplaced.push(format!("{key} in {}", id.0)),
                     }
                 }
                 (id.clone(), Layer { name: layer.name.clone(), slots })
             })
             .collect();
         Placed { library, stacks: self.stacks.clone(), unplaced }
-    }
-}
-
-fn slot_name_text(name: &SlotName) -> String {
-    match name {
-        SlotName::Code(code) => code.clone(),
-        SlotName::Position(slot) => format!("key:{}", slot.index()),
     }
 }
 
@@ -230,12 +329,12 @@ mod tests {
     const MEDIA: &str = "key_set.local.user.media";
     const SHORTCUTS: &str = "key_set.local.user.shortcuts";
 
-    /// `json` with the Media set's `prev` and the Shortcuts set's `blank` installed.
+    /// `json` with the Media set's `prev` and the Shortcuts set's `blank` and its visual `logo` installed.
     fn doc(json: &str) -> KeyLayersDoc {
         let mut doc: KeyLayersDoc = serde_json::from_str(json).unwrap();
-        let key = |prevents_default| DeclaredKey { title: String::new(), prevents_default };
-        doc.key_sets.insert(MEDIA.into(), [("prev".into(), key(true))].into());
-        doc.key_sets.insert(SHORTCUTS.into(), [("blank".into(), key(true))].into());
+        let action = || DeclaredKey::Action { title: String::new(), prevents_default: true };
+        doc.key_sets.insert(MEDIA.into(), [("prev".into(), action())].into());
+        doc.key_sets.insert(SHORTCUTS.into(), [("blank".into(), action()), ("logo".into(), DeclaredKey::Visual { title: String::new() })].into());
         doc
     }
 
@@ -244,58 +343,115 @@ mod tests {
             "music": { "format": 1, "name": "Music",
                 "sets": { "key_set.local.user.media": {}, "key_set.local.user.shortcuts": {} },
                 "slots": {
-                    "KC_F7": { "set": "key_set.local.user.media", "key": "prev" },
-                    "key:20": { "set": "key_set.local.user.shortcuts", "key": "blank", "options": { "label": "Hi" } } } } },
+                    "F7": { "set": "key_set.local.user.media", "id": "prev", "type": "action" },
+                    "F8": { "set": "key_set.local.user.shortcuts", "id": "logo", "type": "visual" },
+                    "Backslash": { "set": "key_set.local.user.shortcuts", "id": "blank", "type": "action", "options": { "label": "Hi" } } } } },
         "stacks": { "base": [ { "layer": "music", "priority": "high", "controlled": true } ], "fn": [ { "layer": "music" } ] }
     }"#;
 
-    #[test]
-    fn a_doc_checks_and_places_by_code_and_position() {
-        let keymap = Keymap::default_for(Variant::Ansi);
-        let placed = doc(MUSIC).check().unwrap().place(&keymap);
-        let f7 = SlotName::Code("KC_F7".into()).resolve(&keymap).unwrap();
-        let music = &placed.library[&LayerId("music".into())];
-        assert_eq!(music.name, "Music");
-        assert_eq!(music.slots[&f7].key, KeyId("prev".into()));
-        assert!(music.slots[&f7].prevents_default);
-        let blank = &music.slots[&Slot::new(20).unwrap()];
-        assert!(blank.prevents_default);
-        assert_eq!(blank.options["label"], "Hi");
-        assert_eq!(placed.stacks.base, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::High, controlled: true }]);
-        assert_eq!(placed.stacks.fn_, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::Normal, controlled: false }]);
-        assert!(placed.unplaced.is_empty());
+    fn slot(key: &str, variant: Variant) -> Slot {
+        Slot::new(KeyId::parse(key).unwrap().position(variant).unwrap()).unwrap()
     }
 
     #[test]
-    fn a_code_no_key_sends_is_left_unplaced() {
-        let json = MUSIC.replace("KC_F7", "KC_F24");
-        let placed = doc(&json).check().unwrap().place(&Keymap::default_for(Variant::Ansi));
-        assert_eq!(placed.unplaced, ["KC_F24 in music"]);
-        assert_eq!(placed.library[&LayerId("music".into())].slots.len(), 1);
+    fn an_action_goes_on_the_key_its_id_names_on_either_board() {
+        for (variant, backslash) in [(Variant::Ansi, 44), (Variant::Iso, 58)] {
+            let placed = doc(MUSIC).check().unwrap().place(variant);
+            let music = &placed.library[&LayerId("music".into())];
+            assert_eq!(music.name, "Music");
+            assert_eq!(music.slots.len(), 3);
+            let prev = &music.slots[&slot("F7", variant)];
+            assert_eq!((&prev.key, prev.prevents_default), (&SetKeyId("prev".into()), true));
+            let blank = &music.slots[&Slot::new(backslash).unwrap()];
+            assert_eq!((&blank.key, &blank.options["label"]), (&SetKeyId("blank".into()), &"Hi".into()));
+            assert_eq!(placed.stacks.base, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::High, controlled: true }]);
+            assert_eq!(placed.stacks.fn_, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::Normal, controlled: false }]);
+            assert!(placed.unplaced.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_visual_changes_the_keys_look_and_the_key_still_types() {
+        let placed = doc(MUSIC).check().unwrap().place(Variant::Ansi);
+        let music = &placed.library[&LayerId("music".into())];
+        let f8 = slot("F8", Variant::Ansi);
+        let keymap = glassdeck_layout::keymap::Keymap::default_for(Variant::Ansi);
+        let shown = crate::shown(&[music], &keymap, crate::FwLayer::Base, f8, false);
+        assert!(matches!(shown, crate::Shown::Placed(p) if p.key.0 == "logo"));
+        let mask = crate::mask(&[music], &BTreeSet::new());
+        assert!(!mask.contains(f8) && mask.contains(slot("F7", Variant::Ansi)));
+    }
+
+    #[test]
+    fn a_key_the_board_lacks_is_left_unplaced() {
+        let checked = doc(&MUSIC.replace("\"F7\"", "\"Insert\"")).check().unwrap();
+        assert!(checked.place(Variant::Ansi).unplaced.is_empty());
+        let iso = checked.place(Variant::Iso);
+        assert_eq!(iso.unplaced, ["Insert in music"]);
+        assert_eq!(iso.library[&LayerId("music".into())].slots.len(), 2);
     }
 
     #[test]
     fn bad_docs_are_refused_with_the_reason() {
-        let refused = |json: String| doc(&json).check().unwrap_err().0;
-        assert!(refused(MUSIC.replace("\"layer\": \"music\", \"priority\"", "\"layer\": \"gone\", \"priority\"")).contains("gone"));
-        assert!(refused(MUSIC.replace("\"key\": \"prev\"", "\"key\": \"rewind\"")).contains("no key rewind"));
-        assert!(refused(MUSIC.replace("\"key_set.local.user.media\": {}, ", "")).contains("doesn't use that key set"));
-        assert!(refused(MUSIC.replace("key:20", "key:96")).contains("isn't a key position"));
-        assert!(refused(MUSIC.replace("KC_F7", "F7")).contains("neither a code"));
-        assert!(refused(MUSIC.replace("\"format\": 1", "\"format\": 2")).contains("format 2"));
-        assert!(refused(MUSIC.replace(MEDIA, "key_set.local.user.spotify")).contains("isn't installed"));
+        let refused = |from: &str, to: &str| {
+            let json = MUSIC.replace(from, to);
+            assert_ne!(json, MUSIC);
+            doc(&json).check().unwrap_err().0
+        };
+        assert!(refused("\"layer\": \"music\", \"priority\"", "\"layer\": \"gone\", \"priority\"").contains("gone"));
+        assert!(refused("\"id\": \"prev\"", "\"id\": \"rewind\"").contains("no action rewind; it has prev"));
+        assert!(refused("\"key_set.local.user.media\": {}, ", "").contains("don't list that key set"));
+        assert!(refused("\"format\": 1", "\"format\": 2").contains("format 2"));
+        assert!(refused(MEDIA, "key_set.local.user.spotify").contains("isn't installed"));
     }
 
     #[test]
-    fn a_plugin_key_is_checked_against_what_its_set_declares() {
-        let spotify = "key_set.local.user.spotify";
-        let mut doc = doc(&MUSIC.replace(MEDIA, spotify).replace("\"key\": \"prev\"", "\"key\": \"play_pause\""));
-        let play_pause = DeclaredKey { title: "Play/Pause".into(), prevents_default: true };
-        doc.key_sets.insert(spotify.into(), [("play_pause".into(), play_pause)].into());
-        let placed = doc.check().unwrap().place(&Keymap::default_for(Variant::Ansi));
-        assert!(placed.library[&LayerId("music".into())].slots.values().any(|p| p.set.0 == spotify && p.prevents_default));
-        doc.key_sets.get_mut(spotify).unwrap().clear();
-        assert!(doc.check().unwrap_err().0.contains("has no key play_pause"));
+    fn an_old_name_or_the_wrong_type_is_refused_with_what_to_write() {
+        let refused = |from: &str, to: &str| {
+            let json = MUSIC.replace(from, to);
+            assert_ne!(json, MUSIC);
+            match serde_json::from_str::<KeyLayersDoc>(&json) {
+                Err(e) => e.to_string(),
+                Ok(_) => doc(&json).check().unwrap_err().0,
+            }
+        };
+        assert!(refused("\"F7\"", "\"KC_F7\"").contains("KC_F7 isn't a key id: write F7"));
+        assert!(refused("\"F7\"", "\"key:7\"").contains("write F7"));
+        assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"key\": \"prev\"").contains("write \"id\" instead of \"key\", and \"type\""));
+        assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"id\": \"prev\"").contains("prev needs a type: write \"type\": \"action\""));
+        assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"id\": \"prev\", \"type\": \"visual\"").contains("is an action: write \"type\": \"action\""));
+        assert!(refused("\"id\": \"logo\", \"type\": \"visual\"", "\"id\": \"logo\", \"type\": \"action\"").contains("is a visual: write \"type\": \"visual\" and leave out options"));
+        assert!(refused("\"id\": \"logo\", \"type\": \"visual\"", "\"id\": \"logo\", \"type\": \"visual\", \"options\": {}").contains("has no options"));
+        for only_sent in ["F13", "KC_F13", "KC_MEDIA_PLAY_PAUSE"] {
+            let said = refused("\"F7\"", &format!("\"{only_sent}\""));
+            assert!(said.contains("can only be sent") && !said.contains("write"), "{said}");
+        }
+        assert!(refused("\"F7\"", "\"LeftFn\"").contains("nothing can be put on LeftFn"));
+        assert!(refused("\"F7\"", "\"key:80\"").contains("It is RightFn on an ANSI keyboard and Space on an ISO one, and nothing can be put on RightFn"));
+    }
+
+    #[test]
+    fn what_an_error_says_to_write_is_a_key_a_layer_takes_on_the_same_board() {
+        let other_names = KeyId::all().map(|id| id.as_str().to_lowercase()).chain(["KC_F7", "KC_F13", "KC_MEDIA_PLAY_PAUSE"].map(str::to_owned));
+        for name in other_names.chain((0..90).map(|position| format!("key:{position}"))) {
+            let Err(said) = placeable(&name) else { continue };
+            let Some((_, advice)) = said.0.split_once(": write ") else { continue };
+            let ids: Vec<&str> = advice.trim_end_matches(" on an ISO keyboard").split(", or ").collect();
+            assert!(ids.iter().all(|id| placeable(id).is_ok()), "{name}: {said}");
+            if let Some(position) = name.strip_prefix("key:") {
+                let at = |variant| KeyId::at(position.parse().unwrap(), variant).map(|key| key.to_string());
+                let boards = [Variant::Ansi, Variant::Iso].map(at);
+                assert!(boards.iter().flatten().all(|id| ids.contains(&id.as_str())), "{name} is {boards:?}, but it says: {said}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_placed_key_is_written_as_it_is_read() {
+        for json in [r#"{"type":"action","set":"s","id":"a","options":{"n":1}}"#, r#"{"type":"visual","set":"s","id":"v"}"#] {
+            let placed: PlacedKey = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&placed).unwrap(), json);
+        }
     }
 
     #[test]

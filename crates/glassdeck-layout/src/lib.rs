@@ -3,6 +3,7 @@
 //! Geometry adapted from Keyglass (github.com/keyglass-dev/keyglass, keyboard/display/src/layout.rs),
 //! Copyright (c) 2026 The OpenFlux Contributors, MIT OR Apache-2.0: see LICENSE.keyglass.
 
+pub mod key_id;
 pub mod keymap;
 pub mod usage;
 

@@ -36,6 +36,20 @@ test("a library that can't be listed says so once, and nothing reads as missing"
   await expect(page.getByText("Missing effect")).toHaveCount(0);
 });
 
+test("the Overview says why a layer cannot be opened and offers Apply", async ({ page }) => {
+  await page.goto("/");
+  const apply = page.getByRole("button", { name: /keyboard up to date|apply to keyboard/i });
+  await expect(apply).toHaveText("Keyboard up to date");
+  await page.evaluate(() => window.glassdeckMock?.breakLayer("music"));
+  await page.getByRole("link", { name: "Widgets", exact: true }).click();
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: 'music can\'t be opened. It has a mistake: on line 5: write "id" instead of "key"' })).toBeVisible();
+  await expect(apply).toHaveText("Apply to keyboard");
+  await expect(apply).toBeEnabled();
+  await page.getByRole("link", { name: "Key layers" }).click();
+  await expect(page.getByText("Can't be opened", { exact: true })).toBeVisible();
+});
+
 test("widget previews that can't start say so", async ({ page }) => {
   await failing(page, { preview_widget_layer: { kind: "io" } });
   await page.goto("/");

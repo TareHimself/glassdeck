@@ -196,8 +196,8 @@ const KEYS = ansiKeys();
 const WIDGET_AREA_GAP_ABOVE_KEYS = 80;
 
 /** As glassdeck-layout gives it: the widget area spans the panel from its top to Keyglass's divide above the keys. */
-/** Each key's slot name, as `key_layers::slot_names` gives them for the default keymap: the Fn keys have none. */
-const SLOTS: (string | null)[] = ["KC_ESCAPE", "KC_F1", "KC_F2", "KC_F3", "KC_F4", "KC_F5", "KC_F6", "KC_F7", "KC_F8", "KC_F9", "KC_F10", "KC_F11", "KC_F12", "KC_PRINT_SCREEN", "KC_INSERT", "KC_DELETE", "KC_GRAVE", "KC_1", "KC_2", "KC_3", "KC_4", "KC_5", "KC_6", "KC_7", "KC_8", "KC_9", "KC_0", "KC_MINUS", "KC_EQUAL", "KC_BACKSPACE", "KC_HOME", "KC_TAB", "KC_Q", "KC_W", "KC_E", "KC_R", "KC_T", "KC_Y", "KC_U", "KC_I", "KC_O", "KC_P", "KC_LEFT_BRACKET", "KC_RIGHT_BRACKET", "KC_BACKSLASH", "KC_END", "KC_CAPS_LOCK", "KC_A", "KC_S", "KC_D", "KC_F", "KC_G", "KC_H", "KC_J", "KC_K", "KC_L", "KC_SEMICOLON", "KC_QUOTE", "KC_ENTER", "KC_PAGE_UP", "KC_LEFT_SHIFT", "KC_Z", "KC_X", "KC_C", "KC_V", "KC_B", "KC_N", "KC_M", "KC_COMMA", "KC_DOT", "KC_SLASH", "KC_RIGHT_SHIFT", "KC_UP", "KC_PAGE_DOWN", "KC_LEFT_CTRL", null, "KC_LEFT_GUI", "KC_LEFT_ALT", "KC_SPACE", "KC_RIGHT_ALT", null, "KC_RIGHT_CTRL", "KC_LEFT", "KC_DOWN", "KC_RIGHT"];
+/** Each key's id in a layer file, as `key_layers::placeable_ids` gives them: the Fn keys have none. */
+const SLOTS: (string | null)[] = ["Escape", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "PrintScreen", "Insert", "Delete", "Grave", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal", "Backspace", "Home", "Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "LeftBracket", "RightBracket", "Backslash", "End", "CapsLock", "A", "S", "D", "F", "G", "H", "J", "K", "L", "Semicolon", "Quote", "Enter", "PageUp", "LeftShift", "Z", "X", "C", "V", "B", "N", "M", "Comma", "Dot", "Slash", "RightShift", "Up", "PageDown", "LeftCtrl", null, "LeftWin", "LeftAlt", "Space", "RightAlt", null, "RightCtrl", "Left", "Down", "Right"];
 
 export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, slots: SLOTS, widget_area: { x: 0, y: 0, w: 1920, h: (KEYS[0]?.y ?? 0) - WIDGET_AREA_GAP_ABOVE_KEYS } };
 
@@ -217,16 +217,16 @@ export const KEY_SETS: KeySetSummary[] = [
 const MEDIA = "key_set.local.user.media";
 const SHORTCUTS = "key_set.local.user.shortcuts";
 
-const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });
+const placed = (set: string, id: string, options: Record<string, Value> = {}): Placed => ({ type: "action", set, id, options });
 
 /** A layer as its file has it; the backend works out its hash. */
 export type StoredLayer = Omit<LayerItem, "content_hash">;
 
 export const LAYERS: StoredLayer[] = [
-  { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { KC_F5: placed(MEDIA, "prev"), KC_F6: placed(MEDIA, "play"), KC_F7: placed(SHORTCUTS, "lock"), KC_F11: placed(MEDIA, "vol_down"), KC_F12: placed(MEDIA, "vol_up") } } },
-  { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { KC_F7: placed("key_set.local.user.spotify", "prev"), KC_F8: placed("key_set.local.user.spotify", "play"), KC_F9: placed("key_set.local.user.spotify", "next") } } },
-  { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": { accent: "#6aa8ffff" } }, slots: { KC_F1: placed("key_set.local.user.obs", "record"), KC_F2: placed("key_set.local.user.obs", "scene", { number: 1 }), KC_F3: placed("key_set.local.user.obs", "scene", { number: 2, picture: false }), KC_F4: placed("key_set.local.user.obs", "replay") } } },
-  { id: "fn-tools", layer: { name: "Fn tools", sets: { [SHORTCUTS]: {} }, slots: { KC_F1: placed(SHORTCUTS, "dim"), KC_F2: placed(SHORTCUTS, "bright"), KC_DELETE: placed(SHORTCUTS, "sleep") } } },
+  { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { F5: placed(MEDIA, "prev"), F6: placed(MEDIA, "play"), F7: placed(SHORTCUTS, "lock"), F11: placed(MEDIA, "vol_down"), F12: placed(MEDIA, "vol_up") } } },
+  { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { F7: placed("key_set.local.user.spotify", "prev"), F8: placed("key_set.local.user.spotify", "play"), F9: placed("key_set.local.user.spotify", "next") } } },
+  { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": { accent: "#6aa8ffff" } }, slots: { F1: placed("key_set.local.user.obs", "record"), F2: placed("key_set.local.user.obs", "scene", { number: 1 }), F3: placed("key_set.local.user.obs", "scene", { number: 2, picture: false }), F4: { type: "visual", set: "key_set.local.user.obs", id: "replay" } } } },
+  { id: "fn-tools", layer: { name: "Fn tools", sets: { [SHORTCUTS]: {} }, slots: { F1: placed(SHORTCUTS, "dim"), F2: placed(SHORTCUTS, "bright"), Delete: placed(SHORTCUTS, "sleep") } } },
 ];
 
 export const KEY_SET_FILES: SourceFile[] = [

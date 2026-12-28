@@ -136,9 +136,9 @@ impl LayeredKeys {
         let doc = KeyLayersDoc { layers: layers.files.clone(), stacks: layers.stacks.clone(), key_sets, controller: None };
         let checked = doc.check().map_err(|e| anyhow!("there is no picture, because {e}\nRun `check` on the layer to find every mistake"))?;
         let labels = labels();
-        let layers = checked.place(&labels.keymap);
+        let layers = checked.place(LAYOUT);
         if !layers.unplaced.is_empty() {
-            studio.notes.push(format!("the default keymap has no key for {}, so nothing shows there", layers.unplaced.join(", ")));
+            studio.notes.push(format!("the keyboard in the picture is ANSI and has no {}, so nothing shows there", layers.unplaced.join(", ")));
         }
         let mut keys = Self { labels, layers, held: Held::default(), view: Vec::new(), installed: sets, running: BTreeMap::new(), log: studio.log.clone(), pressed: BTreeMap::new() };
         keys.show()?;

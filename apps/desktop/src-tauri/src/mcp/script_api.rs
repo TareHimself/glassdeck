@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
+use glassdeck_layout::key_id::KeyId;
 use glassdeck_mcp::{ApiKind, ApiTypes, ExampleFile, ScriptTypeFiles, TypeFile};
 use glassdeck_package::{QualifiedId, ScriptFile, is_blank_script};
 use glassdeck_slang::pack::API_FILES;
@@ -23,7 +24,7 @@ pub fn api_types(kind: ApiKind, scratch: &Path) -> Result<ApiTypes> {
             [] => (Vec::new(), Vec::new()),
             scripts => type_files(&package.place_in(project), scripts)?,
         };
-        Ok(ApiTypes { about: about(kind).to_owned(), scripts, types: types.into_iter().chain(shader_api(kind)).collect(), example: example_files(project)? })
+        Ok(ApiTypes { about: about(kind), scripts, types: types.into_iter().chain(shader_api(kind)).collect(), example: example_files(project)? })
     })
 }
 
@@ -37,9 +38,9 @@ fn write_example(kind: ApiKind, project: &Path, scratch: &Path) -> Result<ItemId
     Ok(set)
 }
 
-fn example_layer(set: &str, key: &str) -> Layer {
-    let placed = Placed { set: set.to_owned(), key: key.to_owned(), options: serde_json::Map::new() };
-    Layer { name: TITLE.to_owned(), sets: [(set.to_owned(), serde_json::Map::new())].into(), slots: [("KC_F7".to_owned(), placed)].into() }
+fn example_layer(set: &str, action: &str) -> Layer {
+    let placed = Placed::Action { set: set.to_owned(), id: action.to_owned(), options: serde_json::Map::new() };
+    Layer { name: TITLE.to_owned(), sets: [(set.to_owned(), serde_json::Map::new())].into(), slots: [("F7".to_owned(), placed)].into() }
 }
 
 /// Blank scripts mean the same as none, so they are left out.
@@ -86,8 +87,8 @@ fn shader_api(kind: ApiKind) -> Option<TypeFile> {
     shader.then(|| API_FILES[0]).map(|(name, text)| TypeFile { name: name.to_owned(), text: text.to_owned() })
 }
 
-fn about(kind: ApiKind) -> &'static str {
-    match kind {
+fn about(kind: ApiKind) -> String {
+    let about = match kind {
         ApiKind::Widget => {
             "A widget draws on the keyboard's screen. keyboard.luau is needed and runs on the keyboard. The rest are optional: config.luau declares options, \
              host.luau runs on the PC and can use the network and system, and bridge.luau types the messages between keyboard.luau and host.luau."
@@ -104,10 +105,16 @@ fn about(kind: ApiKind) -> &'static str {
         }
         ApiKind::Layer => {
             "A layer puts keys from key sets on keyboard keys. It is one file, layers/<id>.layer.json, whose id has only lowercase letters, digits and dashes. \
-             `sets` lists every key set the layer uses, with that set's options. `slots` says which key goes where: by a key code such as KC_F7, or by position, such as key:84, \
-             for a key with no code of its own. Each has `set`, `key`, and that key's `options`."
+             `sets` lists every key set the layer uses, with that set's options. `slots` says what goes on which key, by the key's id. Each has a `set`, an `id` from that set, \
+             and a `type`. An `action` is one that config.luau declares: a script draws it and runs when it's pressed, and it can have `options`. A `visual` is one of the \
+             `designed` ones in the set's manifest.json: it only changes how the key looks, the key still types as usual, and it has no `options`."
         }
-    }
+    };
+    if kind == ApiKind::Layer { format!("{about} The key ids: {}.", placeable_ids().join(", ")) } else { about.to_owned() }
+}
+
+fn placeable_ids() -> Vec<&'static str> {
+    KeyId::all().filter(|key| key.is_on_a_board() && key.sends().is_some()).map(KeyId::as_str).collect()
 }
 
 #[cfg(test)]

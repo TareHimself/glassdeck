@@ -10,13 +10,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::anyhow;
 use base64::Engine;
 
-use glassdeck_key_layers::doc::{layer_file_name, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
-use glassdeck_layout::keymap::{KeyAction, Keymap};
-use glassdeck_package::{json_hash, new_manifest, write_details, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
+use glassdeck_key_layers::doc::{layer_file_name, placeable, DeclaredKeys, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
+use glassdeck_layout::Variant;
+use glassdeck_layout::key_id::KeyId;
+use glassdeck_package::{json_hash, new_manifest, write_details, Deck, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
 
+use crate::check::problem::json_message;
 use crate::logged::logged;
 use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
 use crate::revision::{self, Saved};
@@ -29,15 +31,35 @@ pub struct Layer {
     pub name: String,
     /// Each key set the layer uses, with its settings in this layer
     pub sets: BTreeMap<String, Map<String, Json>>,
-    /// By slot name, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them
+    /// By the id of the key each goes on, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them
     pub slots: BTreeMap<String, Placed>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
-pub struct Placed {
-    pub set: String,
-    pub key: String,
-    pub options: Map<String, Json>,
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Placed {
+    /// One of the set's scripted keys
+    Action { set: String, id: String, options: Map<String, Json> },
+    /// One of its designed keys
+    Visual { set: String, id: String },
+}
+
+impl From<PlacedKey> for Placed {
+    fn from(key: PlacedKey) -> Self {
+        match key {
+            PlacedKey::Action { set, id, options } => Self::Action { set, id, options },
+            PlacedKey::Visual { set, id } => Self::Visual { set, id },
+        }
+    }
+}
+
+impl From<Placed> for PlacedKey {
+    fn from(placed: Placed) -> Self {
+        match placed {
+            Placed::Action { set, id, options } => Self::Action { set, id, options },
+            Placed::Visual { set, id } => Self::Visual { set, id },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -59,7 +81,7 @@ impl From<LayerFile> for Layer {
         Self {
             name: file.name,
             sets: file.sets.into_iter().map(|(id, settings)| (id, settings.options)).collect(),
-            slots: file.slots.into_iter().map(|(slot, p)| (slot, Placed { set: p.set, key: p.key, options: p.options })).collect(),
+            slots: file.slots.into_iter().map(|(key, placed)| (key, placed.into())).collect(),
         }
     }
 }
@@ -70,7 +92,7 @@ impl From<Layer> for LayerFile {
             format: LAYER_FORMAT,
             name: layer.name.trim().to_owned(),
             sets: layer.sets.into_iter().map(|(id, options)| (id, SetSettings { options })).collect(),
-            slots: layer.slots.into_iter().map(|(slot, p)| (slot, PlacedKey { set: p.set, key: p.key, options: p.options })).collect(),
+            slots: layer.slots.into_iter().map(|(key, placed)| (key, placed.into())).collect(),
         }
     }
 }
@@ -95,15 +117,12 @@ pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
     for entry in entries {
         let path = entry.map_err(io(format!("reading {}", folder.display())))?.path();
         let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(LAYER_EXTENSION)).map(str::to_owned) else { continue };
-        match read_layer_file(&path) {
+        match usable_layer(&path) {
             Ok(file) => {
                 let content_hash = json_hash(&file).map_err(failed("working out a layer's content hash"))?;
                 layers.push(LayerItem { id, layer: file.into(), content_hash });
             }
-            Err(e) => {
-                let why = logged(&format!("reading {}", path.display()), &e, Unopenable::FilesUnreadable);
-                unreadable.push(UnreadablePackage { id, why });
-            },
+            Err(why) => unreadable.push(UnreadablePackage { id, why }),
         }
     }
     layers.sort_by(|a, b| (a.layer.name.to_lowercase(), &a.id).cmp(&(b.layer.name.to_lowercase(), &b.id)));
@@ -113,6 +132,23 @@ pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
 
 pub(crate) fn read_layer_file(path: &Path) -> anyhow::Result<LayerFile> {
     Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+}
+
+/// The layer at `path`, or why Glassdeck can't use it.
+pub(crate) fn usable_layer(path: &Path) -> Result<LayerFile, Unopenable> {
+    let doing = format!("reading {}", path.display());
+    let file = read_layer_file(path).map_err(|e| {
+        let why = e.downcast_ref().map_or(Unopenable::FilesUnreadable, |json| Unopenable::LayerMistake { reason: json_mistake(json) });
+        logged(&doing, &e, why)
+    })?;
+    match file.slots.keys().find_map(|key| placeable(key).err()) {
+        Some(e) => Err(logged(&doing, &anyhow!("{e}"), Unopenable::LayerMistake { reason: e.to_string() })),
+        None => Ok(file),
+    }
+}
+
+fn json_mistake(error: &serde_json::Error) -> String {
+    format!("on line {}: {}", error.line(), json_message(error))
 }
 
 /// Saves `layer` as a new one named for it. Returns its id.
@@ -267,15 +303,24 @@ pub(crate) fn declared(folder: &Path, id: &QualifiedId, scratch: &Path) -> anyho
     in_own_folder(scratch, |own| declared_in(folder, id, own))
 }
 
+/// The same as a layer's checks need them.
+pub(crate) fn declared_keys(folder: &Path, id: &QualifiedId, scratch: &Path) -> anyhow::Result<DeclaredKeys> {
+    in_own_folder(scratch, |own| glassdeck_widget::key_set::declare(&packed(folder, id, own)?))
+}
+
+fn packed(folder: &Path, id: &QualifiedId, own: &Path) -> anyhow::Result<Rc<Deck>> {
+    Ok(Rc::new(glassdeck_package::pack_folder(folder, &own.join(Deck::file_name(id)))?))
+}
+
 fn declared_in(folder: &Path, id: &QualifiedId, own: &Path) -> anyhow::Result<Vec<SetKey>> {
-    let deck = Rc::new(glassdeck_package::pack_folder(folder, &own.join(glassdeck_package::Deck::file_name(id)))?);
-    let declared = glassdeck_widget::key_set::declare(&deck);
+    let deck = packed(folder, id, own)?;
+    let keys = glassdeck_widget::key_set::declare(&deck)?;
     let designed = match &deck.manifest().kind {
         Kind::KeySet(details) => details.designed.clone(),
         _ => Vec::new(),
     };
     let design_of = |id: &str| designed.iter().find(|d| d.id == id).map(|d| KeyDesign { look: d.look.clone(), tint: d.tint.clone() });
-    Ok(declared?.into_iter().map(|(id, key)| SetKey { design: design_of(&id), id, title: key.title, prevents_default: key.prevents_default }).collect())
+    Ok(keys.into_iter().map(|(id, key)| SetKey { design: design_of(&id), id, title: key.title().to_owned(), prevents_default: key.prevents_default() }).collect())
 }
 
 /// The scripts a key set's editor shows: `config.luau` declares the keys, and `keyboard.luau` runs them.
@@ -429,18 +474,10 @@ fn starting_script(title: &str) -> String {
     )
 }
 
-/// What each key on the panel is called in a layer file, or None for a key that switches layers and
-/// can't take a placement. A key sending a code the keymap has only once is named by its code.
-pub fn slot_names(keymap: &Keymap) -> Vec<Option<String>> {
-    let base = keymap.base();
-    base.iter()
-        .enumerate()
-        .map(|(i, action)| match action {
-            KeyAction::Layer { .. } => None,
-            KeyAction::Key { code, .. } if base.iter().position(|a| matches!(a, KeyAction::Key { code: c, .. } if c == code)) == Some(i) => Some(code.clone()),
-            _ => Some(format!("key:{i}")),
-        })
-        .collect()
+/// The id a layer file has for each key on the panel, or None for an Fn key, which nothing can be put on.
+pub fn placeable_ids(variant: Variant) -> Vec<Option<&'static str>> {
+    let id = |key: KeyId| key.sends().map(|_| key.as_str());
+    (0..).map_while(|position| KeyId::at(position, variant)).map(id).collect()
 }
 
 #[cfg(test)]
@@ -458,9 +495,37 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_with_an_old_name_says_what_to_write_in_the_list_and_when_applied() {
+        let root = scratch("old-layer");
+        fs::create_dir_all(layers_folder(&root)).unwrap();
+        let path = layers_folder(&root).join("music.layer.json");
+        let on = |key: &str, field: &str| format!(r#"{{ "format": 1, "name": "Music", "sets": {{ "s": {{}} }}, "slots": {{ "{key}": {{ "set": "s", {field} }} }} }}"#);
+        let action = r#""id": "play", "type": "action""#;
+        for (text, says) in [
+            (on("F7", r#""key": "play""#), "write \"id\" instead of \"key\""),
+            (on("KC_F7", action), "KC_F7 isn't a key id: write F7"),
+            (on("KC_F13", action), "F13 can only be sent"),
+        ] {
+            fs::write(&path, &text).unwrap();
+            let listed = list_layers(&root).unwrap();
+            assert!(listed.layers.is_empty());
+            let Unopenable::LayerMistake { reason } = &listed.unreadable[0].why else { panic!("{:?}", listed.unreadable) };
+            assert!(reason.contains(says), "{reason}");
+            let applied = library::layer_key_sets(&library::layer_files(&root, &["music".to_owned()]).unwrap()).unwrap_err();
+            assert_eq!(applied, LibraryError::Unreadable { id: "music".into(), why: Unopenable::LayerMistake { reason: reason.clone() } });
+        }
+        fs::write(&path, on("F7", action)).unwrap();
+        assert_eq!(list_layers(&root).unwrap().layers.len(), 1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn layers_save_under_a_free_id_and_list_back() {
         let root = scratch("layers");
-        let layer = Layer { name: "Music keys".into(), sets: BTreeMap::from([("key_set.local.user.media".into(), Map::new())]), slots: BTreeMap::from([("KC_F8".into(), Placed { set: "key_set.local.user.media".into(), key: "play".into(), options: Map::new() })]) };
+        let layer = Layer { name: "Music keys".into(), sets: BTreeMap::from([("key_set.local.user.media".into(), Map::new())]), slots: BTreeMap::from([
+            ("F8".into(), Placed::Action { set: "key_set.local.user.media".into(), id: "play".into(), options: Map::new() }),
+            ("F9".into(), Placed::Visual { set: "key_set.local.user.media".into(), id: "logo".into() }),
+        ]) };
         assert_eq!(create_layer(&root, layer.clone()).unwrap(), "music-keys");
         assert_eq!(create_layer(&root, layer.clone()).unwrap(), "music-keys-2");
         let listed = list_layers(&root).unwrap();
@@ -680,15 +745,10 @@ mod tests {
     }
 
     #[test]
-    fn slots_are_named_by_code_and_fn_takes_none() {
-        let keymap = Keymap::default_for(glassdeck_layout::Variant::Ansi);
-        let names = slot_names(&keymap);
-        assert_eq!(names[1].as_deref(), Some("KC_F1"));
-        assert!(names.iter().any(Option::is_none), "the Fn keys switch layers");
-        for (i, name) in names.iter().enumerate() {
-            if let Some(name) = name {
-                assert_eq!(glassdeck_key_layers::doc::SlotName::parse(name).unwrap().resolve(&keymap).map(|s| s.index()), Some(i), "{name}");
-            }
-        }
+    fn every_key_but_fn_can_be_placed_on_by_its_id() {
+        let ids = placeable_ids(Variant::Ansi);
+        assert_eq!((ids.len(), ids[1], ids[14]), (85, Some("F1"), Some("Insert")));
+        assert_eq!(ids.iter().enumerate().filter(|(_, id)| id.is_none()).map(|(i, _)| i).collect::<Vec<_>>(), [75, 80]);
+        assert!(ids.iter().flatten().all(|id| glassdeck_key_layers::doc::placeable(id).is_ok()));
     }
 }

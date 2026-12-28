@@ -20,7 +20,7 @@ const layer = (id: string, name: string, sets: string[], slots: Record<number, [
   layer: {
     name,
     sets: Object.fromEntries(sets.map((s) => [ids(s), {}])),
-    slots: Object.fromEntries(Object.entries(slots).map(([key, [of, id]]) => [PANEL_LAYOUT.slots[Number(key)], { set: ids(of), key: id, options: {} }])),
+    slots: Object.fromEntries(Object.entries(slots).map(([key, [of, id]]) => [PANEL_LAYOUT.slots[Number(key)], { type: "action", set: ids(of), id, options: {} }])),
   },
 });
 
@@ -64,7 +64,7 @@ const STACK: NonNullable<NonNullable<Theme["stacks"]>["base"]> = [
   { layer: "desk", priority: "normal", controlled: false },
 ];
 
-const BOARD_LABELS: Record<string, string> = { KC_DELETE: "Del", KC_END: "PgUp", KC_PAGE_UP: "PgDn", KC_PAGE_DOWN: "End", KC_SPACE: "" };
+const BOARD_LABELS: Record<string, string> = { Delete: "Del", End: "PgUp", PageUp: "PgDn", PageDown: "End", Space: "" };
 
 /** What the boards show, so a difference from one is never only its sample data. */
 export const BOARD_LIBRARY: MockLibrary = {

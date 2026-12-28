@@ -39,7 +39,7 @@ function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: Panel
           placed={(i) => {
             const slot = layout.slots[i];
             const placed = slot ? layer.slots[slot] : undefined;
-            return slot && placed ? { face: placedFace(0, slot), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : null;
+            return slot && placed ? { face: placedFace(0, slot), title: keyOf(sets, placed.set, placed.id)?.key.title ?? placed.id } : null;
           }}
         />
       )}

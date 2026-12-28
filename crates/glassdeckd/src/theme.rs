@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
-use glassdeck_api::{THEME_FORMAT_VERSION, Theme, ThemeStacks};
+use glassdeck_api::{StackEntry, THEME_FORMAT_VERSION, Theme, ThemeStacks};
 use glassdeck_key_layers::Stacks;
 use glassdeck_key_layers::doc::{DeclaredKeys, KeyLayersDoc, LayerFile};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
@@ -219,9 +219,11 @@ pub enum Current {
 }
 
 impl Current {
-    /// The theme kept from last time, whether or not it can be shown: it's the user's only copy.
+    /// The theme kept from last time, whether or not it can be shown: it's the user's only copy. A layer
+    /// that can't be used any more is only left out of what's shown.
     pub fn restored(theme: Theme, packages: &Packages, held: &ActivePackages, layers: &Layers) -> Self {
-        match ActiveTheme::check(&theme, &packages.installed, layers) {
+        let usable = with_usable_layers(&theme, &packages.installed, layers);
+        match ActiveTheme::check(&usable, &packages.installed, layers) {
             Ok(active) => match boards_problem(&active, held) {
                 None => Self::Shown { theme, active },
                 Some(problem) => Self::Unusable { theme, problem },
@@ -259,6 +261,23 @@ impl Current {
             Self::Unusable { problem, .. } => Some(problem),
         }
     }
+}
+
+/// `theme` without the layers that can't be used as they are now, such as after an update. Their keys show
+/// their own labels until a theme is pushed.
+fn with_usable_layers(theme: &Theme, packages: &HashMap<QualifiedId, Installed>, layers: &Layers) -> Theme {
+    let ThemeStacks { base, fn_, controller } = &theme.stacks;
+    let named: BTreeMap<&str, &StackEntry> = base.iter().chain(fn_).map(|entry| (entry.layer.0.as_str(), entry)).collect();
+    let mut left_out = BTreeSet::new();
+    for (id, entry) in named {
+        let alone = ThemeStacks { base: vec![entry.clone()], fn_: Vec::new(), controller: None };
+        if let Err(e) = key_layers(&alone, layers, packages) {
+            eprintln!("error: the layer {id} is left out until it's applied again: {e:#}");
+            left_out.insert(id);
+        }
+    }
+    let usable = |stack: &[StackEntry]| stack.iter().filter(|entry| !left_out.contains(entry.layer.0.as_str())).cloned().collect();
+    Theme { stacks: ThemeStacks { base: usable(base), fn_: usable(fn_), controller: controller.clone() }, ..theme.clone() }
 }
 
 /// The packages `theme` names, before they're checked: its background, widgets, key effect and controller.
@@ -359,13 +378,25 @@ pub fn read_layers(pushed: &BTreeMap<String, String>) -> Result<Layers> {
         .collect()
 }
 
-/// The layers kept from last time, or none on a fresh install.
+/// The layers kept from last time, or none on a fresh install. One this build can't read is left out
+/// until the app sends it again.
 pub fn load_layers(path: &Path) -> Result<Layers> {
-    match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display())),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Layers::new()),
-        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Layers::new()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let kept: BTreeMap<String, serde_json::Value> = serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let mut layers = Layers::new();
+    for (id, layer) in kept {
+        match serde_json::from_value(layer) {
+            Ok(layer) => {
+                layers.insert(id, layer);
+            }
+            Err(e) => eprintln!("error: the kept layer {id}: {e}"),
+        }
     }
+    Ok(layers)
 }
 
 pub fn save_layers(path: &Path, layers: &Layers) -> Result<()> {
@@ -433,7 +464,7 @@ mod tests {
         glassdeck_package::pack_folder(&source, &path).unwrap();
         let set = "key_set.local.user.test";
         let layer = |key: &str| -> LayerFile {
-            serde_json::from_str(&format!(r#"{{ "format": 1, "name": "Keys", "sets": {{ "{set}": {{}} }}, "slots": {{ "KC_F8": {{ "set": "{set}", "key": "{key}" }} }} }}"#)).unwrap()
+            serde_json::from_str(&format!(r#"{{ "format": 1, "name": "Keys", "sets": {{ "{set}": {{}} }}, "slots": {{ "F8": {{ "set": "{set}", "id": "{key}", "type": "action" }} }} }}"#)).unwrap()
         };
         let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
         theme.stacks.base = vec![glassdeck_api::StackEntry { layer: glassdeck_api::LayerId("keys".into()), priority: glassdeck_api::LayerPriority::High, controlled: false }];
@@ -445,7 +476,7 @@ mod tests {
         let installed = Installed { package: Deck::open(&path).unwrap(), modified: SystemTime::now() };
         let packages = HashMap::from([(QualifiedId::parse(set).unwrap(), installed)]);
         let active = ActiveTheme::check(&theme, &packages, &layers).unwrap();
-        assert_eq!(active.key_layers.key_sets[set]["play"].title, "Play");
+        assert_eq!(active.key_layers.key_sets[set]["play"].title(), "Play");
         assert_eq!(active.package_ids().into_iter().map(|id| id.as_str().to_owned()).collect::<Vec<_>>(), [set], "the set goes to the keyboard");
 
         let refused = format!("{:#}", ActiveTheme::check(&theme, &packages, &Layers::from([("keys".to_owned(), layer("pause"))])).unwrap_err());
@@ -492,6 +523,9 @@ mod tests {
         let layers = Layers::from([("music".to_owned(), music_layer())]);
         save_layers(&path, &layers).unwrap();
         assert_eq!(load_layers(&path).unwrap(), layers);
+        let old = r#"{ "format": 1, "name": "Old", "sets": { "s": {} }, "slots": { "KC_F7": { "set": "s", "key": "play" } } }"#;
+        fs::write(&path, format!(r#"{{ "music": {}, "old": {old} }}"#, serde_json::to_string(&music_layer()).unwrap())).unwrap();
+        assert_eq!(load_layers(&path).unwrap(), layers, "glassdeckd still starts and takes a push");
         let pushed = BTreeMap::from([("music".to_owned(), path.display().to_string())]);
         assert!(read_layers(&pushed).is_err(), "a kept map isn't a layer file");
         fs::write(&path, serde_json::to_vec(&music_layer()).unwrap()).unwrap();
@@ -617,6 +651,23 @@ mod tests {
         fs::remove_file(held.folder().join("packages.json")).unwrap();
         let unrecorded = restored(&ActivePackages::open(held.folder().to_owned()).unwrap());
         assert!(unrecorded.problem().unwrap().contains("holds no board"), "{:?}", unrecorded.problem());
+    }
+
+    #[test]
+    fn a_layer_that_cant_be_used_any_more_leaves_the_rest_of_the_theme_running() {
+        let entry = |id: &str| glassdeck_api::StackEntry { layer: glassdeck_api::LayerId(id.into()), priority: glassdeck_api::LayerPriority::Normal, controlled: false };
+        let mut theme = Theme { stream: Some("monitor".into()), ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
+        theme.stacks = ThemeStacks { base: vec![entry("unread"), entry("music"), entry("no-set")], fn_: vec![entry("unread")], controller: None };
+        let no_set = serde_json::from_str(r#"{ "format": 1, "name": "No set", "sets": { "key_set.local.user.gone": {} }, "slots": {} }"#).unwrap();
+        let layers = Layers::from([("music".to_owned(), music_layer()), ("no-set".to_owned(), no_set)]);
+        let held = none_held("old-layer");
+        let current = Current::restored(theme.clone(), &Packages::default(), &held.1, &layers);
+        assert_eq!((current.theme(), current.problem()), (&theme, None), "the user's own theme is kept whole");
+        let active = current.active().unwrap();
+        assert!(active.stream.is_some());
+        assert_eq!((active.key_layers.stacks.base.clone(), active.key_layers.stacks.fn_.clone()), (vec![entry("music")], vec![]));
+        let applied = current.applied(&held.1).unwrap();
+        assert_eq!(applied.layers.keys().collect::<Vec<_>>(), ["music"], "so the app says there's something to apply");
     }
 
     #[test]

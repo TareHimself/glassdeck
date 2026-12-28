@@ -36,7 +36,7 @@ use widget::Widget;
 
 const STEP: Duration = Duration::from_millis(16);
 /// What a key effect is shown with when the AI names no keys
-const EFFECT_KEY: &str = "KC_J";
+const EFFECT_KEY: &str = "J";
 
 /// A moment of a run.
 #[derive(Clone, Copy)]
@@ -165,8 +165,7 @@ fn key_set_picture(package: &Package, asked: &PictureRequest, run_for: Duration,
 }
 
 fn keyboard_presses(asked: &[PressedKey], run_for: Duration) -> Result<Vec<Press>> {
-    let keymap = keys::keymap();
-    request::presses(asked, run_for, |key| request::keyboard_key(key, &keymap))
+    request::presses(asked, run_for, request::keyboard_key)
 }
 
 /// Runs `part` in real time, with `presses`, up to the moment of the picture.

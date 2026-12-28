@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { commands, type ControllerSummary, type LayerItem, type LayerPriority, type StackEntry, type Theme } from "../bindings";
 import { setDraft } from "../draft";
-import { dropped, itemsOf, keysLabel, priorityOf, PRIORITIES, useKeySets, useLayers, type DropTarget } from "../keyLayers";
+import { dropped, itemsOf, keysLabel, priorityOf, PRIORITIES, unreadableLayers, useKeySets, useLayers, type DropTarget } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { stackOf, type OverviewTab, type View } from "./OverviewPicture";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
@@ -97,10 +97,10 @@ function useController(id: string | null): KnownController {
   return { summary: known?.summary ?? null, missing: !!known && known.summary === null };
 }
 
-type StackProps = { view: View; stack: StackEntry[]; layers: LayerItem[]; selected: string | null; hasController: boolean; onSelect: (layer: string | null) => void };
+type StackProps = { view: View; stack: StackEntry[]; layers: LayerItem[]; unreadable: string[]; selected: string | null; hasController: boolean; onSelect: (layer: string | null) => void };
 
 /** One stack's layers by priority, to reorder, remove and pick from. */
-function LayerStack({ view, stack, layers, selected, hasController, onSelect }: StackProps) {
+function LayerStack({ view, stack, layers, unreadable, selected, hasController, onSelect }: StackProps) {
   const [drag, setDrag] = useState<Dragging | null>(null);
   const sensors = useDragSensors();
   const stackName = view === "fn" ? "Fn" : "Base";
@@ -158,7 +158,7 @@ function LayerStack({ view, stack, layers, selected, hasController, onSelect }: 
                       <PlainButton className={styles.pick} aria-pressed={isSelected} onClick={() => onSelect(isSelected ? null : entry.layer)}>
                         <div className={styles.rowName}>{layerName}</div>
                         <div className={styles.rowSub}>
-                          {item ? keysLabel(Object.keys(item.layer.slots).length) : "Missing layer"}
+                          {item ? keysLabel(Object.keys(item.layer.slots).length) : unreadable.includes(entry.layer) ? "Can't be opened" : "Missing layer"}
                           {entry.controlled && !hasController && " · Off until the controller turns it on"}
                         </div>
                       </PlainButton>
@@ -285,7 +285,7 @@ export function useKeyLayersTab(draft: Theme): OverviewTab {
     ),
     aside: (
       <Card list title={view === "fn" ? "Fn layers" : "Base layers"} side={<AddButton aria-label="Add a layer" onClick={() => void navigate("/choose/layer", { state: { view } })} />}>
-        <LayerStack view={view} stack={stack} layers={itemsOf(layersListed)} selected={selected} hasController={controllerId !== null} onSelect={setPicked} />
+        <LayerStack view={view} stack={stack} layers={itemsOf(layersListed)} unreadable={unreadableLayers(draft, layersListed).map((layer) => layer.id)} selected={selected} hasController={controllerId !== null} onSelect={setPicked} />
         <ControllerRow id={controllerId} controller={controller} onProblem={setUncreated} />
       </Card>
     ),
