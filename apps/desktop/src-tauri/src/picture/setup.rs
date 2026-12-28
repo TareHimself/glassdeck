@@ -1,0 +1,269 @@
+//! Which parts the key area has: what was last applied, with the parts the AI names in their place.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use glassdeck_api::{AppliedTheme, Theme, ThemeBackground, ThemeEffect, ThemeStacks, ThemeWidget};
+use glassdeck_key_layers::doc::LayerFile;
+use glassdeck_key_layers::{LayerId, LayerPriority, Options, StackEntry, Stacks};
+use glassdeck_luau::placement::Placement;
+use glassdeck_mcp::{Area, ChosenPackage, ChosenWidget, KeyboardPictureRequest, StartFrom};
+use glassdeck_package::{Kind, PackageType, QualifiedId, SourceCanvas, WidgetSize, content_hash, json_hash};
+use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT};
+
+use super::request::{Package, widget_size};
+use crate::check::project::{FoundLayer, Project};
+use crate::images::PANEL;
+use crate::projects::{AppliedSetup, ItemId, RunningApp};
+
+/// Every part of the key area, found and checked.
+pub struct Setup {
+    /// None for a dark one
+    pub background: Option<Chosen>,
+    pub effect: Option<Chosen>,
+    /// The topmost last
+    pub widgets: Vec<PlacedWidget>,
+    pub layers: Layers,
+    pub notes: Vec<String>,
+}
+
+pub enum Chosen {
+    BuiltIn,
+    Package(Package, Options),
+}
+
+pub struct PlacedWidget {
+    pub package: Package,
+    pub options: Options,
+    pub placement: Placement,
+}
+
+/// The layers that are on, and the key sets they use, by id.
+pub struct Layers {
+    pub files: BTreeMap<String, LayerFile>,
+    pub stacks: Stacks,
+    pub key_sets: BTreeMap<String, Package>,
+}
+
+impl Setup {
+    pub fn find(asked: &KeyboardPictureRequest, library: &Path, app: &dyn RunningApp) -> Result<Self> {
+        let shelf = Shelf::open(asked.folder.as_deref(), library)?;
+        let (start, copies) = match asked.start_from {
+            StartFrom::Keyboard => {
+                let AppliedSetup { theme, copies } = app.applied()?;
+                (StartingParts::of(theme), copies)
+            }
+            StartFrom::Empty => (StartingParts::default(), AppliedTheme::default()),
+        };
+        let mut setup = Self {
+            background: match (&asked.background, start.background) {
+                (Some(chosen), _) => Some(shelf.chosen(chosen, PackageType::Background, BUILT_IN_BACKGROUND)?),
+                (None, Some((package, options))) => Some(shelf.applied(package, options, PackageType::Background, BUILT_IN_BACKGROUND)?),
+                (None, None) => None,
+            },
+            effect: match (&asked.effect, start.effect) {
+                (Some(chosen), _) => Some(shelf.chosen(chosen, PackageType::Effect, BUILT_IN_EFFECT)?),
+                (None, Some((package, options))) => Some(shelf.applied(package, options, PackageType::Effect, BUILT_IN_EFFECT)?),
+                (None, None) => None,
+            },
+            widgets: match &asked.widgets {
+                Some(widgets) => shelf.chosen_widgets(widgets)?,
+                None => shelf.applied_widgets(start.widgets)?,
+            },
+            layers: shelf.layers(stacks(asked, start.stacks)?)?,
+            notes: Vec::new(),
+        };
+        let stream = start.stream.filter(|_| asked.background.is_none());
+        setup.notes.extend(stream.map(|stream| format!("the live stream {stream} is left out, so the background under it shows")));
+        setup.notes.extend(setup.widgets.iter().filter_map(size_note));
+        setup.notes.extend(overlap_note(&setup.widgets));
+        setup.notes.extend(shelf.changed_since_applied(&setup, &copies)?);
+        Ok(setup)
+    }
+
+    fn packages(&self) -> impl Iterator<Item = &Package> {
+        let chosen = [&self.background, &self.effect].into_iter().flatten().filter_map(|chosen| match chosen {
+            Chosen::Package(package, _) => Some(package),
+            Chosen::BuiltIn => None,
+        });
+        chosen.chain(self.widgets.iter().map(|widget| &widget.package)).chain(self.layers.key_sets.values())
+    }
+}
+
+/// What the picture has before the AI names anything.
+#[derive(Default)]
+struct StartingParts {
+    background: Option<(String, Options)>,
+    stream: Option<String>,
+    widgets: Vec<ThemeWidget>,
+    effect: Option<(String, Options)>,
+    stacks: ThemeStacks,
+}
+
+impl StartingParts {
+    /// Names every part of a theme, so one that is left out doesn't compile. A canvas looks the same
+    /// wherever it runs.
+    fn of(Theme { format: _, background: ThemeBackground { package, options, runs_on: _ }, stream, widgets, effect, stacks }: Theme) -> Self {
+        Self { background: Some((package, options)), stream, widgets, effect: effect.map(|ThemeEffect { package, options }| (package, options)), stacks }
+    }
+}
+
+/// The part of the key area asked for, which is all of it unless the AI says.
+pub fn area(asked: Option<Area>) -> Result<Area> {
+    let (w, h) = PANEL;
+    let area = asked.unwrap_or(Area { x: 0, y: 0, w, h });
+    ensure!(area.w > 0 && area.h > 0 && fits(area.x, area.w, w) && fits(area.y, area.h, h), "the area {} x {} at {}, {} isn't inside the key area, which is {w} x {h}", area.w, area.h, area.x, area.y);
+    Ok(area)
+}
+
+fn fits(at: u32, size: u32, within: u32) -> bool {
+    at.checked_add(size).is_some_and(|end| end <= within)
+}
+
+/// Both stacks, with only the layers that are on.
+fn stacks(asked: &KeyboardPictureRequest, start: ThemeStacks) -> Result<Stacks> {
+    let all_on = |ids: &Vec<String>| ids.iter().map(|id| StackEntry { layer: LayerId(id.clone()), priority: LayerPriority::Normal, controlled: false }).collect();
+    let ThemeStacks { base, fn_, controller: _ } = start;
+    let base = asked.layers.as_ref().map_or(base, all_on);
+    let fn_ = asked.fn_layers.as_ref().map_or(fn_, all_on);
+    let controlled: BTreeSet<&str> = base.iter().chain(&fn_).filter(|entry| entry.controlled).map(|entry| entry.layer.0.as_str()).collect();
+    if let Some(wrong) = asked.controlled_on.iter().find(|id| !controlled.contains(id.as_str())) {
+        let has = if controlled.is_empty() { "there are none".to_owned() } else { format!("they are {}", controlled.into_iter().collect::<Vec<_>>().join(", ")) };
+        bail!("{wrong} isn't a Controlled layer of this setup: {has}");
+    }
+    let on = |stack: Vec<StackEntry>| {
+        let kept = stack.into_iter().filter(|entry| !entry.controlled || asked.controlled_on.contains(&entry.layer.0));
+        kept.map(|entry| StackEntry { controlled: false, ..entry }).collect()
+    };
+    Ok(Stacks { base: on(base), fn_: on(fn_) })
+}
+
+/// The package may allow other sizes than when it was applied.
+fn size_note(PlacedWidget { package, placement: Placement { w, h, .. }, .. }: &PlacedWidget) -> Option<String> {
+    let Kind::Widget(size) = &package.kind else { return None };
+    widget_size(&package.id, *size, Some(*w), Some(*h)).err().map(|e| format!("{e}. Glassdeck can't apply it at that size"))
+}
+
+/// The picture shows what the AI asks for, also when the user couldn't apply it.
+fn overlap_note(widgets: &[PlacedWidget]) -> Option<String> {
+    let covered = widgets.iter().enumerate().find_map(|(at, above)| Some((widgets[..at].iter().find(|below| below.placement.overlaps(&above.placement))?, above)));
+    covered.map(|(below, above)| format!("{} covers part of {}. Glassdeck can't apply widgets that overlap", above.package.id, below.package.id))
+}
+
+/// Finds packages and layers in the project folder first, then in the library.
+struct Shelf<'a> {
+    project: Option<Project>,
+    library: &'a Path,
+}
+
+impl<'a> Shelf<'a> {
+    fn open(folder: Option<&str>, library: &'a Path) -> Result<Self> {
+        let project = folder.map(|folder| {
+            ensure!(Path::new(folder).is_absolute(), "{folder:?} isn't a full path, such as C:\\projects\\my-keys");
+            Project::folder(Path::new(folder))
+        });
+        Ok(Self { project: project.transpose()?, library })
+    }
+
+    fn package(&self, id: &str, wanted: PackageType) -> Result<Package> {
+        let parsed = QualifiedId::parse(id).ok().filter(|id| id.package_type() == wanted);
+        let parsed = parsed.with_context(|| format!("{id} isn't the id of a {wanted}, such as {wanted}.local.user.name"))?;
+        let in_project = self.project.as_ref().and_then(|project| project.package(id)).map(|package| package.path.clone());
+        Package::open(self.place(in_project, &ItemId::Package(parsed))?)
+    }
+
+    fn layer(&self, id: &str) -> Result<LayerFile> {
+        let in_project = self.project.as_ref().and_then(|project| project.layers.iter().find(|layer| layer.id == id)).map(|layer| layer.path.clone());
+        let item = ItemId::parse(id).ok().filter(|item| matches!(item, ItemId::Layer { .. })).with_context(|| format!("{id:?} isn't a layer's id"))?;
+        FoundLayer::at(self.place(in_project, &item)?).read().map_err(|e| anyhow!("there is no picture, because the layer {id} can't be read: {e:#}\nRun `check` on it to find every mistake"))
+    }
+
+    fn place(&self, in_project: Option<PathBuf>, item: &ItemId) -> Result<PathBuf> {
+        match (in_project, &self.project) {
+            (Some(path), _) => Ok(path),
+            (None, None) => item.find_in_library(self.library),
+            (None, Some(_)) => item.find_in_library(self.library).context("the project folder doesn't have it either"),
+        }
+    }
+
+    /// What the AI names, with the options it gives.
+    fn chosen(&self, asked: &ChosenPackage, wanted: PackageType, built_in: &str) -> Result<Chosen> {
+        if asked.package == built_in {
+            ensure!(asked.options.is_empty(), "{built_in} has no options");
+            return Ok(Chosen::BuiltIn);
+        }
+        let package = self.package(&asked.package, wanted)?;
+        let options = package.options(&asked.options)?;
+        Ok(Chosen::Package(package, options))
+    }
+
+    /// What was applied. An option that the package no longer has is left at its default, as on the keyboard.
+    fn applied(&self, id: String, options: Options, wanted: PackageType, built_in: &str) -> Result<Chosen> {
+        if id == built_in {
+            return Ok(Chosen::BuiltIn);
+        }
+        Ok(Chosen::Package(self.applied_package(&id, wanted)?, options))
+    }
+
+    fn applied_package(&self, id: &str, wanted: PackageType) -> Result<Package> {
+        self.package(id, wanted).with_context(|| format!("the keyboard's setup uses {id}. Name another {wanted} in its place, or start from \"empty\""))
+    }
+
+    fn chosen_widgets(&self, asked: &[ChosenWidget]) -> Result<Vec<PlacedWidget>> {
+        let widget = |asked: &ChosenWidget| {
+            let package = self.package(&asked.package, PackageType::Widget)?;
+            let size = widget_size(&package.id, own_size(&package.kind)?, Some(asked.w), Some(asked.h))?;
+            let (w, h) = PANEL;
+            ensure!(fits(asked.x, size.w, w) && fits(asked.y, size.h, h), "{} reaches outside the key area, which is {w} x {h}", package.id);
+            let options = package.options(&asked.options)?;
+            Ok(PlacedWidget { package, options, placement: Placement { x: asked.x, y: asked.y, w: size.w, h: size.h } })
+        };
+        asked.iter().map(widget).collect()
+    }
+
+    fn applied_widgets(&self, widgets: Vec<ThemeWidget>) -> Result<Vec<PlacedWidget>> {
+        let widget = |ThemeWidget { package, x, y, w, h, options }| {
+            let package = self.applied_package(&package, PackageType::Widget)?;
+            Ok(PlacedWidget { package, options, placement: Placement { x, y, w, h } })
+        };
+        widgets.into_iter().map(widget).collect()
+    }
+
+    /// The library may have changed since; the keyboard shows it as it was then. A project's own copies are
+    /// meant to differ.
+    fn changed_since_applied(&self, setup: &Setup, copies: &AppliedTheme) -> Result<Vec<String>> {
+        let project = self.project.as_ref();
+        let mut changed = Vec::new();
+        for package in setup.packages().filter(|package| project.is_none_or(|project| project.package(package.id.as_str()).is_none())) {
+            let applied = copies.packages.iter().find(|copy| copy.package == package.id.as_str());
+            if let Some(copy) = applied && copy.content_hash != content_hash(&package.folder).map_err(|e| package.unbuildable(&e))? {
+                changed.push(package.id.as_str());
+            }
+        }
+        for (id, layer) in setup.layers.files.iter().filter(|(id, _)| project.is_none_or(|project| project.layers.iter().all(|own| own.id != **id))) {
+            let applied = copies.layers.iter().find(|copy| copy.layer.0 == *id);
+            if let Some(copy) = applied && copy.content_hash != json_hash(layer)? {
+                changed.push(id);
+            }
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        Ok(changed.into_iter().map(|id| format!("{id} changed since it was applied, so the keyboard still shows it as it was")).collect())
+    }
+
+    fn layers(&self, stacks: Stacks) -> Result<Layers> {
+        let ids: BTreeSet<&str> = stacks.base.iter().chain(&stacks.fn_).map(|entry| entry.layer.0.as_str()).collect();
+        let files = ids.into_iter().map(|id| Ok((id.to_owned(), self.layer(id)?))).collect::<Result<BTreeMap<_, _>>>()?;
+        let sets: BTreeSet<&str> = files.values().flat_map(|layer| layer.sets.keys()).map(String::as_str).collect();
+        let key_sets = sets.into_iter().map(|set| Ok((set.to_owned(), self.package(set, PackageType::KeySet)?))).collect::<Result<BTreeMap<_, _>>>()?;
+        Ok(Layers { files, stacks, key_sets })
+    }
+}
+
+fn own_size(kind: &Kind<SourceCanvas>) -> Result<WidgetSize> {
+    match kind {
+        Kind::Widget(size) => Ok(*size),
+        _ => bail!("it isn't a widget"),
+    }
+}

@@ -13,6 +13,7 @@ use glassdeck_host::{HostSide, Services};
 use glassdeck_key_layers::Options;
 use glassdeck_mcp::LogKind;
 use glassdeck_package::{Content, Deck, Kind, pack_folder};
+use glassdeck_proto::BUILT_IN_BACKGROUND;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_slang::Slang;
 use image::RgbImage;
@@ -64,6 +65,13 @@ impl Background {
                 Ok(background)
             }
         }
+    }
+
+    /// Glassdeck's own.
+    pub fn built_in(studio: &Studio) -> Result<Self> {
+        let slang = Slang::load(studio.native).context("loading Slang")?;
+        let shows = Shows::Canvas(Box::new(Canvas::built_in(&slang, Duration::ZERO)?));
+        Ok(Self { id: BUILT_IN_BACKGROUND.to_owned(), shows, slang: Some(slang), log: studio.log.clone() })
     }
 
     pub fn hears_keys(&self) -> bool {

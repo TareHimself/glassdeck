@@ -17,8 +17,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, 
 
 use super::{Answers, server};
 use crate::check::Folders;
+use crate::glassdeckd::GlassdeckdError;
 use crate::native::native_for_tests;
-use crate::projects::{ItemId, RunningApp};
+use crate::projects::{AppliedSetup, ItemId, RunningApp};
 
 /// Tests that run together share one queue for pictures.
 const ANSWER_WITHIN: Duration = Duration::from_mins(3);
@@ -28,20 +29,32 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 struct Room {
     folder: PathBuf,
     native: PathBuf,
-    changed: Changed,
+    app: App,
 }
 
 /// Every id that the app was told changed.
 #[derive(Clone, Default)]
 struct Changed(Arc<Mutex<Vec<String>>>);
 
-impl RunningApp for Changed {
+/// The app's side of a room.
+#[derive(Clone, Default)]
+struct App {
+    changed: Changed,
+    /// None while glassdeckd isn't running
+    applied: Arc<Mutex<Option<AppliedSetup>>>,
+}
+
+impl RunningApp for App {
     fn check_idle(&self, _: &ItemId) -> anyhow::Result<()> {
         Ok(())
     }
 
     fn library_changed(&self, ids: &[ItemId]) {
-        self.0.lock().unwrap().extend(ids.iter().map(|id| id.as_str().to_owned()));
+        self.changed.0.lock().unwrap().extend(ids.iter().map(|id| id.as_str().to_owned()));
+    }
+
+    fn applied(&self) -> anyhow::Result<AppliedSetup> {
+        self.applied.lock().unwrap().clone().ok_or_else(|| super::not_known(&GlassdeckdError::NotRunning))
     }
 }
 
@@ -53,7 +66,7 @@ impl Room {
     fn with_checkers(name: &str, native: PathBuf) -> Self {
         let folder = std::env::temp_dir().join(format!("glassdeck-mcp-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let room = Self { folder, native, changed: Changed::default() };
+        let room = Self { folder, native, app: App::default() };
         fs::create_dir_all(room.library()).unwrap();
         fs::create_dir_all(room.project()).unwrap();
         room
@@ -164,7 +177,7 @@ impl Ai {
 }
 
 async fn open_app(room: &Room) -> JoinHandle<anyhow::Result<()>> {
-    let (answers, file) = (Answers { folders: room.folders(), app: Box::new(room.changed.clone()) }, room.connection_file());
+    let (answers, file) = (Answers { folders: room.folders(), app: Box::new(room.app.clone()) }, room.connection_file());
     let _ = fs::remove_file(&file);
     let app = spawn(async move { server::serve(answers, &file).await });
     while !room.connection_file().is_file() {
@@ -195,7 +208,7 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
         let mut ai = Ai::start(room.connection_file()).await;
         let tools = ai.ask("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "picture"]);
+        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "picture", "keyboard_picture"]);
 
         let listed = ai.call("list", json!({})).await.unwrap();
         let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();

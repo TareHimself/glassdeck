@@ -18,7 +18,7 @@ pub struct Placement {
 }
 
 impl Placement {
-    fn overlaps(&self, other: &Placement) -> bool {
+    pub fn overlaps(&self, other: &Placement) -> bool {
         self.x < other.x + other.w && other.x < self.x + self.w && self.y < other.y + other.h && other.y < self.y + self.h
     }
 }

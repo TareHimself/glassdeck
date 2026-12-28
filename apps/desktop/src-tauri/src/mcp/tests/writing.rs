@@ -183,7 +183,7 @@ fn an_ai_imports_several_items_at_once_and_is_told_what_happened_to_each() {
             project.insert(path.strip_prefix("tides").map_or(path.clone(), |rest| Path::new("widget.local.user.tides").join(rest)), bytes);
         }
         assert!(bytes_of(&room.library()) == project, "the library has the project's files");
-        assert_eq!(*room.changed.0.lock().unwrap(), ["widget.local.user.tides", CLOCK, "desk"]);
+        assert_eq!(*room.app.changed.0.lock().unwrap(), ["widget.local.user.tides", CLOCK, "desk"]);
         let again = import(ai, &room).await;
         assert_eq!(again["same"].as_array().unwrap().len(), 5, "{again:#}");
 
@@ -336,7 +336,7 @@ fn a_file_in_use_stops_the_whole_import() {
         let refused = ai.call("import", json!({ "folder": room.project() })).await.unwrap_err();
         assert!(refused.contains(CLOCK) && refused.contains("in use") && refused.contains("the library is as it was"), "{refused}");
         assert!(before == bytes_of(&room.library()));
-        assert!(room.changed.0.lock().unwrap().is_empty());
+        assert!(room.app.changed.0.lock().unwrap().is_empty());
         let closing = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             drop(open);
@@ -459,6 +459,10 @@ impl<F: Fn() + Send + Sync> RunningApp for ChangedInBetween<F> {
     }
 
     fn library_changed(&self, _: &[ItemId]) {}
+
+    fn applied(&self) -> anyhow::Result<AppliedSetup> {
+        unreachable!("an import doesn't ask what the keyboard shows")
+    }
 }
 
 #[test]

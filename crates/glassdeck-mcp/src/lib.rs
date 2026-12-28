@@ -9,7 +9,9 @@ pub use answers::{
     ApiTypes, CheckReport, Checked, Copied, ExampleFile, FileChange, FileDifference, FoundFile, Imported, LibraryItem, Listed, ListedState, Listing, Made, PackageFiles, Place, Problem,
     ScriptTypeFiles, Severity, TypeFile, WhyKept,
 };
-pub use pictures::{AboutPicture, LogKind, LogLine, OptionValues, Picture, PictureRequest, PressedKey};
+pub use pictures::{
+    AboutPicture, Area, ChosenPackage, ChosenWidget, KeyboardPictureRequest, LogKind, LogLine, OptionValues, Picture, PictureRequest, PressedKey, StartFrom,
+};
 pub use tools::{ApiKind, Call, Tool, Writes, tools};
 
 use serde::{Deserialize, Serialize};

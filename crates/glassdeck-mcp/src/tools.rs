@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::PictureRequest;
+use crate::{KeyboardPictureRequest, PictureRequest};
 
 /// One tool with its arguments.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,6 +32,7 @@ pub enum Call {
         replace: BTreeMap<String, String>,
     },
     Picture(PictureRequest),
+    KeyboardPicture(KeyboardPictureRequest),
 }
 
 impl Call {
@@ -160,6 +161,7 @@ pub fn tools() -> Vec<Tool> {
             internet: false,
         },
         picture(),
+        keyboard_picture(),
     ]
 }
 
@@ -178,6 +180,56 @@ fn picture() -> Tool {
                 "seconds": seconds_argument()
             }),
             &["target"],
+        ),
+        writes: Writes::Nothing,
+        internet: true,
+    }
+}
+
+fn keyboard_picture() -> Tool {
+    let with_options = |description: &str| {
+        let package = json!({ "type": "string", "description": "A package's id" });
+        json!({ "type": "object", "properties": { "package": package, "options": options_argument() }, "required": ["package"], "additionalProperties": false, "description": description })
+    };
+    let layer_ids = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
+    Tool {
+        name: "keyboard_picture",
+        description: "See the whole key area, 1920 x 1080 pixels, as the keyboard would show it: the background, the key effect over it, then the widgets and the keys. Starts from the setup the \
+                      user last applied, and each part you name replaces that part, in the picture only. Nothing is playing, no script gets secrets, and scripts may use the internet.",
+        arguments: arguments(
+            &json!({
+                "start_from": { "type": "string", "enum": ["keyboard", "empty"], "description": "keyboard: what the user last applied. empty: a dark background and the plain keys. Left out, keyboard" },
+                "folder": { "type": "string", "description": "A project folder's full path. Its packages and layers are used before the library's" },
+                "background": with_options("Instead of the background"),
+                "effect": with_options("Instead of the key effect"),
+                "widgets": {
+                    "type": "array",
+                    "description": "Instead of all the widgets, the topmost last. Places and sizes are in keyboard pixels",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "package": { "type": "string" },
+                            "x": { "type": "integer" }, "y": { "type": "integer" }, "w": { "type": "integer" }, "h": { "type": "integer" },
+                            "options": options_argument()
+                        },
+                        "required": ["package", "x", "y", "w", "h"],
+                        "additionalProperties": false
+                    }
+                },
+                "layers": layer_ids("Layer ids, top first, all on, instead of the user's stack"),
+                "fn_layers": layer_ids("The same for while Fn is held"),
+                "controlled_on": layer_ids("The user's Controlled layers to turn on, by layer id. They are off otherwise"),
+                "keys": keys_argument("Holding Fn or a Shift changes the keys as on the keyboard"),
+                "seconds": seconds_argument(),
+                "area": {
+                    "type": "object",
+                    "description": "Only this part, in keyboard pixels, to see it in full detail",
+                    "properties": { "x": { "type": "integer" }, "y": { "type": "integer" }, "w": { "type": "integer" }, "h": { "type": "integer" } },
+                    "required": ["x", "y", "w", "h"],
+                    "additionalProperties": false
+                }
+            }),
+            &[],
         ),
         writes: Writes::Nothing,
         internet: true,

@@ -1,11 +1,13 @@
 //! Draws what an AI asks to see, with no window. The packages run for real, in real time.
 
+mod area;
 mod background;
 mod effect;
 mod keys;
 mod log;
 mod presses;
 mod request;
+mod setup;
 mod stack;
 mod widget;
 
@@ -15,17 +17,20 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use base64::Engine;
-use glassdeck_mcp::{AboutPicture, Picture, PictureRequest, PressedKey};
+use glassdeck_mcp::{AboutPicture, Picture, PictureRequest, KeyboardPictureRequest, PressedKey};
 use glassdeck_package::{Kind, WidgetSize};
 
 use crate::check::Folders;
 use crate::key_layers::in_own_folder;
+use crate::projects::RunningApp;
+use area::KeyArea;
 use background::Background;
 use effect::Effect;
 use keys::KeySheet;
 use log::Log;
 use presses::{KeyChange, Press, changes};
 use request::Package;
+use setup::Setup;
 use stack::Sheet;
 use widget::Widget;
 
@@ -78,6 +83,19 @@ pub fn picture(asked: &PictureRequest, folders: &Folders) -> Result<Picture> {
         Kind::Effect(_) => effect_picture(&package, asked, run_for, studio),
         Kind::KeySet(_) => key_set_picture(&package, asked, run_for, studio),
         Kind::Controller(_) => bail!("{} is a controller, which draws nothing. A picture can be of a widget, a background, a key effect or a key set", package.id),
+    })
+}
+
+/// The whole key area, or the part of it that the AI asks for.
+pub fn keyboard_picture(asked: &KeyboardPictureRequest, folders: &Folders, app: &dyn RunningApp) -> Result<Picture> {
+    let run_for = request::run_for(asked.seconds)?;
+    let presses = keyboard_presses(&asked.keys, run_for)?;
+    let area = setup::area(asked.area)?;
+    let setup = Setup::find(asked, &folders.library, app)?;
+    in_studio(folders, |studio| {
+        let mut key_area = KeyArea::start(setup, studio)?;
+        play(&mut key_area, &presses, run_for)?;
+        key_area.sheet()?.cut(area).jpeg()
     })
 }
 
