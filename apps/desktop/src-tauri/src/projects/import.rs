@@ -33,6 +33,8 @@ pub struct AppliedSetup {
     pub theme: Theme,
     /// Which copy of each package and layer that was. One that isn't here isn't on the keyboard.
     pub copies: AppliedTheme,
+    /// Why the keyboard shows none of it, if glassdeckd can't use it any more
+    pub problem: Option<String>,
 }
 
 /// Finishes or undoes an import that Glassdeck stopped in the middle of.

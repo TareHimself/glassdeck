@@ -17,9 +17,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 const NOT_OPEN: &str = "Glassdeck isn't open. Ask the user to open Glassdeck, then try again.";
 /// Checking a large folder of shaders takes a while; past this, the app is stuck.
 const LONGEST_CALL: Duration = Duration::from_secs(5 * 60);
-const INSTRUCTIONS: &str = "Glassdeck draws widgets, key effects, backgrounds and key layers on the user's keyboard. These tools read the user's library, explain the script API, \
+const INSTRUCTIONS: &str = "Glassdeck draws widgets, key effects, backgrounds and key layers on the user's keyboard. These tools read the user's library and what the keyboard is set up with, explain the script API, \
                             check packages, show what they look like and put them in the library. To write a package, get `api_types` for its kind, `make` one in a project folder outside AppData, or `copy` one the user has, \
-                            edit the files there, then `check` that folder, look at a `picture` of each package, or a `keyboard_picture` of all of it together, and `import` it. The keyboard only changes once the user presses Apply in Glassdeck.";
+                            edit the files there, then `check` that folder, look at a `picture` of each package, or a `keyboard_picture` of all of it together, and `import` it. For what is where on the keyboard and with which options, use `keyboard` and `read`, which are text; use a picture for how something looks. The keyboard only changes once the user presses Apply in Glassdeck.";
 
 /// Serves the AI program that started this, until it closes stdin.
 pub fn run(connection_file: PathBuf) -> Result<()> {

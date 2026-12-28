@@ -42,9 +42,9 @@ end)
 ";
 
 /// A picture with the text beside it.
-struct Seen {
+pub(super) struct Seen {
     picture: RgbImage,
-    about: Value,
+    pub(super) about: Value,
 }
 
 impl Seen {
@@ -99,12 +99,12 @@ async fn picture(ai: &mut Ai, arguments: Value) -> Result<Seen, String> {
     see(ai, "picture", arguments).await
 }
 
-async fn key_area(ai: &mut Ai, arguments: Value) -> Result<Seen, String> {
+pub(super) async fn key_area(ai: &mut Ai, arguments: Value) -> Result<Seen, String> {
     see(ai, "keyboard_picture", arguments).await
 }
 
 /// A sample in `into` with some of its files replaced.
-fn changed_sample(into: &Path, sample: &str, files: &[(&str, &str)]) -> String {
+pub(super) fn changed_sample(into: &Path, sample: &str, files: &[(&str, &str)]) -> String {
     let id = add_sample(into, sample);
     for (name, text) in files {
         write(&into.join(&id).join(name), text);
@@ -405,7 +405,7 @@ const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const PHOTO: [u8; 3] = [200, 40, 90];
 const OTHER_PHOTO: [u8; 3] = [20, 120, 140];
-const MEDIA: &str = "key_set.local.user.media";
+pub(super) const MEDIA: &str = "key_set.local.user.media";
 
 /// The left, top, width and height of the key with this id.
 fn key(id: &str) -> [u32; 4] {
@@ -427,12 +427,12 @@ impl Seen {
 }
 
 /// A layer called `name` with the media set's play action on `key`.
-fn play_on(key: &str, name: &str) -> Value {
+pub(super) fn play_on(key: &str, name: &str) -> Value {
     json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { key: { "set": MEDIA, "id": "play", "type": "action" } } })
 }
 
 /// The media keys, with a play key that is red, and green while held.
-fn add_pressable(into: &Path) {
+pub(super) fn add_pressable(into: &Path) {
     let script = fs::read_to_string(Path::new(REPO).join("content/key-sets/media/keyboard.luau")).unwrap();
     changed_sample(into, "key-sets/media", &[("keyboard.luau", &format!("{script}{PRESSABLE}"))]);
 }
@@ -454,7 +454,7 @@ fn applied_room(name: &str, native: PathBuf) -> Room {
     room
 }
 
-fn apply(room: &Room, theme: Value) {
+pub(super) fn apply(room: &Room, theme: Value) {
     let (mut packages, mut layers) = (Vec::new(), Vec::new());
     for entry in fs::read_dir(room.library()).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.join("manifest.json").is_file()) {
         packages.push(AppliedPackage { package: crate::check::project::name_of(&entry), content_hash: content_hash(&entry).unwrap(), on_keyboard: None });
@@ -462,7 +462,7 @@ fn apply(room: &Room, theme: Value) {
     for item in crate::key_layers::list_layers(&room.library()).unwrap().layers {
         layers.push(AppliedLayer { layer: LayerId(item.id), content_hash: item.content_hash });
     }
-    *room.app.applied.lock().unwrap() = Some(AppliedSetup { theme: serde_json::from_value(theme).unwrap(), copies: AppliedTheme { packages, layers } });
+    *room.app.applied.lock().unwrap() = Some(AppliedSetup { theme: serde_json::from_value(theme).unwrap(), copies: AppliedTheme { packages, layers }, problem: None });
 }
 
 #[test]

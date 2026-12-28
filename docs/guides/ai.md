@@ -26,17 +26,22 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | `read` | The files of one package or layer |
 | `api_types` | The script types for one kind of package, or the layer format, and a small example |
 | `check` | The mistakes in a package or layer, with their file and line |
+| `keyboard` | What you last applied, as text: the background, key effect, widgets and key layers, with the options you chose |
 | `picture` | What a widget, background, key effect or key set looks like, with what its scripts printed |
 | `keyboard_picture` | The whole key area with several packages and key layers together |
 | `make` | A new package or layer in its project folder, the same one the app's New button starts you with |
 | `copy` | A copy of packages and layers from your library in its project folder, pictures and all |
 | `import` | Everything in its project folder put into your library, or the reason it wasn't |
 
-The first six only read. `make` and `copy` add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
+The first seven only read. `make` and `copy` add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
 
 `check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it and their key layers in `layers/`. A layer can use key sets from that folder and from your library.
 
 A layer names each key by its id, such as `F7` or `PageUp`. `api_types` lists them all. A key that only one kind of keyboard has, such as Insert on ANSI, gives a warning.
+
+## What's on your keyboard
+
+`keyboard` tells the AI what you last applied, without a picture. It has the background, the key effect and each widget with its place, the options you chose for them, and your key layers with the topmost first. Secrets are never in it. For what a layer puts on each key, the AI reads that layer with `read`. If you changed or deleted something since you applied it, the AI is told.
 
 ## Seeing what it made
 
@@ -46,7 +51,7 @@ The scripts run for real, so a weather widget shows the real weather. A script t
 
 `keyboard_picture` shows the whole key area: the background, the key effect, the widgets and the keys. It starts from the setup you last applied, and the AI can put other packages and layers in its place, in the picture only. Packages and layers in the AI's project folder are used before the ones in your library. The AI can also hold Fn or Shift, turn on Controlled layers, or look closely at one part. If a live stream is your background, the picture shows the background under it. If you changed something in your library since you applied it, the picture shows it as it is now, and the AI is told.
 
-Without glassdeckd running, Glassdeck doesn't know what you last applied. The AI is told so, and can start from an empty keyboard instead.
+Without glassdeckd running, Glassdeck doesn't know what you last applied. The AI is told so, and can start a picture from an empty keyboard instead.
 
 If a script stops with an error, the picture shows what the keyboard would show, and the AI gets the error with it.
 

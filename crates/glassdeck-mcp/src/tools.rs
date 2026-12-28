@@ -31,6 +31,7 @@ pub enum Call {
         #[serde(default)]
         replace: BTreeMap<String, String>,
     },
+    Keyboard {},
     Picture(PictureRequest),
     KeyboardPicture(KeyboardPictureRequest),
 }
@@ -90,7 +91,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "read",
-            description: "Read a package or layer from the user's Glassdeck library: its text files, and the name and size of the others.",
+            description: "Read a package or layer from the user's Glassdeck library: its text files, and the name and size of the others. A layer's file says what it puts on each key.",
             arguments: arguments(&json!({ "id": { "type": "string", "description": "An id from `list`, such as widget.local.user.clock, or a layer's, such as music" } }), &["id"]),
             writes: Writes::Nothing,
             internet: false,
@@ -160,16 +161,29 @@ pub fn tools() -> Vec<Tool> {
             writes: Writes::Replaces,
             internet: false,
         },
+        keyboard(),
         picture(),
         keyboard_picture(),
     ]
+}
+
+fn keyboard() -> Tool {
+    Tool {
+        name: "keyboard",
+        description: "Read the setup the user last applied to the keyboard, as text: the background, the key effect, each widget with its place, the options chosen for them, and the ids of the \
+                      key layers, topmost first. `read` a layer to see what it puts on each key. Runs no scripts. Use this for facts, and a picture only for how it looks. \
+                      `keyboard_picture` takes the background, the effect and the widgets as they are here, and the layers by their ids.",
+        arguments: arguments(&json!({}), &[]),
+        writes: Writes::Nothing,
+        internet: false,
+    }
 }
 
 fn picture() -> Tool {
     Tool {
         name: "picture",
         description: "See what a widget, background, key effect or key set looks like on the keyboard: runs it for a moment and gives a picture, with what its scripts printed and \
-                      any error that stopped one. Works on a package in a project folder before it's imported. Nothing is playing, it gets no secrets, and its scripts may use the internet.",
+                      any error that stopped one. Use it to judge looks; `read` gives the facts. Works on a package in a project folder before it's imported. Nothing is playing, it gets no secrets, and its scripts may use the internet.",
         arguments: arguments(
             &json!({
                 "target": { "type": "string", "description": "A library id, such as widget.local.user.clock, or the full path of one package's folder" },
@@ -195,7 +209,7 @@ fn keyboard_picture() -> Tool {
     Tool {
         name: "keyboard_picture",
         description: "See the whole key area, 1920 x 1080 pixels, as the keyboard would show it: the background, the key effect over it, then the widgets and the keys. Starts from the setup the \
-                      user last applied, and each part you name replaces that part, in the picture only. Nothing is playing, no script gets secrets, and scripts may use the internet.",
+                      user last applied, and each part you name replaces that part, in the picture only. Use it to judge looks; `keyboard` gives the same setup as text. Nothing is playing, no script gets secrets, and scripts may use the internet.",
         arguments: arguments(
             &json!({
                 "start_from": { "type": "string", "enum": ["keyboard", "empty"], "description": "keyboard: what the user last applied. empty: a dark background and the plain keys. Left out, keyboard" },
