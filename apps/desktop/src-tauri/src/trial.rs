@@ -12,10 +12,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use glassdeck_api::BlockedPackage;
-use glassdeck_host::{HostSide, Services, Sources};
-use glassdeck_luau::options::{Secrets, read_values};
+use glassdeck_host::{HostSide, Services};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
-use glassdeck_luau::{LiveName, PackageResources, Print, is_crash};
+use glassdeck_luau::{LiveName, Print, is_crash};
 use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType, QualifiedId, Unpromised, pack_folder, unpromised};
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
@@ -26,6 +25,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::backgrounds::{self, BackgroundKind};
+use crate::host_half::{self, HostStart};
 use crate::library;
 
 /// How long a widget may take to draw its first frame
@@ -234,22 +234,8 @@ pub fn quiet() -> Print {
 
 /// Starts the host half as glassdeckd would, with its default options and nothing playing.
 pub fn start_host(deck: &Rc<Deck>, message_limit: Option<usize>) -> Result<Option<HostSide>> {
-    let sources = Sources {
-        label: "host.luau".into(),
-        options: deck.options_script()?,
-        host: deck.host_script()?,
-        resources: Some(PackageResources::of(deck)),
-        message_limit,
-        print: Some(quiet()),
-        messages: deck.bridge_script()?,
-        wake: None,
-        package: None,
-    };
-    let host = HostSide::start(sources, &Services::new(glassdeck_host::Media::nothing(), glassdeck_host::Stores::in_memory()))?;
-    if let Some(host) = &host {
-        host.apply_options(&read_values("trial", host.first(), serde_json::Map::new().iter()), &Secrets::new(), None)?;
-    }
-    Ok(host)
+    let services = Services::new(glassdeck_host::Media::nothing(), glassdeck_host::Stores::in_memory());
+    host_half::start_host(deck, HostStart { services: &services, message_limit, print: quiet(), wake: None, options: &serde_json::Map::new() })
 }
 
 /// The outer error means it couldn't be tried.

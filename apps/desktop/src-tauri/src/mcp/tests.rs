@@ -1,5 +1,6 @@
 //! An AI program's side: the real `glassdeck mcp` against the app's real server, over a library of the samples.
 
+mod pictures;
 mod writing;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,8 @@ use crate::check::Folders;
 use crate::native::native_for_tests;
 use crate::projects::{ItemId, RunningApp};
 
+/// Tests that run together share one queue for pictures.
+const ANSWER_WITHIN: Duration = Duration::from_mins(3);
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
 /// A test's own folder, with a `library` and a `project` in it.
@@ -141,7 +144,7 @@ impl Ai {
     async fn ask(&mut self, method: &str, params: Value) -> Value {
         self.asked += 1;
         self.send(&json!({ "jsonrpc": "2.0", "id": self.asked, "method": method, "params": params })).await;
-        let answer = tokio::time::timeout(Duration::from_secs(60), self.hear.next_line()).await.expect("no answer in a minute");
+        let answer = tokio::time::timeout(ANSWER_WITHIN, self.hear.next_line()).await.expect("no answer");
         serde_json::from_str(&answer.unwrap().expect("glassdeck mcp stopped")).unwrap()
     }
 
@@ -192,7 +195,7 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
         let mut ai = Ai::start(room.connection_file()).await;
         let tools = ai.ask("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import"]);
+        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "picture"]);
 
         let listed = ai.call("list", json!({})).await.unwrap();
         let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();

@@ -1,0 +1,78 @@
+//! Starts a package's host half as glassdeckd does, and passes on what it sends the keyboard half.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use anyhow::Result;
+use glassdeck_gpu::state::CanvasState;
+use glassdeck_host::{HostSide, Services, Sources, Wake};
+use glassdeck_luau::options::{Secrets, read_values};
+use glassdeck_luau::{PackageResources, Print};
+use glassdeck_package::Deck;
+use serde_json::{Map, Value as Json};
+
+/// What a host half runs with. It never gets secrets.
+pub struct HostStart<'a> {
+    pub services: &'a Services,
+    /// The most one message to the keyboard half may be
+    pub message_limit: Option<usize>,
+    pub print: Print,
+    /// Called when a `net` answer arrives. None when the caller looks for them by itself
+    pub wake: Option<Wake>,
+    /// Option values by path; the rest are at their defaults
+    pub options: &'a Map<String, Json>,
+}
+
+/// `None` for a package with neither options nor a `host.luau`.
+pub fn start_host(deck: &Rc<Deck>, start: HostStart) -> Result<Option<HostSide>> {
+    let sources = Sources {
+        label: "host.luau".into(),
+        options: deck.options_script()?,
+        host: deck.host_script()?,
+        resources: Some(PackageResources::of(deck)),
+        message_limit: start.message_limit,
+        print: Some(start.print),
+        messages: deck.bridge_script()?,
+        wake: start.wake,
+        package: None,
+    };
+    let host = HostSide::start(sources, start.services)?;
+    if let Some(host) = &host {
+        host.apply_options(&read_values(&deck.id().to_string(), host.first(), start.options.iter()), &Secrets::new(), None)?;
+    }
+    Ok(host)
+}
+
+/// A keyboard half that hears its host half.
+pub trait KeyboardHalf {
+    fn deliver_options(&self, payload: &[u8]) -> Result<()>;
+    fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()>;
+}
+
+impl KeyboardHalf for CanvasState {
+    fn deliver_options(&self, payload: &[u8]) -> Result<()> {
+        self.deliver_options(payload)
+    }
+
+    fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+        self.deliver_message(message, payload)
+    }
+}
+
+/// Runs the host half's timers and answers, and gives `keyboard` what it sent. The host half stops on its
+/// own errors, which go to `log`; the keyboard half's come back.
+pub fn step_host(running: &mut Option<HostSide>, keyboard: &dyn KeyboardHalf, log: &dyn Fn(String)) -> Result<()> {
+    let Some(host) = running else { return Ok(()) };
+    if let Err(e) = host.run_timers(Instant::now()).and_then(|()| host.run_answers()) {
+        log(format!("{e:#}; host.luau stopped"));
+        *running = None;
+        return Ok(());
+    }
+    if let Some(payload) = host.take_options() {
+        keyboard.deliver_options(&payload)?;
+    }
+    for sent in host.take_messages() {
+        keyboard.deliver_message(sent.message, &sent.payload)?;
+    }
+    Ok(())
+}

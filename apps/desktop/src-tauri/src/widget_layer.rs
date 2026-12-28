@@ -94,14 +94,11 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSec
             eprintln!("emitting a widget layer update: {e}");
         }
     };
-    let cx = match Session::new(Rc::new(|update| {
+    let cx = Session::new(Rc::new(|update| {
         if let PreviewChange::Log { source, text, .. } = update {
             eprintln!("overview widget, {source:?}: {text}");
         }
-    }), wake, secrets) {
-        Ok(cx) => cx,
-        Err(e) => return eprintln!("widget layer: {e:#}"),
-    };
+    }), wake, secrets);
     let mut slots: Vec<Slot> = Vec::new();
     let mut hidden = false;
     loop {
@@ -208,7 +205,7 @@ mod tests {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&seen);
         let emit = move |update: WidgetLayerChange| sink.borrow_mut().push(update);
-        let cx = Session::new(Rc::new(|_| {}), Arc::new(|| {}), crate::preview::no_secrets()).unwrap();
+        let cx = Session::new(Rc::new(|_| {}), Arc::new(|| {}), crate::preview::no_secrets());
         let folder = |id: &str| Some(root.join(id));
         let widgets = vec![
             (folder("widget.local.user.sky"), placed("widget.local.user.sky", 320)),

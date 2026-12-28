@@ -13,10 +13,11 @@ use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH};
 use glassdeck_package::{Board, QualifiedId};
 use glassdeck_scanner_proto::serial::KeyMask;
-use glassdeck_widget::key_set::ShownKey;
+use glassdeck_widget::caps::{Cap, Face, Labels, cap_size};
+use glassdeck_widget::key_set::{ShownKey, placed_keys};
 use resvg::tiny_skia::Pixmap;
 
-use crate::overlay::{Cap, Face, Labels, Overlay};
+use crate::overlay::Overlay;
 use crate::scanner_out::ScannerOut;
 use crate::unfinished_start::Start;
 use crate::whole_file;
@@ -82,14 +83,9 @@ impl Inputs {
         let on = glassdeck_key_layers::controlled_on(stacks, library, &self.controlled);
         let active = |layer| glassdeck_key_layers::active(stacks.on(layer), library, &on).expect("a checked doc's stacks only name layers it has");
         let mut caps = glassdeck_key_layers::view(&active(self.layer), &self.keymap, self.layer, self.shift);
-        let mut scripted = ShownScripts::new();
+        let scripted = placed_keys(&caps, cap_size);
         for (slot, cap) in caps.iter_mut().enumerate() {
-            let Shown::Placed(p) = cap else { continue };
-            if let Some(size) = cap_size(slot) {
-                let key = ShownKey { slot, key: p.key.0.clone(), options: Arc::clone(&p.options), set_options: Arc::clone(&p.set_options), size };
-                scripted.entry(p.set.0.clone()).or_default().push(key);
-            }
-            if self.stopped.contains(&p.set) {
+            if matches!(cap, Shown::Placed(p) if self.stopped.contains(&p.set)) {
                 let slot = Slot::new(slot).expect("a slot of the view");
                 *cap = Shown::Keyboard(glassdeck_key_layers::keyboard_label(&self.keymap, self.layer, slot, self.shift));
             }
@@ -211,7 +207,7 @@ impl KeyCaps {
 
     /// Tells the panel, the key scanner and the widget thread what changed for each.
     fn tell(&mut self) {
-        let next = self.inputs.told(|slot| Overlay::cap_size(self.labels.as_ref()?, slot, PANEL_WIDTH as usize, PANEL_HEIGHT as usize));
+        let next = self.inputs.told(|slot| cap_size(self.labels.as_ref()?.variant, slot, PANEL_WIDTH as usize, PANEL_HEIGHT as usize));
         let before = std::mem::replace(&mut self.told, next);
         let redrawn = glassdeck_key_layers::changed(&before.caps, &self.told.caps);
         self.draw(&redrawn.into_iter().map(|slot| (slot.index(), self.cap(slot.index()))).collect::<Vec<_>>());

@@ -537,7 +537,7 @@ mod tests {
             let id = QualifiedId::parse(&format!("key_set.local.user.{set}")).unwrap();
             let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
             let sends = with_board(&folder, &id, &scratch, |installed| {
-                let mut running = glassdeck_widget::key_set::KeySet::start(installed);
+                let mut running = glassdeck_widget::key_set::KeySet::start(installed, None);
                 running.show(vec![glassdeck_widget::key_set::ShownKey { slot: 0, key: key.into(), options: Arc::default(), set_options: Arc::default(), size: (48, 48) }]);
                 running.press(0, true);
                 running.press(0, false);

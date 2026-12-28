@@ -191,10 +191,7 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSec
             eprintln!("emitting a preview update: {e}");
         }
     });
-    let cx = match Session::new(out, wake, secrets) {
-        Ok(cx) => cx,
-        Err(e) => return eprintln!("preview: {e:#}"),
-    };
+    let cx = Session::new(out, wake, secrets);
     let mut running: Option<Running> = None;
     let mut shown = ShownRun::default();
     let mut hidden = false;
@@ -256,22 +253,29 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSec
     }
 }
 
+/// A scratch folder no other session uses.
+fn own_scratch() -> PathBuf {
+    static SESSIONS: AtomicU32 = AtomicU32::new(0);
+    std::env::temp_dir().join(format!("glassdeck-preview-{}-{}", std::process::id(), SESSIONS.fetch_add(1, Ordering::Relaxed)))
+}
+
 impl Session {
-    pub(crate) fn new(out: Out, wake: Wake, secrets: Arc<ChosenSecrets>) -> Result<Self> {
-        Self::with_media(out, Media::watched(), Some(wake), secrets)
+    pub(crate) fn new(out: Out, wake: Wake, secrets: Arc<ChosenSecrets>) -> Self {
+        Self::with(own_scratch(), out, Services::new(Media::watched(), Stores::in_memory()), Some(wake), secrets)
     }
 
     /// A session that reports nothing playing and has no secrets, for stills: widgets draw their placeholders.
-    pub(crate) fn without_media(out: Out) -> Result<Self> {
-        Self::with_media(out, Media::nothing(), None, no_secrets())
+    pub(crate) fn without_media(out: Out) -> Self {
+        Self::without_media_in(own_scratch(), out)
     }
 
-    fn with_media(out: Out, media: Media, wake: Option<Wake>, secrets: Arc<ChosenSecrets>) -> Result<Self> {
-        let font = glassdeck_widget::built_in_font();
-        static SESSIONS: AtomicU32 = AtomicU32::new(0);
-        let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
-        let scratch = std::env::temp_dir().join(format!("glassdeck-preview-{}-{session}", std::process::id()));
-        Ok(Self { out, font, services: Services::new(media, Stores::in_memory()), scratch, wake, secrets })
+    /// The same, writing only in `scratch`.
+    pub(crate) fn without_media_in(scratch: PathBuf, out: Out) -> Self {
+        Self::with(scratch, out, Services::silent(), None, no_secrets())
+    }
+
+    fn with(scratch: PathBuf, out: Out, services: Services, wake: Option<Wake>, secrets: Arc<ChosenSecrets>) -> Self {
+        Self { out, font: glassdeck_widget::built_in_font(), services, scratch, wake, secrets }
     }
 
     fn log(&self, source: LogSource, level: LogLevel, text: String) {
@@ -300,10 +304,32 @@ pub(crate) enum Drawn {
     Stopped,
 }
 
-/// Runs what's due on both halves, hands the host half's output to the keyboard half, and returns the
-/// frame if one was drawn.
+/// Runs what's due on both halves, and returns the frame if one was drawn.
 pub(crate) fn step(cx: &Session, r: &mut Running) -> Drawn {
-    let now = Instant::now();
+    let pixels = run_due(cx, r, Instant::now());
+    if let Some(error) = r.instance.error() {
+        if r.reported.as_deref() == Some(error) {
+            return Drawn::Nothing;
+        }
+        r.reported = Some(error.to_owned());
+        cx.log(LogSource::Keyboard, LogLevel::Error, error.to_owned());
+        (cx.out)(PreviewChange::Failed { error: crate::script_errors::located(error) });
+        return Drawn::Stopped;
+    }
+    let Some(pixels) = pixels else { return Drawn::Nothing };
+    let Placement { w, h, .. } = r.instance.placement;
+    match png_of(&pixels, w, h) {
+        Ok(png) => Drawn::Frame { width: w, height: h, png },
+        Err(e) => {
+            cx.log(LogSource::Keyboard, LogLevel::Error, format!("encoding a frame: {e:#}"));
+            Drawn::Nothing
+        }
+    }
+}
+
+/// Runs what's due on both halves, hands the host half's output to the keyboard half, and gives the
+/// widget's new look as premultiplied ARGB, which is its error once it has stopped.
+pub(crate) fn run_due(cx: &Session, r: &mut Running, now: Instant) -> Option<Vec<u32>> {
     if let Some(host) = &r.host
         && let Err(e) = host.run_timers(now).and_then(|()| host.run_answers())
     {
@@ -314,24 +340,9 @@ pub(crate) fn step(cx: &Session, r: &mut Running) -> Drawn {
     let frame_dt = r.instance.wants_frame().then(|| r.last_frame.map_or(FRAME, |at| now - at));
     r.last_frame = frame_dt.map(|_| now);
     r.instance.tick(now, frame_dt);
-    let tile = r.instance.draw(cx.font, &r.live, Drawing::Cpu);
-    if let Some(error) = r.instance.error() {
-        if r.reported.as_deref() == Some(error) {
-            return Drawn::Nothing;
-        }
-        r.reported = Some(error.to_owned());
-        cx.log(LogSource::Keyboard, LogLevel::Error, error.to_owned());
-        (cx.out)(PreviewChange::Failed { error: crate::script_errors::located(error) });
-        return Drawn::Stopped;
-    }
-    let Some(glassdeck_widget::Drawn::Pixels(pixels)) = tile else { return Drawn::Nothing };
-    let Placement { w, h, .. } = r.instance.placement;
-    match png_of(&pixels, w, h) {
-        Ok(png) => Drawn::Frame { width: w, height: h, png },
-        Err(e) => {
-            cx.log(LogSource::Keyboard, LogLevel::Error, format!("encoding a frame: {e:#}"));
-            Drawn::Nothing
-        }
+    match r.instance.draw(cx.font, &r.live, Drawing::Cpu) {
+        Some(glassdeck_widget::Drawn::Pixels(pixels)) => Some(pixels),
+        Some(glassdeck_widget::Drawn::Scene(_)) | None => None,
     }
 }
 
@@ -506,7 +517,7 @@ mod tests {
     fn session() -> (Session, Rc<RefCell<Vec<PreviewChange>>>) {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&seen);
-        let cx = Session::new(Rc::new(move |update| sink.borrow_mut().push(update)), Arc::new(|| {}), no_secrets()).unwrap();
+        let cx = Session::new(Rc::new(move |update| sink.borrow_mut().push(update)), Arc::new(|| {}), no_secrets());
         (cx, seen)
     }
 

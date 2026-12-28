@@ -1,0 +1,200 @@
+//! What keys show, and their pixels.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Instant, SystemTime};
+
+use anyhow::{Context, Result, ensure};
+use glassdeck_key_layers::Options;
+use glassdeck_layout::keymap::Keymap;
+use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel};
+use glassdeck_mcp::{LogKind, OptionValues};
+use glassdeck_package::{BoardPictures, NothingToCompile, pack_folder};
+use glassdeck_widget::caps::{self, Cap, DrawnCap, Face, Labels};
+use glassdeck_widget::key_set::{KeySet, ShownKey, declare};
+use glassdeck_widget::{Installed, PackageScript, built_in_font};
+
+use super::log::Log;
+use super::presses::KeyChange;
+use super::request::{Package, check_options};
+use super::stack::Layer;
+use super::{Moment, Part, Studio};
+use crate::effect_preview::{LAYOUT, still_key};
+use crate::images::PANEL;
+
+const GAP: u32 = 12;
+const MARGIN: u32 = 24;
+
+pub fn keymap() -> Keymap {
+    Keymap::default_for(LAYOUT)
+}
+
+fn labels() -> Labels {
+    Labels { font: built_in_font(), variant: LAYOUT, keymap: keymap() }
+}
+
+/// Every key of the keyboard with its own label.
+pub fn plain() -> Vec<Layer> {
+    let labels = labels();
+    caps::draw(&labels, &caps::base_caps(&labels), PANEL.0 as usize, PANEL.1 as usize).iter().map(|cap| layer_of(cap, 0, 0)).collect()
+}
+
+fn layer_of(cap: &DrawnCap, x: u32, y: u32) -> Layer {
+    Layer::from_argb(cap.x + x, cap.y + y, (cap.w, cap.h), &cap.pixels)
+}
+
+/// A key set and the latest look of each of its keys. The keys it sends go nowhere.
+struct RunningSet {
+    id: String,
+    set: KeySet,
+    looks: BTreeMap<usize, Face>,
+    last_frame: Option<Instant>,
+    stopped: bool,
+    log: Log,
+}
+
+impl RunningSet {
+    fn start(installed: Installed, log: &Log) -> Self {
+        let id = installed.package.id().to_string();
+        let set = KeySet::start(installed, Some(log.printer(&id)));
+        Self { id, set, looks: BTreeMap::new(), last_frame: None, stopped: false, log: log.clone() }
+    }
+
+    fn step(&mut self, now: Instant) {
+        let since_last = self.set.wants_frame().then(|| self.last_frame.map_or(super::STEP, |at| now - at));
+        self.last_frame = since_last.map(|_| now);
+        self.set.tick(now, since_last);
+        let drawn = self.set.draw(built_in_font());
+        self.looks.extend(drawn.into_iter().map(|(shown, look)| (shown.slot, Face::Picture(Arc::new(look)))));
+        drop(self.set.take_sends());
+        if !self.stopped && let Some(error) = self.set.error() {
+            self.log.add(&self.id, LogKind::Error, error.to_owned());
+            self.looks.clear();
+            self.stopped = true;
+        }
+    }
+
+    fn look(&self, slot: usize) -> Face {
+        self.looks.get(&slot).cloned().unwrap_or(Face::Empty)
+    }
+}
+
+/// The key set in `package`, built.
+fn installed(package: &Package, studio: &Studio) -> Result<Installed> {
+    let deck = studio.scratch.join(format!("{}.deck", package.id));
+    let built = pack_folder(&package.folder, &deck).and_then(|packed| packed.write_board(&deck.with_extension("board"), NothingToCompile, BoardPictures::AsTheyAre));
+    Ok(Installed { package: Rc::new(built.map_err(|e| package.unbuildable(&e))?), modified: SystemTime::now() })
+}
+
+/// Every key of one key set side by side, each with its id.
+pub struct KeySheet {
+    running: RunningSet,
+    /// A key's place in here is its slot
+    keys: Vec<PlacedKey>,
+}
+
+struct PlacedKey {
+    id: String,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+impl KeySheet {
+    pub fn start(package: &Package, options: &OptionValues, studio: &Studio) -> Result<Self> {
+        let installed = installed(package, studio)?;
+        let declared = declare(&installed.package).map_err(|e| package.unbuildable(&e))?;
+        ensure!(!declared.is_empty(), "{} has no keys to draw. Its config.luau or manifest.json declares them", package.id);
+        let config = key_set_config(package)?;
+        let keys = grid(declared.into_keys().collect());
+        let given = SetOptions::split(options, &config)?;
+        let shown = keys.iter().enumerate().map(|(slot, key)| ShownKey {
+            slot,
+            key: key.id.clone(),
+            options: Arc::new(given.of_key(&key.id, &config)),
+            set_options: Arc::clone(&given.of_set),
+            size: (key.w, key.h),
+        });
+        let mut running = RunningSet::start(installed, &studio.log);
+        running.set.show(shown.collect());
+        Ok(Self { running, keys })
+    }
+
+    pub fn find(&self, id: &str) -> Result<usize> {
+        let ids = || self.keys.iter().map(|key| key.id.as_str()).collect::<Vec<_>>().join(", ");
+        self.keys.iter().position(|key| key.id == id).with_context(|| format!("{} has no key {id}. It has {}", self.running.id, ids()))
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        let right = self.keys.iter().map(|key| key.x + key.w).max().unwrap_or(0);
+        let bottom = self.keys.iter().map(|key| key.y + key.h).max().unwrap_or(0);
+        (right + MARGIN, bottom + MARGIN)
+    }
+
+    pub fn layers(&self) -> Vec<Layer> {
+        let cap = |(slot, key): (usize, &PlacedKey)| {
+            let look = Cap::Placed { name: key.id.clone(), face: self.running.look(slot) };
+            layer_of(&caps::draw_one(built_in_font(), &look, key.w, key.h), key.x, key.y)
+        };
+        self.keys.iter().enumerate().map(cap).collect()
+    }
+}
+
+impl Part for KeySheet {
+    fn key(&mut self, change: KeyChange, _: Instant) -> Result<()> {
+        self.running.set.press(change.key, change.down);
+        Ok(())
+    }
+
+    fn step(&mut self, moment: Moment) -> Result<()> {
+        self.running.step(moment.now);
+        Ok(())
+    }
+}
+
+/// The keys in rows, about as many across as down, each as big as a letter key or as wide as its id.
+fn grid(ids: Vec<String>) -> Vec<PlacedKey> {
+    let across = (1..).find(|across| across * across >= ids.len()).expect("some square is big enough");
+    let (w, h) = caps::cap_size(LAYOUT, usize::from(still_key()), PANEL.0 as usize, PANEL.1 as usize).expect("the J key is on the layout");
+    let mut keys: Vec<PlacedKey> = Vec::with_capacity(ids.len());
+    for (n, id) in ids.into_iter().enumerate() {
+        let x = if n % across == 0 { MARGIN } else { keys.last().map_or(MARGIN, |left| left.x + left.w + GAP) };
+        let row = u32::try_from(n / across).expect("a key set has few keys");
+        let w = w.max(caps::name_width(built_in_font(), &id));
+        keys.push(PlacedKey { id, x, y: MARGIN + row * (h + GAP), w, h });
+    }
+    keys
+}
+
+fn key_set_config(package: &Package) -> Result<KeySetConfig> {
+    match package.config()? {
+        Some(source) => KeySetScript::new(&source).first_pass().map_err(|e| package.unbuildable(&e)),
+        None => Ok(KeySetConfig { panel: Panel { items: Vec::new() }, keys: Vec::new() }),
+    }
+}
+
+/// The options given for a key set: some are the set's own, and some are each key's.
+struct SetOptions<'a> {
+    of_set: Arc<Options>,
+    given: &'a OptionValues,
+}
+
+impl<'a> SetOptions<'a> {
+    fn split(given: &'a OptionValues, config: &KeySetConfig) -> Result<Self> {
+        let panels: Vec<&Panel> = std::iter::once(&config.panel).chain(config.keys.iter().map(|key| &key.panel)).collect();
+        check_options(given, &panels)?;
+        Ok(Self { of_set: Arc::new(only(given, &config.panel)), given })
+    }
+
+    fn of_key(&self, id: &str, config: &KeySetConfig) -> Options {
+        config.key(id).map(|key| only(self.given, &key.panel)).unwrap_or_default()
+    }
+}
+
+/// The ones that `panel` has.
+fn only(given: &OptionValues, panel: &Panel) -> Options {
+    let has = |path: &str| panel.options().iter().any(|option| option.path.as_str() == path);
+    given.iter().filter(|(path, _)| has(path)).map(|(path, value)| (path.clone(), value.clone())).collect()
+}

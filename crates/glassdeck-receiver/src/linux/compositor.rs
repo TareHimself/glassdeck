@@ -33,7 +33,7 @@ use super::widget_painter::WidgetPainter;
 use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
 use crate::back_buffer::{self, BackBuffer};
-use crate::overlay::{Labels, Overlay};
+use crate::overlay::Overlay;
 use crate::presentation::Outcome;
 use crate::scanout::{CommitTally, Effect, EffectsChange, Event, Scanout, Update, next_commit, step, vblank_every};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
@@ -42,6 +42,7 @@ use crate::{request, screenshot};
 use crate::widgets::flat::Flat;
 use crate::widgets::{Change, LabelLayers, LayerChange};
 use glassdeck_gpu::widgets::rect::Rect;
+use glassdeck_widget::caps::Labels;
 use glassdeck_widget::{Drawing, Drawn};
 
 const CARD: &str = "/dev/dri/card0";

@@ -26,13 +26,13 @@ pub struct Folders {
 
 /// What to check, as an AI names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Target {
+pub enum Target {
     Item(ItemId),
     Folder(PathBuf),
 }
 
 impl Target {
-    fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self> {
         if Path::new(text).is_absolute() {
             return Ok(Self::Folder(text.into()));
         }

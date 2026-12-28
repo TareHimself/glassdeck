@@ -9,8 +9,13 @@ pub fn volume() -> Result<f64> {
     os::audio::volume()
 }
 
-pub fn set_volume(level: f64) -> Result<()> {
+pub fn check_volume(level: f64) -> Result<()> {
     ensure!((0.0..=1.0).contains(&level), "the volume goes from 0 to 1, not {level}");
+    Ok(())
+}
+
+pub fn set_volume(level: f64) -> Result<()> {
+    check_volume(level)?;
     os::audio::set_volume(level)
 }
 

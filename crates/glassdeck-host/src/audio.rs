@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use glassdeck_platform::audio as platform;
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 
@@ -22,10 +23,41 @@ const HIGHEST_HZ: f32 = 16_000.0;
 const FLOOR_DB: f32 = -60.0;
 pub const MAX_BANDS: usize = 64;
 
-pub type SharedAudio = Arc<AudioTap>;
+/// What a script's `audio` reaches.
+#[derive(Clone)]
+pub enum Audio {
+    Speakers(Arc<AudioTap>),
+    /// Nothing plays, and what a script sets goes nowhere
+    Silent,
+}
 
-pub fn audio_tap() -> SharedAudio {
-    Arc::new(AudioTap { capture: Arc::new(Mutex::new(Capture::NotStarted)), fft: FftPlanner::new().plan_fft_forward(WINDOW) })
+impl Audio {
+    pub fn speakers() -> Self {
+        Self::Speakers(Arc::new(AudioTap { capture: Arc::new(Mutex::new(Capture::NotStarted)), fft: FftPlanner::new().plan_fft_forward(WINDOW) }))
+    }
+
+    /// Loudness from 0 to 1 in `count` bands, spaced evenly in pitch from 40 Hz to 16 kHz.
+    pub fn bands(&self, count: usize) -> Result<Vec<f32>> {
+        ensure!((1..=MAX_BANDS).contains(&count), "audio.bands takes 1 to {MAX_BANDS} bands, not {count}");
+        match self {
+            Self::Speakers(tap) => tap.bands(count),
+            Self::Silent => Ok(vec![0.0; count]),
+        }
+    }
+
+    pub fn set_volume(&self, level: f64) -> Result<()> {
+        match self {
+            Self::Speakers(_) => platform::set_volume(level),
+            Self::Silent => platform::check_volume(level),
+        }
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Result<()> {
+        match self {
+            Self::Speakers(_) => platform::set_muted(muted),
+            Self::Silent => Ok(()),
+        }
+    }
 }
 
 /// The latest samples from the default output device, mixed to mono.
@@ -71,9 +103,7 @@ impl Capture {
 }
 
 impl AudioTap {
-    /// Loudness from 0 to 1 in `count` bands, spaced evenly in pitch from 40 Hz to 16 kHz.
-    pub fn bands(&self, count: usize) -> Result<Vec<f32>> {
-        ensure!((1..=MAX_BANDS).contains(&count), "audio.bands takes 1 to {MAX_BANDS} bands, not {count}");
+    fn bands(&self, count: usize) -> Result<Vec<f32>> {
         let (window, rate) = {
             let mut capture = self.capture.lock().expect("audio capture poisoned");
             match &mut *capture {
@@ -127,7 +157,7 @@ fn start(capture: Weak<Mutex<Capture>>) -> Result<()> {
     thread::Builder::new()
         .name("audio tap".into())
         .spawn(move || {
-            if let Err(e) = glassdeck_platform::audio::listen(&mut |arrived, rate| hear(&capture, arrived, rate))
+            if let Err(e) = platform::listen(&mut |arrived, rate| hear(&capture, arrived, rate))
                 && let Some(capture) = capture.upgrade()
             {
                 capture.lock().expect("audio capture poisoned").move_to(Capture::Failed(format!("{e:#}")));

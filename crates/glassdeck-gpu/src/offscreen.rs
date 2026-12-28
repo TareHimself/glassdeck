@@ -25,8 +25,8 @@ const GL_VERSION: (i32, i32) = (4, 3);
 
 type CreateContextAttribs = unsafe extern "system" fn(HDC, HGLRC, *const i32) -> HGLRC;
 
-/// Current on the thread that made it, which must be the only one to use it. Dropping one leaves the
-/// thread with no current context, so drop the old one before making its replacement.
+/// Current on the thread that made it, which must be the only one to use it. Making or dropping another one
+/// there takes that away, until `make_current`.
 pub struct Offscreen {
     pub gl: glow::Context,
     framebuffer: glow::Framebuffer,
@@ -96,6 +96,11 @@ impl Offscreen {
             let framebuffer = target(&gl, size)?;
             Ok(Self { gl, framebuffer, size, window, dc, context })
         }
+    }
+
+    pub fn make_current(&self) -> Result<()> {
+        // SAFETY: the handles were made in `new` on this thread, and live until the drop.
+        unsafe { wglMakeCurrent(self.dc, self.context) }.context("making the OpenGL context current")
     }
 
     pub fn framebuffer(&self) -> glow::Framebuffer {

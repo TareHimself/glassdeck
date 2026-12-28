@@ -158,6 +158,15 @@
       ],
       "instead": "native_for_tests in apps/desktop/src-tauri/src/native.rs, which skips only when the native folder is missing, then unwrap the load",
       "why": "if the library is broken, the test skips instead of failing, so nobody notices"
+    },
+    {
+      "name": "pictures-are-silent",
+      "pattern": "Services::new\\(",
+      "in": [
+        "apps/desktop/src-tauri/src/picture"
+      ],
+      "instead": "Services::silent() in crates/glassdeck-host/src/lib.rs, where nothing plays and a script can't change the volume",
+      "why": "the picture tools say that nothing is playing and that they only read, so a script must not hear the PC or change its sound"
     }
   ]
 }
