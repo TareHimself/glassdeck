@@ -8,26 +8,26 @@ local function icon(svg: string)
     end
 end
 
-local function sends(code: string)
+local function sends(id: SendKey)
     return function(key: Key)
-        script.send(code)
+        keyboard.send(id)
     end
 end
 
-script.keys.prev.on_draw(icon("M18 6v12l-9-6z M7 6v12"))
-script.keys.prev.on_pressed(sends("KC_MEDIA_PREV_TRACK"))
+script.actions.prev.on_draw(icon("M18 6v12l-9-6z M7 6v12"))
+script.actions.prev.on_pressed(sends(keyboard.keys.PreviousTrack))
 
-script.keys.play.on_draw(icon("M8 5v14l11-7z"))
-script.keys.play.on_pressed(sends("KC_MEDIA_PLAY_PAUSE"))
+script.actions.play.on_draw(icon("M8 5v14l11-7z"))
+script.actions.play.on_pressed(sends(keyboard.keys.PlayPause))
 
-script.keys.next.on_draw(icon("M6 6v12l9-6z M17 6v12"))
-script.keys.next.on_pressed(sends("KC_MEDIA_NEXT_TRACK"))
+script.actions.next.on_draw(icon("M6 6v12l9-6z M17 6v12"))
+script.actions.next.on_pressed(sends(keyboard.keys.NextTrack))
 
-script.keys.mute.on_draw(icon("M4 9h4l5-4v14l-5-4H4z M17 9l4 6 M21 9l-4 6"))
-script.keys.mute.on_pressed(sends("KC_AUDIO_MUTE"))
+script.actions.mute.on_draw(icon("M4 9h4l5-4v14l-5-4H4z M17 9l4 6 M21 9l-4 6"))
+script.actions.mute.on_pressed(sends(keyboard.keys.Mute))
 
-script.keys.vol_down.on_draw(icon("M4 9h4l5-4v14l-5-4H4z M17 12h4"))
-script.keys.vol_down.on_pressed(sends("KC_AUDIO_VOL_DOWN"))
+script.actions.vol_down.on_draw(icon("M4 9h4l5-4v14l-5-4H4z M17 12h4"))
+script.actions.vol_down.on_pressed(sends(keyboard.keys.VolumeDown))
 
-script.keys.vol_up.on_draw(icon("M4 9h4l5-4v14l-5-4H4z M17 12h4 M19 10v4"))
-script.keys.vol_up.on_pressed(sends("KC_AUDIO_VOL_UP"))
+script.actions.vol_up.on_draw(icon("M4 9h4l5-4v14l-5-4H4z M17 12h4 M19 10v4"))
+script.actions.vol_up.on_pressed(sends(keyboard.keys.VolumeUp))

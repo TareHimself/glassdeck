@@ -285,6 +285,30 @@ fn an_ai_gets_types_and_an_example_that_passes_for_every_kind() {
 }
 
 #[test]
+fn an_ai_finds_unknown_keys_and_old_names_in_a_key_set() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("key-names", native);
+    let folder = room.project().join("key_set.local.user.media");
+    copy(&Path::new(REPO).join("content/key-sets/media"), &folder);
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        for (line, says) in [
+            ("keyboard.send(keyboard.keys.PlayPuase)", "PlayPuase"),
+            ("keyboard.send(\"KC_F13\")", "KC_F13"),
+            ("script.send(\"KC_F13\")", "script.send is now keyboard.send"),
+            ("keyboard.send(keyboard.keys.LeftFn)", "LeftFn"),
+        ] {
+            fs::write(folder.join("keyboard.luau"), format!("script.actions.play.on_pressed(function()\n    {line}\nend)\n")).unwrap();
+            problem_at(&ai.check(folder.to_str().unwrap()).await, "keyboard.luau", 2, says);
+        }
+        fs::write(folder.join("config.luau"), "\nkey(\"play\", \"Play\")\n").unwrap();
+        problem_at(&ai.check(folder.to_str().unwrap()).await, "config.luau", 2, "key(...) is now action(...)");
+        app.abort();
+    });
+}
+
+#[test]
 fn an_ai_finds_a_packages_mistakes_at_their_file_and_line() {
     let Some(native) = native_for_tests() else { return };
     let room = Room::with_checkers("mistakes", native);
@@ -298,7 +322,7 @@ fn an_ai_finds_a_packages_mistakes_at_their_file_and_line() {
     };
     let typed = broken("widgets/clock", "typed", "keyboard.luau", "script.on_draw(function(ui: Ui)\n    local wrong: number = \"text\"\nend)\n");
     let crashing = broken("widgets/clock", "crashing", "config.luau", "local a: any = nil\nprint(a.b)\n");
-    let built_in = broken("key-sets/media", "built-in", "config.luau", "\n\nkey(\"a\", { titl = \"x\" } :: any)\n");
+    let built_in = broken("key-sets/media", "built-in", "config.luau", "\n\naction(\"a\", { titl = \"x\" } :: any)\n");
     let looping = broken("widgets/clock", "looping", "config.luau", "while true do end\n");
     let canvas = broken("canvases/gradient", "canvas", "canvas.slang", "import glassdeck;\n\nfloat broken( { return nope; }\n");
     let effect = broken("effects/ripple", "effect", "effect.slang", "import glassdeck;\nfloat broken( { return nope; }\n");
@@ -326,7 +350,7 @@ fn an_ai_finds_a_packages_mistakes_at_their_file_and_line() {
         problem_at(&shader, "canvas.slang", 3, "unexpected");
         assert_eq!(shader["checked"][0]["files"], json!(["manifest.json", "canvas.slang"]), "the check stops at the shader");
         let clash = ai.check(clash.to_str().unwrap()).await;
-        assert!(clash["problems"][0]["message"].as_str().unwrap().contains("the designed key play has the id of a key"), "{clash:#}");
+        assert!(clash["problems"][0]["message"].as_str().unwrap().contains("the designed key play has the id of an action"), "{clash:#}");
         assert_eq!(clash["checked"][0]["files"], json!(["manifest.json", "keyboard.luau", "config.luau"]));
         problem_at(&ai.check(&effect).await, "effect.slang", 2, "unexpected");
         problem_at(&ai.check(&manifest).await, "manifest.json", 4, "expected");
@@ -353,7 +377,7 @@ fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
     let media = add_sample(&room.library(), "key-sets/media");
     let shortcuts = add_sample(&room.library(), "key-sets/shortcuts");
     let own = add_sample(&room.project(), "key-sets/shortcuts");
-    fs::write(room.project().join(&own).join("config.luau"), "key(\"mine\", \"Mine\")\n").unwrap();
+    fs::write(room.project().join(&own).join("config.luau"), "action(\"mine\", \"Mine\")\n").unwrap();
     fs::write(room.project().join(&own).join("keyboard.luau"), "").unwrap();
     let nowhere = "key_set.local.user.nowhere";
     let wrong = json!({

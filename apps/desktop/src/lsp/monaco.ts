@@ -1,6 +1,7 @@
 import * as monaco from "monaco-editor";
 import { LUAU, SLANG } from "../languages";
 import type { LanguageClient } from "./client";
+import { withShortLists } from "./shortLists";
 
 type Range = { start: { line: number; character: number }; end: { line: number; character: number } };
 type Markup = string | { kind?: string; language?: string; value: string };
@@ -66,7 +67,7 @@ export function serve(model: monaco.editor.ITextModel, client: LanguageClient, f
     monaco.editor.setModelMarkers(
       model,
       "lsp",
-      diagnostics.map((d) => ({ ...toMonacoRange(d.range), severity: SEVERITY[d.severity ?? 1] ?? monaco.MarkerSeverity.Error, message: d.message, source: d.source })),
+      diagnostics.map((d) => ({ ...toMonacoRange(d.range), severity: SEVERITY[d.severity ?? 1] ?? monaco.MarkerSeverity.Error, message: withShortLists(d.message), source: d.source })),
     );
   });
   const key = model.uri.toString();

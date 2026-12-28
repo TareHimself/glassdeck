@@ -73,19 +73,17 @@ pub async fn draw_pressed_key(id: String, key: String, w: u32, h: u32) -> Result
     in_library(move |root| key_layers::draw_pressed_key(root, &id, &key, (w, h), &key_set_scratch())).await
 }
 
-/// A key as a layer places it, drawn with its own options and the layer's for its set.
+/// What a layer puts on a key, as it draws there, with the layer's options for its set.
 #[tauri::command]
 #[specta::specta]
 pub async fn draw_placed_key(
-    id: String,
-    key: String,
-    options: serde_json::Map<String, serde_json::Value>,
+    on: key_layers::OnKey,
+    placed: key_layers::Placed,
     set_options: serde_json::Map<String, serde_json::Value>,
     w: u32,
     h: u32,
 ) -> Result<String, LibraryError> {
-    let id = library::parse_id(&id)?;
-    in_library(move |root| key_layers::draw_placed_key(root, &id, &key, options, set_options, (w, h), &key_set_scratch())).await
+    in_library(move |root| key_layers::draw_placed_key(root, &on, placed, set_options, (w, h), &key_set_scratch())).await
 }
 
 /// Every key of a saved key set as it draws itself, for the libraries and the layer editor.

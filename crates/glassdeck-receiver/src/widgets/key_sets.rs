@@ -141,7 +141,7 @@ mod tests {
 
     const CONFIG: &str = r##"
         option("account", field.text("b"))
-        key("play", "Play", { prevents_default = true }, function()
+        action("play", "Play", { prevents_default = true }, function()
             option("color", field.text("blue"))
         end)
     "##;
@@ -149,11 +149,11 @@ mod tests {
     const SCRIPT: &str = r##"
         local account = ""
         script.on_options(function(options) account = options.account end)
-        script.keys.play.on_draw(function(key, ui)
+        script.actions.play.on_draw(function(key, ui)
             assert(key.options.color == "red" and account == "a")
             ui:rect({ size = ui.size, fill = color.hex("#ff0000") })
         end)
-        script.keys.play.on_pressed(function() script.send("KC_MEDIA_PLAY_PAUSE") end)
+        script.actions.play.on_pressed(function() keyboard.send(keyboard.keys.PlayPause) end)
     "##;
 
     fn install(folder: &Path, script: &str) {
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_set_that_breaks_gives_its_keys_back_until_its_replaced() {
-        let mut receiver = Receiver::new("breaks", "script.keys.play.on_pressed(function() error('broke') end)");
+        let mut receiver = Receiver::new("breaks", "script.actions.play.on_pressed(function() error('broke') end)");
         let slot = receiver.key_sets.shown.values().next().unwrap()[0].slot;
         receiver.publish();
         assert!(receiver.masked());

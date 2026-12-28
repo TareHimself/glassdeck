@@ -39,11 +39,11 @@ function freeId(prefix: string, taken: string[]): string {
 
 const NEW_SCRIPTED_TITLE = "New scripted key";
 
-const scriptedKeyConfig = (id: string) => `key("${id}", "${NEW_SCRIPTED_TITLE}", { prevents_default = true })\n`;
+const scriptedKeyConfig = (id: string) => `action("${id}", "${NEW_SCRIPTED_TITLE}", { prevents_default = true })\n`;
 
 function scriptedKeyHandlers(id: string): string {
   return `
-local ${id}_key = script.keys.${id}
+local ${id}_key = script.actions.${id}
 
 ${id}_key.on_pressed(function(key: Key)
 end)
@@ -83,7 +83,7 @@ export function KeySetEditor() {
 
   const drawAgain = (summary: KeySetSummary) => {
     setPressedFaces(new Map());
-    forgetFaces(summary);
+    forgetFaces(summary.id);
   };
 
   /** Lets go of what was drawn or added before the set's files were as `summary` lists them. */

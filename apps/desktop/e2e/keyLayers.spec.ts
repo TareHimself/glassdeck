@@ -192,7 +192,7 @@ test("a new scripted key is declared in config.luau and handled in keyboard.luau
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
   const files = await page.evaluate((id) => window.glassdeckMock?.savedFiles(id), obs);
   const text = (name: string) => files?.find((f) => f.name === name)?.text ?? "";
-  expect(text("config.luau")).toContain('key("scripted_1", "New scripted key", { prevents_default = true })');
+  expect(text("config.luau")).toContain('action("scripted_1", "New scripted key", { prevents_default = true })');
   for (const handler of ["on_pressed(function(key: Key)", "on_released(function(key: Key)", "on_draw(function(key: Key, ui: Ui)"]) expect(text("keyboard.luau")).toContain(`scripted_1_key.${handler}`);
 });
 
@@ -206,6 +206,24 @@ test("saving a key set asks for its keys' faces again", async ({ page }) => {
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
   await expect.poll(drawn).toBe(before + 1);
+});
+
+test("saving a key set draws its actions on layers again", async ({ page }) => {
+  const drawn = () => page.evaluate(() => window.glassdeckMock?.commandCalls("draw_placed_key") ?? 0);
+  await page.goto("/layers");
+  await expect.poll(drawn).toBeGreaterThan(0);
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("link", { name: "Key sets" }).click();
+  await page.getByRole("link", { name: "OBS", exact: true }).click();
+  await page.getByRole("link", { name: "Edit code" }).click();
+  await page.locator(".monaco-editor .view-lines").click();
+  await page.keyboard.insertText("-- another look");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  const before = await drawn();
+  await page.getByRole("link", { name: "← Key sets" }).click();
+  await page.getByRole("link", { name: "Layers" }).click();
+  await expect.poll(drawn).toBeGreaterThan(before);
 });
 
 test("the Layer editor saves scripted keys as actions and designed keys as visuals", async ({ page }) => {

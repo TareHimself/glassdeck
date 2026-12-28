@@ -43,8 +43,8 @@ export const commands = {
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
 	saveKeySet: (id: string, opened: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<Saved<KeySetSummary>, LibraryError>(__TAURI_INVOKE("save_key_set", { id, opened, edit, designed }, options)),
 	drawPressedKey: (id: string, key: string, w: number, h: number, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_pressed_key", { id, key, w, h }, options)),
-	/**  A key as a layer places it, drawn with its own options and the layer's for its set. */
-	drawPlacedKey: (id: string, key: string, options: { [key in string]: Value }, setOptions: { [key in string]: Value }, w: number, h: number, _options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_placed_key", { id, key, options, setOptions, w, h }, _options)),
+	/**  What a layer puts on a key, as it draws there, with the layer's options for its set. */
+	drawPlacedKey: (on: OnKey, placed: Placed, setOptions: { [key in string]: Value }, w: number, h: number, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_placed_key", { on, placed, setOptions, w, h }, options)),
 	/**  Every key of a saved key set as it draws itself, for the libraries and the layer editor. */
 	drawSetKeys: (id: string, w: number, h: number, options?: InvokeOptions) => typedError<DrawnKey[], LibraryError>(__TAURI_INVOKE("draw_set_keys", { id, w, h }, options)),
 	/**  A key set's options in a layer: the set's own, and `key`'s when one is picked. */
@@ -956,6 +956,12 @@ export type OlderApi = {
 
 /**  What closing the window does. */
 export type OnClose = "tray" | "quit";
+
+/**  The key a layer puts something on, by its id, and whether Fn is held. */
+export type OnKey = {
+	id: string,
+	with_fn: boolean,
+};
 
 export type OptionKind = { type: "color"; default: string; alpha: boolean } | { type: "range"; default: number | null; min: number | null; max: number | null; step: number | null; unit: string | null } | { type: "number"; default: number | null; min: number | null; max: number | null; step: number | null; unit: string | null } | { type: "toggle"; default: boolean } | { type: "text"; default: string; placeholder: string | null; max_length: number | null } | { type: "choice"; default: string; values: string[] };
 

@@ -11,14 +11,19 @@ use anyhow::anyhow;
 use base64::Engine;
 
 use glassdeck_key_layers::doc::{layer_file_name, placeable, DeclaredKeys, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
+use glassdeck_key_layers::FwLayer;
 use glassdeck_layout::Variant;
 use glassdeck_layout::key_id::KeyId;
+use glassdeck_layout::keymap::Keymap;
 use glassdeck_package::{json_hash, new_manifest, write_details, Deck, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
 
+use glassdeck_widget::key_set::{KeySet, NamedKey, ShownKey};
+
 use crate::check::problem::json_message;
+use crate::effect_preview::{LAYOUT, still_key};
 use crate::logged::logged;
 use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
 use crate::revision::{self, Saved};
@@ -381,22 +386,48 @@ fn designed_details(designed: Vec<DesignedKeyEdit>) -> Result<Vec<DesignedKey>, 
 
 /// A key as the saved set draws it while it's held down, as a `data:` PNG URL. `w` and `h` are the key's size in pixels.
 pub fn draw_pressed_key(root: &Path, id: &QualifiedId, key: &str, (w, h): (u32, u32), scratch: &Path) -> Result<String, LibraryError> {
-    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Arc::default(), set_options: Arc::default(), size: (w, h) }, true, scratch)
+    draw_alone(root, id, ShownKey { slot: 0, on: preview_key(), id: key.to_owned(), options: Arc::default(), set_options: Arc::default(), size: (w, h) }, true, scratch)
 }
 
-/// A key as a layer places it, drawn with that layer's values for its set and its own options.
-pub fn draw_placed_key(root: &Path, id: &QualifiedId, key: &str, options: Map<String, Json>, set_options: Map<String, Json>, size: (u32, u32), scratch: &Path) -> Result<String, LibraryError> {
-    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Arc::new(options), set_options: Arc::new(set_options), size }, false, scratch)
+/// The key a layer puts something on, by its id, and whether Fn is held.
+#[derive(Clone, Debug, Deserialize, Type)]
+pub struct OnKey {
+    pub id: String,
+    pub with_fn: bool,
 }
 
-fn draw_alone(root: &Path, id: &QualifiedId, shown: glassdeck_widget::key_set::ShownKey, pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
+/// What a layer puts on a key, as it draws there, with that layer's values for its set.
+pub fn draw_placed_key(root: &Path, on: &OnKey, placed: Placed, set_options: Map<String, Json>, size: (u32, u32), scratch: &Path) -> Result<String, LibraryError> {
+    let placed = PlacedKey::from(placed);
+    let set = library::parse_id(placed.set())?;
+    let key = KeyId::parse(&on.id).map_err(|e| failed("finding the key to draw on")(e.into()))?;
+    let on = named_key(key, if on.with_fn { FwLayer::Fn } else { FwLayer::Base });
+    let id = placed.id().to_owned();
+    let options = match placed {
+        PlacedKey::Action { options, .. } => options,
+        PlacedKey::Visual { .. } => Map::new(),
+    };
+    draw_alone(root, &set, ShownKey { slot: 0, on, id, options: Arc::new(options), set_options: Arc::new(set_options), size }, false, scratch)
+}
+
+/// The key a set's keys are drawn on when no layer has put them on one.
+pub fn preview_key() -> NamedKey {
+    named_key(KeyId::at(usize::from(still_key()), LAYOUT).expect("the preview's key is on the board"), FwLayer::Base)
+}
+
+fn named_key(id: KeyId, layer: FwLayer) -> NamedKey {
+    let label = id.position(LAYOUT).map(|at| Keymap::default_for(LAYOUT).label(layer.keymap_layer(), at)).unwrap_or_default();
+    NamedKey { id, label }
+}
+
+fn draw_alone(root: &Path, id: &QualifiedId, shown: ShownKey, pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
     let png = alone_png(&folder, id, shown, pressed, scratch).map_err(failed("drawing a key"))?;
     Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
 }
 
-fn alone_png(folder: &Path, id: &QualifiedId, shown: glassdeck_widget::key_set::ShownKey, pressed: bool, scratch: &Path) -> anyhow::Result<Vec<u8>> {
-    let drawn = with_board(folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font()))?;
+fn alone_png(folder: &Path, id: &QualifiedId, shown: ShownKey, pressed: bool, scratch: &Path) -> anyhow::Result<Vec<u8>> {
+    let drawn = with_board(folder, id, scratch, |installed| KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font()))?;
     Ok(drawn.encode_png()?)
 }
 
@@ -414,9 +445,9 @@ pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch:
     let shown = keys
         .iter()
         .enumerate()
-        .map(|(slot, key)| glassdeck_widget::key_set::ShownKey { slot, key: key.id.clone(), options: Arc::default(), set_options: Arc::default(), size: (w, h) })
+        .map(|(slot, key)| ShownKey { slot, on: preview_key(), id: key.id.clone(), options: Arc::default(), set_options: Arc::default(), size: (w, h) })
         .collect();
-    let drawn = with_board(&folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font())).map_err(failed("drawing a key set"))?;
+    let drawn = with_board(&folder, id, scratch, |installed| KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font())).map_err(failed("drawing a key set"))?;
     drawn
         .into_iter()
         .map(|(key, pixmap)| Ok(DrawnKey { key, face: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(pixmap.encode_png()?)) }))
@@ -464,13 +495,13 @@ pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<Key
 
 fn starting_config(title: &str) -> String {
     let title = luau_string(title);
-    format!("key(\"main\", {title}, {{ prevents_default = true }})\n")
+    format!("action(\"main\", {title}, {{ prevents_default = true }})\n")
 }
 
 fn starting_script(title: &str) -> String {
     let title = luau_string(title);
     format!(
-        "script.keys.main.on_draw(function(key: MainKey, ui: Ui)\n    ui:text({title}, {{ size = ui.size, font_size = ui.size.y * 0.25, align = \"center\" }})\nend)\n"
+        "script.actions.main.on_draw(function(key: MainKey, ui: Ui)\n    ui:text({title}, {{ size = ui.size, font_size = ui.size.y * 0.25, align = \"center\" }})\nend)\n"
     )
 }
 
@@ -482,7 +513,17 @@ pub fn placeable_ids(variant: Variant) -> Vec<Option<&'static str>> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    fn on_f7() -> OnKey {
+        OnKey { id: "F7".into(), with_fn: false }
+    }
+
+    fn placed(set: &QualifiedId, action: &str, options: Json) -> Placed {
+        Placed::Action { set: set.to_string(), id: action.into(), options: options.as_object().unwrap().clone() }
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("glassdeck-key-layers-{name}-{}", std::process::id()));
@@ -602,8 +643,8 @@ mod tests {
             let id = QualifiedId::parse(&format!("key_set.local.user.{set}")).unwrap();
             let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
             let sends = with_board(&folder, &id, &scratch, |installed| {
-                let mut running = glassdeck_widget::key_set::KeySet::start(installed, None);
-                running.show(vec![glassdeck_widget::key_set::ShownKey { slot: 0, key: key.into(), options: Arc::default(), set_options: Arc::default(), size: (48, 48) }]);
+                let mut running = KeySet::start(installed, None);
+                running.show(vec![ShownKey { slot: 0, on: preview_key(), id: key.into(), options: Arc::default(), set_options: Arc::default(), size: (48, 48) }]);
                 running.press(0, true);
                 running.press(0, false);
                 Ok(running.take_sends())
@@ -615,7 +656,7 @@ mod tests {
             let drawn = draw_set_keys(&root, &id, (48, 48), &scratch).unwrap();
             assert!(drawn.iter().all(|k| k.face.starts_with("data:image/png;base64,")), "{set} draws every key");
             for k in &drawn {
-                let alone = draw_placed_key(&root, &id, &k.key, Map::new(), Map::new(), (96, 96), &scratch).unwrap_or_else(|e| panic!("{set}/{} draws alone: {e:?}", k.key));
+                let alone = draw_placed_key(&root, &on_f7(), placed(&id, &k.key, json!({})), Map::new(), (96, 96), &scratch).unwrap_or_else(|e| panic!("{set}/{} draws alone: {e:?}", k.key));
                 assert!(alone.starts_with("data:image/png;base64,"), "{set}/{} draws alone", k.key);
             }
         }
@@ -630,7 +671,7 @@ mod tests {
         let id = QualifiedId::parse("key_set.local.user.media").unwrap();
         std::thread::scope(|threads| {
             for _ in 0..8 {
-                threads.spawn(|| draw_placed_key(&root, &id, "play", Map::new(), Map::new(), (16, 16), &scratch).unwrap());
+                threads.spawn(|| draw_placed_key(&root, &on_f7(), placed(&id, "play", json!({})), Map::new(), (16, 16), &scratch).unwrap());
             }
         });
         fs::remove_dir_all(&root).unwrap();
@@ -664,10 +705,10 @@ mod tests {
         let made = create_key_set(&root, NewKeySet { title: "OBS".into(), id: "local.user.obs-placed".into() }, &scratch).unwrap();
         let id = QualifiedId::parse(&made.id).unwrap();
         let file = |name: &str, text: &str| SourceFile { name: name.into(), text: text.into() };
-        let config = "option(\"accent\", field.color(color.hex(\"#ff0000\")))\nkey(\"scene\", \"Scene\", nil, function() option(\"number\", field.number(1)) end)\n";
-        let keyboard = "local accent = color.hex(\"#ff0000\")\nscript.on_options(function(options) accent = options.accent end)\nscript.keys.scene.on_draw(function(key, ui) ui:rect({ size = vector.create(ui.size.x, key.options.number), fill = accent }) end)\n";
+        let config = "option(\"accent\", field.color(color.hex(\"#ff0000\")))\naction(\"scene\", \"Scene\", nil, function() option(\"number\", field.number(1)) end)\n";
+        let keyboard = "local accent = color.hex(\"#ff0000\")\nscript.on_options(function(options) accent = options.accent end)\nscript.actions.scene.on_draw(function(key, ui) ui:rect({ size = vector.create(ui.size.x, key.options.number), fill = accent }) end)\n";
         save_key_set(&root, &id, &revision_of(&root, &id, &scratch), SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![file(CONFIG_SCRIPT, config), file(KEYBOARD_SCRIPT, keyboard)] }, Vec::new(), &scratch).unwrap();
-        let draw = |options: Json, set_options: Json| draw_placed_key(&root, &id, "scene", options.as_object().unwrap().clone(), set_options.as_object().unwrap().clone(), (16, 16), &scratch).unwrap();
+        let draw = |options: Json, set_options: Json| draw_placed_key(&root, &on_f7(), placed(&id, "scene", options), set_options.as_object().unwrap().clone(), (16, 16), &scratch).unwrap();
         let none = serde_json::json!({});
         let plain = draw(none.clone(), none.clone());
         let together = draw_set_keys(&root, &id, (16, 16), &scratch).unwrap();
@@ -685,7 +726,7 @@ mod tests {
         let id = QualifiedId::parse(&made.id).unwrap();
         let read = read_key_set(&root, &id, &scratch).unwrap();
         assert_eq!(read.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), [CONFIG_SCRIPT, KEYBOARD_SCRIPT]);
-        let config = "key(\"record\", \"Record\", { prevents_default = true })\nkey(\"replay\", \"Replay\")\n";
+        let config = "action(\"record\", \"Record\", { prevents_default = true })\naction(\"replay\", \"Replay\")\n";
         let edit = |text: &str| SourceEdit { title: "OBS".into(), version: "1.0.1".into(), files: vec![SourceFile { name: CONFIG_SCRIPT.into(), text: text.into() }] };
         let Saved { summary: saved, revision } = save_key_set(&root, &id, &read.revision, edit(config), Vec::new(), &scratch).unwrap();
         assert_eq!(saved.version, "1.0.1");
@@ -712,8 +753,8 @@ mod tests {
         let Saved { summary: saved, revision } = save_key_set(&root, &id, &revision_of(&root, &id, &scratch), edit.clone(), vec![replay], &scratch).unwrap();
         assert_eq!(saved.problem, None);
         assert_eq!(saved.keys, [SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false, design: Some(design.clone()) }]);
-        assert!(draw_placed_key(&root, &id, "replay", Map::new(), Map::new(), (24, 24), &scratch).unwrap().starts_with("data:image/png;base64,"));
-        assert!(draw_placed_key(&root, &id, "gone", Map::new(), Map::new(), (24, 24), &scratch).is_err(), "a key the set doesn't have");
+        assert!(draw_placed_key(&root, &on_f7(), placed(&id, "replay", json!({})), Map::new(), (24, 24), &scratch).unwrap().starts_with("data:image/png;base64,"));
+        assert!(draw_placed_key(&root, &on_f7(), placed(&id, "gone", json!({})), Map::new(), (24, 24), &scratch).is_err(), "a key the set doesn't have");
 
         let twice = vec![
             DesignedKeyEdit { id: "a".into(), title: "A".into(), design: design.clone() },

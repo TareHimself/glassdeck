@@ -5,6 +5,8 @@
 export type Key = {
     -- Counts from 1, in the keyboard layout's order: row by row, left to right.
     index: number,
+    -- Its id, such as "F7", which is the same whatever the key types. Compare it with `keyboard.keys.F7`.
+    id: BoardKey,
     -- The middle of the key. In a script effect's `press.key`, it's measured from the press's drawing area.
     center: vector,
     -- The key's width and height.

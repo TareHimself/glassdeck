@@ -187,7 +187,7 @@ export function useOverviewPicture(draft: Theme | null) {
 function useKeyLooks(draft: Theme, layout: PanelLayout | null, view: View, selected: string | null = null): { looks: CapLook[]; fnKeys: number[] } {
   const layers = itemsOf(useLayers());
   const sets = itemsOf(useKeySets());
-  const placedFace = usePlacedFaces(sets, layers.map((l) => l.layer));
+  const placedFace = usePlacedFaces(sets, layers.map((l) => l.layer), view === "fn");
   const placedKeys = usePlacedKeys();
   if (!layout) return { looks: [], fnKeys: [] };
 

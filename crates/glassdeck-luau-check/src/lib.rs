@@ -74,7 +74,7 @@ impl LuauChecker {
         let status = unsafe { (self.check)(definitions.as_ptr(), count, script, &mut text) };
         let text = self.take(text);
         match status {
-            OK => Ok(text.lines().map(str::to_owned).collect()),
+            OK => Ok(text.lines().map(with_short_lists).collect()),
             DEFINITIONS_FAILED => bail!("Luau's type definitions didn't load:\n{}", text.trim_end()),
             other => bail!("the Luau checker failed with status {other}"),
         }
@@ -92,6 +92,32 @@ impl LuauChecker {
             owned
         }
     }
+}
+
+const TEXTS_SHOWN: usize = 5;
+
+/// `problem` with each long list of texts, such as every key's id, cut to its first few. The editor's
+/// `withShortLists` does the same.
+fn with_short_lists(problem: &str) -> String {
+    let between = "\" | \"";
+    let mut parts = problem.split(between);
+    let mut short = parts.next().unwrap_or_default().to_owned();
+    let mut texts = 1;
+    for part in parts {
+        texts += 1;
+        let end = part.find(['"', '\'']);
+        if texts <= TEXTS_SHOWN {
+            short.extend([between, part]);
+        } else if let Some(end) = end {
+            let after = part[end..].trim_start_matches('"');
+            short.push_str("\" | ...");
+            short.push_str(after.split_once("*TRUNCATED*").map_or(after, |(_, after)| after));
+        }
+        if end.is_some() {
+            texts = 1;
+        }
+    }
+    short
 }
 
 /// The canvas and widget script APIs, as the type checker reads them.
@@ -116,14 +142,24 @@ pub mod definitions {
     pub const KEYBOARD: &str = include_str!("../../glassdeck-luau/types/keyboard.d.luau");
     /// The keys, which key effects and backgrounds add
     pub const KEYS: &str = include_str!("../../glassdeck-luau/types/keys.d.luau");
+    /// `keyboard`, for every `keyboard.luau` but a key set's
+    pub const KEY_NAMES: &str = include_str!("../../glassdeck-luau/types/key-names.d.luau");
     /// A widget's `keyboard.luau`: its `script` table and the host half's messages
     pub const WIDGET: &str = include_str!("../../glassdeck-luau/types/widget.d.luau");
-    /// A key set's `keyboard.luau`: `Key` and its `script` before its keys
+    /// A key set's `keyboard.luau`: `Key`, its `keyboard`, and its `script` before its actions
     pub const KEY_SET: &str = include_str!("../../glassdeck-luau/types/key-set.d.luau");
-    /// A key set's `config.luau`: `key`
+    /// A key set's `config.luau`: `action`
     pub const KEY_SET_CONFIG: &str = include_str!("../../glassdeck-luau/types/key-set-config.d.luau");
-    /// A key set's `config.luau` reads the set's values or a key's in `current`, so it isn't typed
+    /// A key set's `config.luau` reads the set's values or an action's in `current`, so it isn't typed
     pub const ANY_CURRENT: &str = "declare current: any\n";
+    /// The names key sets had before actions, typed so that using one says what to write instead
+    pub const OLD_KEY_SET: &str = "declare extern type ScriptKeysIsNowScriptActions with\nend\n\n\
+        declare extern type OldKeySet extends KeySet with\n    \
+        keys: ScriptKeysIsNowScriptActions\n    \
+        send: \"script.send is now keyboard.send\"\n    \
+        hold: \"script.hold is now keyboard.hold\"\n    \
+        release: \"script.release is now keyboard.release\"\nend\n";
+    pub const OLD_KEY_SET_CONFIG: &str = "declare key: \"key(...) is now action(...)\"\n";
     /// A controller's `keyboard.luau`: `layers.controlled`
     pub const CONTROLLER: &str = include_str!("../../glassdeck-luau/types/controller.d.luau");
     /// A script key effect's `keyboard.luau`: its `script` table and `Press`
@@ -182,8 +218,10 @@ pub mod definitions {
         HostBridge,
         Resources,
         Inputs,
-        /// A key set's keys, typed from its `config.luau`, and `script` with them
-        KeySetKeys,
+        /// Every key's id
+        KeyIds,
+        /// A key set's actions, typed from its `config.luau`, and `script` with them
+        KeySetActions,
     }
 
     const fn api(name: &'static str, text: &'static str) -> TypeFile {
@@ -194,7 +232,7 @@ pub mod definitions {
         TypeFile { name, source: TypeSource::Made(made) }
     }
 
-    const EVERY_KEYBOARD: [TypeFile; 8] = [
+    const EVERY_KEYBOARD: [TypeFile; 9] = [
         made("standard.d.luau", Made::Standard),
         api("color.d.luau", COLOR),
         api("shared.d.luau", SHARED),
@@ -203,6 +241,7 @@ pub mod definitions {
         made("keyboard-bridge.d.luau", Made::KeyboardBridge),
         api("common.d.luau", COMMON),
         api("keyboard.d.luau", KEYBOARD),
+        made("key-ids.d.luau", Made::KeyIds),
     ];
 
     impl ScriptApi {
@@ -221,15 +260,17 @@ pub mod definitions {
 
         /// In the order they have to load, as later ones use types from earlier ones.
         pub fn files(self) -> Vec<TypeFile> {
-            let keyboard = |own: &[TypeFile]| [&EVERY_KEYBOARD[..], own].concat();
+            let key_set = |own: &[TypeFile]| [&EVERY_KEYBOARD[..], own].concat();
+            let keyboard = |own: &[TypeFile]| [&EVERY_KEYBOARD[..], &[api("key-names.d.luau", KEY_NAMES)], own].concat();
             let keys = api("keys.d.luau", KEYS);
             match self {
                 ScriptApi::Widget => keyboard(&[made("resources.d.luau", Made::Resources), api("drawing.d.luau", DRAWING), api("widget.d.luau", WIDGET)]),
-                ScriptApi::KeySet => keyboard(&[
+                ScriptApi::KeySet => key_set(&[
                     made("resources.d.luau", Made::Resources),
                     api("drawing.d.luau", DRAWING),
                     api("key-set.d.luau", KEY_SET),
-                    made("key-set-keys.d.luau", Made::KeySetKeys),
+                    TypeFile { name: "old-key-set.d.luau", source: TypeSource::Plain(OLD_KEY_SET) },
+                    made("key-set-actions.d.luau", Made::KeySetActions),
                 ]),
                 ScriptApi::Controller => keyboard(&[made("resources.d.luau", Made::Resources), api("controller.d.luau", CONTROLLER)]),
                 ScriptApi::ScriptEffect => keyboard(&[
@@ -267,6 +308,7 @@ pub mod definitions {
                     api("color.d.luau", COLOR),
                     api("options-api.d.luau", OPTIONS_API),
                     api("key-set-config.d.luau", KEY_SET_CONFIG),
+                    TypeFile { name: "old-key-set-config.d.luau", source: TypeSource::Plain(OLD_KEY_SET_CONFIG) },
                     TypeFile { name: "current.d.luau", source: TypeSource::Plain(ANY_CURRENT) },
                 ],
                 ScriptApi::Bridge => vec![api("bridge-api.d.luau", BRIDGE_API)],
@@ -280,6 +322,22 @@ pub mod definitions {
                 .filter(|file| matches!(file.source, TypeSource::Api(_) | TypeSource::KeyboardOptions))
                 .map(|file| file.name)
                 .collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_lists_of_texts_are_cut_short() {
+        let list = |last: &str| format!("Expected this to be '\"A\" | \"B\" | \"C\" | \"D\" | \"E\" | \"F\" | \"G{last}', but got '\"X\"'");
+        for last in ["\"", "\"... *TRUNCATED*", "... *TRUNCATED*", "\" | ... *TRUNCATED*"] {
+            assert_eq!(with_short_lists(&list(last)), "Expected this to be '\"A\" | \"B\" | \"C\" | \"D\" | \"E\" | ...', but got '\"X\"'", "{last}");
+        }
+        for short in ["Expected this to be '\"A\" | \"B\"', but got 'number'", "Unknown global 'x'"] {
+            assert_eq!(with_short_lists(short), short);
         }
     }
 }

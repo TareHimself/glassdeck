@@ -1,6 +1,6 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { BUILT_IN_BACKGROUND } from "../bindings";
+import { BUILT_IN_BACKGROUND, type Placed } from "../bindings";
 import type {
   Program,
   ControllerSummary,
@@ -59,7 +59,7 @@ import type {
 } from "../bindings";
 import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES,
   CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, OBS_RESOURCES, RIPPLE_SHADER, type StoredLayer, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
-import { stackedLayers } from "../keyLayers";
+import { optionsOf, stackedLayers } from "../keyLayers";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -928,7 +928,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const source = edit as SourceEdit;
     const set = keySet(id as string);
     const config = source.files.find((f) => f.name === "config.luau")?.text ?? "";
-    const scripted = [...config.matchAll(/^key\("([a-z_][a-z0-9_]*)",\s*"([^"]*)"(.*)$/gm)].map(([, id = "", title = "", rest]) => ({ id, title, prevents_default: /prevents_default\s*=\s*true/.test(rest ?? ""), design: null }));
+    const scripted = [...config.matchAll(/^action\("([a-z_][a-z0-9_]*)",\s*"([^"]*)"(.*)$/gm)].map(([, id = "", title = "", rest]) => ({ id, title, prevents_default: /prevents_default\s*=\s*true/.test(rest ?? ""), design: null }));
     const designs = (designed as DesignedKeyEdit[]).map((k) => ({ id: k.id, title: k.title, prevents_default: false, design: k.design }));
     return saveOver(set, opened, source, { keys: [...scripted, ...designs] });
   },
@@ -937,11 +937,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const set = state.keySets.find((s) => s.id === id);
     return (set?.keys ?? []).map((key) => ({ key: key.id, face: mockFace(id as string, key) }));
   },
-  draw_placed_key: ({ id, key, options, w, h }) => {
+  draw_placed_key: ({ placed, w, h }) => {
     wholePixels(w, h);
-    const placed = keySet(id as string).keys.find((k) => k.id === key);
-    if (!placed) throw notFound(key as string);
-    return mockFace(id as string, placed, options as Args);
+    const given = placed as Placed;
+    const key = keySet(given.set).keys.find((k) => k.id === given.id);
+    if (!key) throw notFound(given.id);
+    return mockFace(given.set, key, optionsOf(given));
   },
   draw_pressed_key: ({ key, w, h }) => {
     wholePixels(w, h);

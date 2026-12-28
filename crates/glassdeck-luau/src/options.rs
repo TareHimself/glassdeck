@@ -337,12 +337,12 @@ fn lua_type(kind: &Kind) -> String {
 }
 
 impl KeySetConfig {
-    /// `key-set-keys.d.luau`: a `<Id>Key` for each key with its typed `options`, the handlers
-    /// `script.keys.<id>` has, and `script` with them.
-    pub fn key_definitions(&self) -> String {
-        let keys: Vec<(&str, String)> = self.keys.iter().map(|key| (key.id.as_str(), key.panel.current_type())).collect();
+    /// `key-set-actions.d.luau`: a `<Id>Key` for each action, which is the key it's on with its typed
+    /// `options`, the handlers `script.actions.<id>` has, and `script` with them.
+    pub fn action_definitions(&self) -> String {
+        let actions: Vec<(&str, String)> = self.actions.iter().map(|action| (action.id.as_str(), action.panel.current_type())).collect();
         let mut out = String::new();
-        for (id, options) in &keys {
+        for (id, options) in &actions {
             let name = key_type_name(id);
             out.push_str(&format!(
                 "declare extern type {name} extends Key with\n    options: {options}\nend\n\n\
@@ -352,11 +352,11 @@ impl KeySetConfig {
                  on_draw: (callback: (key: {name}, ui: Ui) -> ()) -> ()\nend\n\n"
             ));
         }
-        out.push_str("declare extern type KeySetKeys with\n");
-        for (id, _) in &keys {
+        out.push_str("declare extern type KeySetActions with\n");
+        for (id, _) in &actions {
             out.push_str(&format!("    {id}: {}Handlers\n", key_type_name(id)));
         }
-        out.push_str("end\n\ndeclare extern type KeySetScript extends KeySet with\n    -- Each key config.luau declares.\n    keys: KeySetKeys\nend\n\n-- This script, with its keys and its files.\ndeclare script: KeySetScript\n");
+        out.push_str("end\n\ndeclare extern type KeySetScript extends OldKeySet with\n    -- Each action config.luau declares.\n    actions: KeySetActions\nend\n\n-- This script, with its actions and its files.\ndeclare script: KeySetScript\n");
         out
     }
 }
@@ -794,8 +794,8 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
     Ok(run_config(source, values, None)?.0)
 }
 
-/// Runs `config.luau`. With `keys` (each key's values), it's a key set's, and `key(...)` declares keys.
-fn run_config(source: &str, values: &Values, keys: Option<&KeyValues>) -> Result<(Panel, Vec<ConfigKey>)> {
+/// Runs `config.luau`. With `actions` (each one's values), it's a key set's, and `action(...)` declares them.
+fn run_config(source: &str, values: &Values, actions: Option<&ActionValues>) -> Result<(Panel, Vec<ConfigAction>)> {
     let vm = Vm::with(Standard::Repeatable)?;
     let lua = vm.lua();
     install_fields(lua)?;
@@ -806,8 +806,8 @@ fn run_config(source: &str, values: &Values, keys: Option<&KeyValues>) -> Result
     let scopes: Scopes = Rc::new(RefCell::new(vec![Rc::clone(&set)]));
     install_structure(lua, &scopes)?;
     let declared = Rc::new(RefCell::new(Vec::new()));
-    if let Some(keys) = keys {
-        install_key(lua, &scopes, keys, &declared)?;
+    if let Some(actions) = actions {
+        install_action(lua, &scopes, actions, &declared)?;
     }
     vm.load::<()>(source, "config.luau")?;
     let panel = panel_of(set.state.take())?;
@@ -833,7 +833,7 @@ struct Scope {
     secrets: SecretPaths,
 }
 
-/// The set's own scope, then a key's while its body runs.
+/// The set's own scope, then an action's while its body runs.
 type Scopes = Rc<RefCell<Vec<Rc<Scope>>>>;
 
 impl Scope {
@@ -867,33 +867,33 @@ fn innermost(scopes: &Scopes) -> Rc<Scope> {
     Rc::clone(scopes.borrow().last().expect("the set's own scope is never taken off"))
 }
 
-/// Each placed key's values, by key id.
-pub type KeyValues = BTreeMap<String, Values>;
+/// Each action's values, by its id.
+pub type ActionValues = BTreeMap<String, Values>;
 
-/// A key a key set's `config.luau` declares with `key(...)`, and the options each placed one has.
+/// An action a key set's `config.luau` declares with `action(...)`, and the options each placed one has.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ConfigKey {
+pub struct ConfigAction {
     pub id: String,
     pub title: String,
     pub prevents_default: bool,
     pub panel: Panel,
 }
 
-/// A key set's `config.luau` run: the set's own options, and its keys.
+/// A key set's `config.luau` run: the set's own options, and its actions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeySetConfig {
     pub panel: Panel,
-    pub keys: Vec<ConfigKey>,
+    pub actions: Vec<ConfigAction>,
 }
 
 impl KeySetConfig {
-    pub fn key(&self, id: &str) -> Option<&ConfigKey> {
-        self.keys.iter().find(|key| key.id == id)
+    pub fn action(&self, id: &str) -> Option<&ConfigAction> {
+        self.actions.iter().find(|action| action.id == id)
     }
 }
 
-/// A key set's `config.luau`: options at the top are the set's, and `key(id, title, { prevents_default }, body)`
-/// declares a key, whose body declares the options each placed copy of it has. Secrets are refused, as the
+/// A key set's `config.luau`: options at the top are the set's, and `action(id, title, { prevents_default }, body)`
+/// declares an action, whose body declares the options each placed copy of it has. Secrets are refused, as the
 /// keys run on the keyboard.
 pub struct KeySetScript {
     source: String,
@@ -905,29 +905,29 @@ impl KeySetScript {
     }
 
     pub fn first_pass(&self) -> Result<KeySetConfig> {
-        self.execute(&Values::new(), &KeyValues::new())
+        self.execute(&Values::new(), &ActionValues::new())
     }
 
-    /// A run for the set's values and each key's (already resolved), refused if it declares different keys
+    /// A run for the set's values and each action's (already resolved), refused if it declares different actions
     /// or options than `first`.
-    pub fn run(&self, first: &KeySetConfig, values: &Values, keys: &KeyValues) -> Result<KeySetConfig> {
-        let config = self.execute(values, keys)?;
-        let ids = |c: &KeySetConfig| c.keys.iter().map(|k| k.id.clone()).collect::<Vec<_>>();
-        ensure!(ids(first) == ids(&config), "config.luau declared different keys for these values; every run must declare the same keys");
+    pub fn run(&self, first: &KeySetConfig, values: &Values, actions: &ActionValues) -> Result<KeySetConfig> {
+        let config = self.execute(values, actions)?;
+        let ids = |c: &KeySetConfig| c.actions.iter().map(|k| k.id.clone()).collect::<Vec<_>>();
+        ensure!(ids(first) == ids(&config), "config.luau declared different actions for these values; every run must declare the same actions");
         ensure!(first.panel.signature() == config.panel.signature(), "config.luau declared different set options for these values");
-        for (before, now) in first.keys.iter().zip(&config.keys) {
-            ensure!(before.panel.signature() == now.panel.signature(), "config.luau declared different options for the key {} for these values", now.id);
+        for (before, now) in first.actions.iter().zip(&config.actions) {
+            ensure!(before.panel.signature() == now.panel.signature(), "config.luau declared different options for the action {} for these values", now.id);
         }
         Ok(config)
     }
 
-    fn execute(&self, values: &Values, keys: &KeyValues) -> Result<KeySetConfig> {
-        let (panel, keys) = run_config(&self.source, values, Some(keys))?;
-        let secret = panel.secrets().first().map(|s| s.path.to_string()).or_else(|| keys.iter().find_map(|k| k.panel.secrets().first().map(|s| format!("{}.{}", k.id, s.path))));
+    fn execute(&self, values: &Values, actions: &ActionValues) -> Result<KeySetConfig> {
+        let (panel, actions) = run_config(&self.source, values, Some(actions))?;
+        let secret = panel.secrets().first().map(|s| s.path.to_string()).or_else(|| actions.iter().find_map(|k| k.panel.secrets().first().map(|s| format!("{}.{}", k.id, s.path))));
         if let Some(secret) = secret {
-            bail!("secret {secret}: a key set can't have secrets, as its keys run on the keyboard");
+            bail!("secret {secret}: a key set can't have secrets, as it runs on the keyboard");
         }
-        Ok(KeySetConfig { panel, keys })
+        Ok(KeySetConfig { panel, actions })
     }
 }
 
@@ -1134,36 +1134,40 @@ fn install_structure(lua: &Lua, scopes: &Scopes) -> Result<()> {
     Ok(())
 }
 
-/// `key(id, title, { prevents_default }, body)`, at the top of a key set's `config.luau`. Its body runs in a
-/// scope of its own: its options and its `current` are that key's.
-fn install_key(lua: &Lua, scopes: &Scopes, keys: &KeyValues, declared: &Rc<RefCell<Vec<ConfigKey>>>) -> Result<()> {
-    let (scopes, keys, declared) = (Rc::clone(scopes), keys.clone(), Rc::clone(declared));
-    let key = lua
+/// `action(id, title, { prevents_default }, body)`, at the top of a key set's `config.luau`. Its body runs in a
+/// scope of its own: its options and its `current` are that action's. `key`, its old name, says so.
+fn install_action(lua: &Lua, scopes: &Scopes, values: &ActionValues, declared: &Rc<RefCell<Vec<ConfigAction>>>) -> Result<()> {
+    let (scopes, values, declared) = (Rc::clone(scopes), values.clone(), Rc::clone(declared));
+    let action = lua
         .create_function(move |lua, (id, title, flags, body): (String, String, Option<Table>, Option<Function>)| {
-            check_key(&id).map_err(|e| mlua::Error::runtime(format!("key {id:?}: {e:#}")))?;
+            check_key(&id).map_err(|e| mlua::Error::runtime(format!("action {id:?}: {e:#}")))?;
             if scopes.borrow().len() > 1 {
-                return Err(mlua::Error::runtime(format!("key {id} is inside another key; keys are declared at the top of config.luau")));
+                return Err(mlua::Error::runtime(format!("action {id} is inside another action; actions are declared at the top of config.luau")));
             }
             if innermost(&scopes).state.borrow().parent().is_some() {
-                return Err(mlua::Error::runtime(format!("key {id} is inside a section; keys are declared at the top of config.luau")));
+                return Err(mlua::Error::runtime(format!("action {id} is inside a section; actions are declared at the top of config.luau")));
             }
-            if declared.borrow().iter().any(|k: &ConfigKey| k.id == id) {
-                return Err(mlua::Error::runtime(format!("key {id} is declared twice")));
+            if declared.borrow().iter().any(|a: &ConfigAction| a.id == id) {
+                return Err(mlua::Error::runtime(format!("action {id} is declared twice")));
             }
             let prevents_default = match &flags {
                 Some(flags) => flags.get::<Option<bool>>("prevents_default")?.unwrap_or(false),
                 None => false,
             };
-            let scope = Scope::new(lua, keys.get(&id).cloned().unwrap_or_default()).map_err(runtime)?;
+            let scope = Scope::new(lua, values.get(&id).cloned().unwrap_or_default()).map_err(runtime)?;
             if let Some(body) = body {
                 scope.run(lua, &scopes, &body)?;
             }
-            let panel = panel_of(scope.state.take()).map_err(|e| mlua::Error::runtime(format!("key {id}: {e:#}")))?;
-            declared.borrow_mut().push(ConfigKey { id, title, prevents_default, panel });
+            let panel = panel_of(scope.state.take()).map_err(|e| mlua::Error::runtime(format!("action {id}: {e:#}")))?;
+            declared.borrow_mut().push(ConfigAction { id, title, prevents_default, panel });
             Ok(())
         })
+        .lua_context("creating action")?;
+    let old = lua
+        .create_function(|_, _: mlua::MultiValue| -> mlua::Result<()> { Err(mlua::Error::runtime("key(...) is now action(...), with the same arguments")) })
         .lua_context("creating key")?;
-    lua.globals().set("key", key).lua_context("installing key")
+    lua.globals().set("action", action).lua_context("installing action")?;
+    lua.globals().set("key", old).lua_context("installing key")
 }
 
 #[cfg(test)]
@@ -1417,64 +1421,64 @@ mod tests {
 
     const OBS: &str = r##"
         option("accent", "Current scene outline", field.color(color.hex("#6aa8ff")))
-        key("record", "Record", { prevents_default = true })
-        key("mute", "Mute mic")
-        key("scene", "Scene", { prevents_default = true }, function()
+        action("record", "Record", { prevents_default = true })
+        action("mute", "Mute mic")
+        action("scene", "Scene", { prevents_default = true }, function()
             option("number", "Scene", field.number(1):min(1):max(12))
             option("picture", "Show the scene's picture", field.toggle(true)):visible(current.number > 1)
         end)
     "##;
 
     #[test]
-    fn a_key_set_declares_its_keys_with_their_own_options() {
+    fn a_key_set_declares_its_actions_with_their_own_options() {
         let config = KeySetScript::new(OBS).first_pass().unwrap();
         assert_eq!(config.panel.options().iter().map(|o| o.path.as_str()).collect::<Vec<_>>(), ["accent"]);
-        let ids: Vec<_> = config.keys.iter().map(|k| (k.id.as_str(), k.title.as_str(), k.prevents_default)).collect();
+        let ids: Vec<_> = config.actions.iter().map(|k| (k.id.as_str(), k.title.as_str(), k.prevents_default)).collect();
         assert_eq!(ids, [("record", "Record", true), ("mute", "Mute mic", false), ("scene", "Scene", true)]);
-        let scene = config.key("scene").unwrap();
+        let scene = config.action("scene").unwrap();
         assert_eq!(scene.panel.options().iter().map(|o| o.path.as_str()).collect::<Vec<_>>(), ["number", "picture"]);
-        assert!(!scene.panel.options()[1].visible, "current is the key's own values");
-        assert!(config.key("mute").unwrap().panel.items.is_empty());
+        assert!(!scene.panel.options()[1].visible, "current is the action's own values");
+        assert!(config.action("mute").unwrap().panel.items.is_empty());
     }
 
     #[test]
-    fn a_key_sets_rerun_reads_each_keys_values() {
+    fn a_key_sets_rerun_reads_each_actions_values() {
         let script = KeySetScript::new(OBS);
         let first = script.first_pass().unwrap();
-        let keys = KeyValues::from([("scene".to_owned(), Values::from([("number".to_owned(), OptionValue::Number(3.0))]))]);
+        let keys = ActionValues::from([("scene".to_owned(), Values::from([("number".to_owned(), OptionValue::Number(3.0))]))]);
         let config = script.run(&first, &Values::new(), &keys).unwrap();
-        assert!(config.key("scene").unwrap().panel.options()[1].visible);
+        assert!(config.action("scene").unwrap().panel.options()[1].visible);
     }
 
     #[test]
-    fn a_key_set_refuses_secrets_twice_declared_keys_and_keys_in_sections() {
+    fn a_key_set_refuses_secrets_twice_declared_actions_and_actions_in_sections() {
         let refused = |source: &str| format!("{:#}", KeySetScript::new(source).first_pass().unwrap_err());
         assert!(refused("secret('token')").contains("can't have secrets"));
-        assert!(refused("key('a', 'A', nil, function() secret('token') end)").contains("can't have secrets"));
-        assert!(refused("key('a', 'A') key('a', 'A')").contains("declared twice"));
-        assert!(refused("section('s', function() key('a', 'A') end)").contains("inside a section"));
-        assert!(refused("key('vol-up', 'Up')").contains("isn't a key"));
-        assert!(OptionsScript::new("key('a', 'A')").first_pass().is_err(), "only key sets have key");
+        assert!(refused("action('a', 'A', nil, function() secret('token') end)").contains("can't have secrets"));
+        assert!(refused("action('a', 'A') action('a', 'A')").contains("declared twice"));
+        assert!(refused("section('s', function() action('a', 'A') end)").contains("inside a section"));
+        assert!(refused("action('vol-up', 'Up')").contains("isn't a key"));
+        assert!(OptionsScript::new("action('a', 'A')").first_pass().is_err(), "only key sets have actions");
     }
 
 
     #[test]
-    fn a_key_that_fails_under_pcall_leaves_the_sets_own_options_alone() {
+    fn an_action_that_fails_under_pcall_leaves_the_sets_own_options_alone() {
         let source = r#"
             option("accent", field.toggle(true))
-            pcall(function() key("a", "A", nil, function() option("lost", field.toggle(true)) error("x") end) end)
+            pcall(function() action("a", "A", nil, function() option("lost", field.toggle(true)) error("x") end) end)
             option("after", field.toggle(current.accent))
-            key("b", "B", nil, function() option("kept", field.toggle(true)) end)
+            action("b", "B", nil, function() option("kept", field.toggle(true)) end)
         "#;
         let config = KeySetScript::new(source).first_pass().unwrap();
         let paths = |panel: &Panel| panel.options().iter().map(|o| o.path.to_string()).collect::<Vec<_>>();
         assert_eq!(paths(&config.panel), ["accent", "after"]);
-        assert_eq!(config.keys.iter().map(|k| (k.id.as_str(), paths(&k.panel))).collect::<Vec<_>>(), [("b", vec!["kept".to_owned()])]);
+        assert_eq!(config.actions.iter().map(|k| (k.id.as_str(), paths(&k.panel))).collect::<Vec<_>>(), [("b", vec!["kept".to_owned()])]);
     }
 
     #[test]
-    fn a_key_inside_another_key_is_refused() {
-        let error = KeySetScript::new(r#"key("a", "A", nil, function() key("b", "B") end)"#).first_pass().unwrap_err();
-        assert!(format!("{error:#}").contains("key b is inside another key"), "{error:#}");
+    fn an_action_inside_another_action_is_refused() {
+        let error = KeySetScript::new(r#"action("a", "A", nil, function() action("b", "B") end)"#).first_pass().unwrap_err();
+        assert!(format!("{error:#}").contains("action b is inside another action"), "{error:#}");
     }
 }

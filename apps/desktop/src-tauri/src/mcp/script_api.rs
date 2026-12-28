@@ -97,7 +97,8 @@ fn about(kind: ApiKind) -> String {
         ApiKind::ShaderEffect => "A key effect drawn by effect.slang, which imports glassdeck.slang. The scripts are optional, and keyboard.luau sets the shader's inputs.",
         ApiKind::Canvas => "A background drawn by canvas.slang, which imports glassdeck.slang. The scripts are optional, and keyboard.luau sets the shader's inputs.",
         ApiKind::KeySet => {
-            "A key set is keys that layers can put on the keyboard. config.luau declares each key with key(id, title, options), and keyboard.luau draws them and handles presses."
+            "A key set is actions that layers can put on the keyboard's keys. config.luau declares each with action(id, title, flags, body), and keyboard.luau draws it and handles presses with \
+             script.actions.<id>. keyboard.send(keyboard.keys.F13) sends a key to the PC, and key.id is the key an action is on."
         }
         ApiKind::Controller => {
             "A controller turns a theme's Controlled layers on and off, by the layer's name. keyboard.luau is needed and switches them. host.luau runs on the PC and can use \

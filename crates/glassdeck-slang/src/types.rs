@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use anyhow::Result;
+use glassdeck_luau::keyboard::key_id_definitions;
 use glassdeck_luau::standard::Standard;
 use glassdeck_luau_check::LuauFile;
 use glassdeck_luau_check::definitions::{self, Made, ScriptApi, TypeSource};
@@ -15,19 +16,20 @@ use crate::pack::ScriptSources;
 
 static STANDARD: LazyLock<String> = LazyLock::new(|| Standard::All.definitions());
 static REPEATABLE: LazyLock<String> = LazyLock::new(|| Standard::Repeatable.definitions());
+static KEY_IDS: LazyLock<String> = LazyLock::new(key_id_definitions);
 
 /// A background's: it has no files of its own.
 const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type HostResources = {}\n";
 const NO_KEYBOARD_OPTIONS: &str = "declare extern type OptionsEvent with\nend\n";
 const ANY_INPUTS: &str = "declare inputs: any\n";
 const ANY_OPTIONS: &str = "export type Options = any\n\nexport type Changed = any\n\nexport type Current = any\n\nexport type CurrentChanged = any\n";
-const ANY_KEYS: &str = "declare extern type KeySetScript extends KeySet with\n    keys: any\nend\n\ndeclare script: KeySetScript\n";
+const ANY_ACTIONS: &str = "declare extern type KeySetScript extends OldKeySet with\n    actions: any\nend\n\ndeclare script: KeySetScript\n";
 
 /// Which API a package's `keyboard.luau` gets, with a canvas's or shader effect's inputs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum KeyboardApi {
     Widget,
-    KeySet { keys: String },
+    KeySet { actions: String },
     Controller,
     ScriptEffect,
     Canvas { inputs: String },
@@ -53,9 +55,9 @@ impl KeyboardApi {
         }
     }
 
-    fn keys(&self) -> Option<&str> {
+    fn actions(&self) -> Option<&str> {
         match self {
-            KeyboardApi::KeySet { keys } => Some(keys),
+            KeyboardApi::KeySet { actions } => Some(actions),
             _ => None,
         }
     }
@@ -115,9 +117,9 @@ impl ScriptTypes {
         Self { keyboard: KeyboardApi::Widget, options, halves, resources: ResourceTypes::read(folder) }
     }
 
-    /// `keys`: `key-set-keys.d.luau`, from its `config.luau` and designed keys.
-    pub(crate) fn key_set(options: String, keys: String, halves: HalfTypes, folder: &Path) -> Self {
-        Self { keyboard: KeyboardApi::KeySet { keys }, options, halves, resources: ResourceTypes::read(folder) }
+    /// `actions`: `key-set-actions.d.luau`, from its `config.luau`.
+    pub(crate) fn key_set(options: String, actions: String, halves: HalfTypes, folder: &Path) -> Self {
+        Self { keyboard: KeyboardApi::KeySet { actions }, options, halves, resources: ResourceTypes::read(folder) }
     }
 
     pub(crate) fn controller(options: String, halves: HalfTypes, folder: &Path) -> Self {
@@ -134,7 +136,7 @@ impl ScriptTypes {
         let halves = ScriptSources::read(folder)?.halves();
         Ok(match package {
             PackageType::Widget => Self::widget(ANY_OPTIONS.into(), halves, folder),
-            PackageType::KeySet => Self::key_set(ANY_OPTIONS.into(), ANY_KEYS.into(), halves, folder),
+            PackageType::KeySet => Self::key_set(ANY_OPTIONS.into(), ANY_ACTIONS.into(), halves, folder),
             PackageType::Controller => Self::controller(ANY_OPTIONS.into(), halves, folder),
             PackageType::Effect if folder.join(EFFECT_SOURCE).is_file() => Self::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
             PackageType::Effect => Self::effect(ANY_OPTIONS.into(), halves, folder),
@@ -168,7 +170,7 @@ impl ScriptTypes {
         let api = match script {
             ScriptFile::Keyboard => self.keyboard.api(),
             ScriptFile::Host => ScriptApi::Host,
-            ScriptFile::Options if self.keyboard.keys().is_some() => ScriptApi::KeySetOptions,
+            ScriptFile::Options if self.keyboard.actions().is_some() => ScriptApi::KeySetOptions,
             ScriptFile::Options => ScriptApi::Options,
             ScriptFile::Bridge => ScriptApi::Bridge,
         };
@@ -186,7 +188,8 @@ impl ScriptTypes {
             TypeSource::Made(Made::HostBridge) => &self.halves.host_messages,
             TypeSource::Made(Made::Resources) => &self.resources.definitions,
             TypeSource::Made(Made::Inputs) => self.keyboard.inputs().expect("only a canvas's or shader effect's keyboard.luau has inputs"),
-            TypeSource::Made(Made::KeySetKeys) => self.keyboard.keys().expect("only a key set's keyboard.luau has keys"),
+            TypeSource::Made(Made::KeyIds) => &KEY_IDS,
+            TypeSource::Made(Made::KeySetActions) => self.keyboard.actions().expect("only a key set's keyboard.luau has actions"),
         }
     }
 }

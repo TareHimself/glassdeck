@@ -127,7 +127,7 @@ impl EffectScript {
         };
         let done = Rc::new(Cell::new(false));
         contained(|| {
-            let table = press_table(&self.vm, press, Rc::clone(&done))?;
+            let table = press_table(&self.vm, self.keys.layout(), press, Rc::clone(&done))?;
             self.ui.resize(size.0, size.1);
             let mut measure = Measurer { font, images: &mut self.images, read: &read };
             let on_draw_press = || self.vm.call::<()>(&callback, (self.ui.clone(), table)).context("in script.on_draw_press");
@@ -139,11 +139,11 @@ impl EffectScript {
 }
 
 /// The `press` a script's `draw_press` gets.
-fn press_table(vm: &Vm, press: &PressView, done: Rc<Cell<bool>>) -> Result<Table> {
+fn press_table(vm: &Vm, layout: Variant, press: &PressView, done: Rc<Cell<bool>>) -> Result<Table> {
     let lua = vm.lua();
     let table = lua.create_table().lua_context("creating press")?;
     let Area { x, y, w, h } = press.key_area;
-    table.raw_set("key", key_table(lua, usize::from(press.key), Rect { x, y, width: w, height: h })?).lua_context("filling press")?;
+    table.raw_set("key", key_table(lua, layout, usize::from(press.key), Rect { x, y, width: w, height: h })?).lua_context("filling press")?;
     table.raw_set("area", area_table(vm, press.area)?).lua_context("filling press")?;
     table.raw_set("age", press.age).lua_context("filling press")?;
     table.raw_set("released", press.released).lua_context("filling press")?;

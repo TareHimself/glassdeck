@@ -237,13 +237,13 @@ export const KEY_SET_FILES: SourceFile[] = [
 -- The set's options, read with script.on_options.
 option("accent", "Current scene outline", field.color(color.hex("#6aa8ff")))
 
-key("record", "Record", { prevents_default = true })
+action("record", "Record", { prevents_default = true })
 
-key("live", "Go live", { prevents_default = true })
+action("live", "Go live", { prevents_default = true })
 
-key("mute", "Mute mic")
+action("mute", "Mute mic")
 
-key("scene", "Scene", { prevents_default = true }, function()
+action("scene", "Scene", { prevents_default = true }, function()
     -- Options for one placed Scene key.
     option("number", "Scene", field.number(1):min(1):max(12))
     option("picture", "Show the scene's picture", field.toggle(true))
@@ -266,14 +266,14 @@ end)
 
 script.every(1, script.redraw)
 
-local record_key = script.keys.record
-local live_key = script.keys.live
-local mute_key = script.keys.mute
-local scene_key = script.keys.scene
+local record_key = script.actions.record
+local live_key = script.actions.live
+local mute_key = script.actions.mute
+local scene_key = script.actions.scene
 
 record_key.on_pressed(function(key: Key)
     recording_since = if recording_since then nil else os.time()
-    script.send("KC_F13")
+    keyboard.send(keyboard.keys.F13)
     script.redraw()
 end)
 
@@ -287,7 +287,7 @@ end)
 
 live_key.on_pressed(function(key: Key)
     live = not live
-    script.send("KC_F14")
+    keyboard.send(keyboard.keys.F14)
     script.redraw()
 end)
 
@@ -309,9 +309,9 @@ end)
 
 scene_key.on_pressed(function(key: SceneKey)
     scene = key.options.number
-    script.hold("KC_LEFT_CTRL")
-    script.send(\`KC_F{scene}\`)
-    script.release("KC_LEFT_CTRL")
+    keyboard.hold(keyboard.keys.LeftCtrl)
+    keyboard.send((keyboard.keys :: any)[\`F{scene}\`])
+    keyboard.release(keyboard.keys.LeftCtrl)
     script.redraw()
 end)
 

@@ -19,10 +19,11 @@ A page in `docs/` pulls in code from the repo with HTML comments, and links the 
 <!-- sample content/widgets/clock/keyboard.luau script.on_draw -->
 <!-- package content/widgets/clock clock.png keyboard.luau -->
 <!-- luau -->
+<!-- keys -->
 See [ui:text](ref:Ui:text) and the [options guide](page:guides/options).
 ```
 
-`sample` inserts a whole file, or with a second word only the statement that starts with it. `package` shows a picture from `docs/pictures/` beside a sample's script tabs. `luau` inserts the table of Luau's own functions that scripts get.
+`sample` inserts a whole file, or with a second word only the statement that starts with it. `package` shows a picture from `docs/pictures/` beside a sample's script tabs. `luau` inserts the table of Luau's own functions that scripts get, and `keys` every key's id.
 
 ## Testing
 
