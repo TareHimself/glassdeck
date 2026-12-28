@@ -53,6 +53,13 @@ pub fn json_hash(value: &impl serde::Serialize) -> Result<String> {
     Ok(hash.hex())
 }
 
+/// A hash of everything `data` has.
+pub fn data_hash(mut data: impl Read) -> std::io::Result<String> {
+    let mut hash = Fnv::new();
+    hash.add_all(|buf| data.read(buf))?;
+    Ok(hash.hex())
+}
+
 struct ContentHash(Fnv);
 
 impl ContentHash {

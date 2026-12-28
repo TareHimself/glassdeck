@@ -9,43 +9,32 @@ use glassdeck_package::{QualifiedId, ScriptFile, is_blank_script};
 use glassdeck_slang::pack::API_FILES;
 use glassdeck_slang::types::ScriptTypes;
 
-use super::packages::files_under;
-use crate::backgrounds::{NewBackground, NewContent, create_background};
-use crate::controllers::create_controller;
-use crate::effects::{NewEffect, Program, create_effect};
-use crate::key_layers::{Layer, NewKeySet, Placed, create_key_set, create_layer, in_own_folder};
-use crate::library::{Dims, LibraryError, NewWidget, Sizing, create_widget};
+use super::packages::found_files;
+use crate::key_layers::{Layer, Placed, create_layer, in_own_folder};
+use crate::projects::ItemId;
+use crate::projects::starter::write_starter;
 
 const TITLE: &str = "Example";
-const ID: &str = "local.user.example";
 
 pub fn api_types(kind: ApiKind, scratch: &Path) -> Result<ApiTypes> {
     in_own_folder(scratch, |project| {
-        let package = make_example(kind, project, scratch).map_err(|e| anyhow!("making the example: {e:?}"))?;
+        let package = write_example(kind, project, scratch).context("making the example")?;
         let (scripts, types) = match scripts_of(kind) {
             [] => (Vec::new(), Vec::new()),
-            scripts => type_files(&project.join(&package), scripts)?,
+            scripts => type_files(&package.place_in(project), scripts)?,
         };
         Ok(ApiTypes { about: about(kind).to_owned(), scripts, types: types.into_iter().chain(shader_api(kind)).collect(), example: example_files(project)? })
     })
 }
 
-/// Makes a project folder's packages, and gives the id of the one the example is about.
-fn make_example(kind: ApiKind, project: &Path, scratch: &Path) -> Result<String, LibraryError> {
-    let (title, id) = (TITLE.to_owned(), ID.to_owned());
-    match kind {
-        ApiKind::Widget => create_widget(project, NewWidget { title, id, sizing: Sizing::Any { size: Dims { w: 320, h: 160 } } }).map(|made| made.id),
-        ApiKind::ScriptEffect => create_effect(project, NewEffect { title, id, program: Program::Script }).map(|made| made.id),
-        ApiKind::ShaderEffect => create_effect(project, NewEffect { title, id, program: Program::Shader }).map(|made| made.id),
-        ApiKind::Canvas => create_background(project, NewBackground { title, id, content: NewContent::Canvas }).map(|(made, _)| made.id),
-        ApiKind::KeySet => create_key_set(project, NewKeySet { title, id }, scratch).map(|made| made.id),
-        ApiKind::Controller => create_controller(project).map(|made| made.id),
-        ApiKind::Layer => {
-            let set = create_key_set(project, NewKeySet { title, id }, scratch)?;
-            create_layer(project, example_layer(&set.id, &set.keys[0].id))?;
-            Ok(set.id)
-        }
+/// Writes a project folder's packages, and gives the id of the one the example is about.
+fn write_example(kind: ApiKind, project: &Path, scratch: &Path) -> Result<ItemId> {
+    if kind != ApiKind::Layer {
+        return write_starter(project, kind, TITLE, None, scratch);
     }
+    let set = write_starter(project, ApiKind::KeySet, TITLE, None, scratch)?;
+    create_layer(project, example_layer(set.as_str(), "main")).map_err(|e| anyhow!("writing the layer: {e:?}"))?;
+    Ok(set)
 }
 
 fn example_layer(set: &str, key: &str) -> Layer {
@@ -55,7 +44,7 @@ fn example_layer(set: &str, key: &str) -> Layer {
 
 /// Blank scripts mean the same as none, so they are left out.
 fn example_files(project: &Path) -> Result<Vec<ExampleFile>> {
-    let files = files_under(project, "")?.into_iter().filter_map(|file| Some(ExampleFile { path: file.name, text: file.text? }));
+    let files = found_files(project)?.into_iter().filter_map(|file| Some(ExampleFile { path: file.name, text: file.text? }));
     Ok(files.filter(|file| !file.path.ends_with(".luau") || !is_blank_script(&file.text)).collect())
 }
 

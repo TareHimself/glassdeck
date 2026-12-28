@@ -4,7 +4,7 @@ sidebar:
   order: 7
 ---
 
-An AI program that speaks MCP, like Claude Code, can read your packages and key layers, look up the script API, and check its work for mistakes. It can't change anything in your library.
+An AI program that speaks MCP, like Claude Code, can make packages and key layers for you, check them for mistakes, and put them in your library. Nothing reaches your keyboard until you press Apply in Glassdeck.
 
 ## Adding it
 
@@ -26,13 +26,33 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | `read` | The files of one package or layer |
 | `api_types` | The script types for one kind of package, or the layer format, and a small example |
 | `check` | The mistakes in a package or layer, with their file and line |
+| `make` | A new package or layer in its project folder, the same one the app's New button starts you with |
+| `copy` | A copy of packages and layers from your library in its project folder, pictures and all |
+| `import` | Everything in its project folder put into your library, or the reason it wasn't |
+
+The first four only read. `make` and `copy` add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
 
 `check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it and their key layers in `layers/`. A layer can use key sets from that folder and from your library.
 
 A layer's keys are checked against the keyboard's default keymap, so a key you've remapped yourself gives a warning.
 
+## Your changes are safe
+
+An AI works on its own copies in a project folder, and Glassdeck remembers what that folder last had from your library. So `import` can tell when something in your library isn't what the AI thinks it is, and it puts in everything or nothing:
+
+- If `check` finds a mistake in any of the packages, none of them go in.
+- If you changed something the AI wants to replace, the import stops and the AI gets to see your changes. It can add them to its own files, or import over them once it has seen them. If you change it again before that, the import stops again.
+- If you deleted something, the import stops and tells the AI so. It has to say that it wants it back.
+- If the AI brings something with the same id as one of yours that it never copied, the import stops and shows it how the two differ.
+
+What an import replaces goes to the Recycle Bin. To get one back, drag it from the Recycle Bin into `%APPDATA%\Glassdeck\library`, or into its `layers` folder for a key layer. Delete the new one in Glassdeck first.
+
+If you have a package open in an editor, the editor shows the imported files right away. If you have unsaved edits there, they stay on screen, and saving asks which version to keep.
+
 ## Where an AI should write
 
-Have the AI write its packages in a project folder outside `AppData`. Windows can give programs started by some apps, Claude's desktop app among them, their own copy of new files in `AppData`, and Glassdeck can't see those.
+Have the AI work in a project folder outside `AppData`, such as `C:\projects\my-keys`. Glassdeck refuses its own folders there. Windows can give programs started by some apps, Claude's desktop app among them, their own copy of new files in `AppData`, and Glassdeck can't see those.
+
+The project folder can also be a Git repository. Glassdeck doesn't look for packages in folders whose names start with a dot, and it never copies or imports a package's own `.git` folder. If a package in your library has a `.git` folder, an import that would replace that package stops.
 
 Any program on your PC that you run can use these tools too. Programs on other computers can't.

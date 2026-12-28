@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps, type Pointer
 import { commands, type Half, type ResourceFile, type ResourceList } from "../bindings";
 import { usePathDrop } from "../fileDrop";
 import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMode";
+import { importsOf, useImportCount } from "../imports";
 import { describeLibraryError, type Answer } from "../library";
 import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
@@ -84,6 +85,9 @@ function svgSize(text: string): { w: number; h: number } | null {
   return box.length === 4 && (box[2] ?? 0) > 0 && (box[3] ?? 0) > 0 ? { w: box[2] ?? 0, h: box[3] ?? 0 } : null;
 }
 
+/** Changes with the file, also when an import puts another one of the same size in its place. */
+const versionOf = (id: string, file: ResourceFile) => `${file.bytes}-${importsOf(id)}`;
+
 /** Each image's thumbnail, read once per version of the file and let go when the gallery closes. */
 export function useThumbs(id: string, files: ResourceFile[]) {
   const [thumbs, setThumbs] = useState<Map<string, Thumb>>(new Map());
@@ -91,7 +95,7 @@ export function useThumbs(id: string, files: ResourceFile[]) {
   const urls = useRef<string[]>([]);
   useEffect(() => {
     for (const file of files) {
-      const at = `${file.half}:${file.path}:${file.bytes}`;
+      const at = `${file.half}:${file.path}:${versionOf(id, file)}`;
       if (kindOf(file.path) !== "image" || asked.current.has(at)) continue;
       asked.current.add(at);
       const show = (url: string, declared: { w: number; h: number } | null) => {
@@ -102,7 +106,7 @@ export function useThumbs(id: string, files: ResourceFile[]) {
       };
       if (!file.path.toLowerCase().endsWith(".svg")) {
         void commands.resourceFile(id, file.half, file.path).then((result) => {
-          if (result.status === "ok") show(fileSrc(result.data, file.bytes), null);
+          if (result.status === "ok") show(fileSrc(result.data, versionOf(id, file)), null);
         });
         continue;
       }
@@ -121,7 +125,7 @@ export function useThumbs(id: string, files: ResourceFile[]) {
 export function ResourcePreview({ id, file, thumb, size }: { id: string; file: ResourceFile; thumb: Thumb | undefined; size: number }) {
   switch (kindOf(file.path)) {
     case "sprite":
-      return file.sprite?.state === "ready" ? <SpritePlayer id={id} half={file.half} sprite={file.sprite} version={file.bytes} box={size} /> : <span className={styles.dataMark}>{"{ }"}</span>;
+      return file.sprite?.state === "ready" ? <SpritePlayer id={id} half={file.half} sprite={file.sprite} version={versionOf(id, file)} box={size} /> : <span className={styles.dataMark}>{"{ }"}</span>;
     case "image":
       return thumb ? <img className={styles.image} style={{ maxWidth: size, maxHeight: size }} src={thumb.url} alt="" /> : null;
     case "font":
@@ -198,9 +202,10 @@ export function ResourceGallery({
   const renaming = mode.kind === "renaming" ? mode : null;
   const naming = mode.kind === "naming" ? mode : null;
 
+  const imports = useImportCount(id);
   useEffect(() => {
     void commands.listResources(id).then((result) => (result.status === "ok" ? setList(result.data) : setProblem(describeLibraryError(result.error))));
-  }, [id]);
+  }, [id, imports]);
 
   useEffect(() => {
     if (!toast) return;
@@ -642,7 +647,7 @@ export function ResourceGallery({
         <AddGifDialog key={`${mode.half}:${mode.folder}:${mode.sources[0]}`} id={id} half={mode.half} folder={mode.folder} source={mode.sources[0] ?? ""} onDone={gifDone} />
       )}
       {mode.kind === "cutting" && cuttingThumb && <UseAsSpriteDialog id={id} file={mode.file} picture={cuttingThumb} onDone={cuttingDone} />}
-      {mode.kind === "timing" && mode.file.sprite?.state === "ready" && <TimingDialog id={id} file={mode.file} sprite={mode.file.sprite} version={mode.file.bytes} onDone={timingDone} />}
+      {mode.kind === "timing" && mode.file.sprite?.state === "ready" && <TimingDialog id={id} file={mode.file} sprite={mode.file.sprite} version={versionOf(id, mode.file)} onDone={timingDone} />}
     </div>
   );
 }

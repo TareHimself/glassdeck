@@ -241,6 +241,7 @@ export const events = {
 	canvasUpdate: makeEvent<CanvasUpdate, CanvasUpdate>("canvas-update"),
 	effectPreviewUpdate: makeEvent<EffectPreviewUpdate, EffectPreviewUpdate>("effect-preview-update"),
 	glassdeckdUpdate: makeEvent<GlassdeckdUpdate, GlassdeckdUpdate>("glassdeckd-update"),
+	libraryChanged: makeEvent<LibraryChanged, LibraryChanged>("library-changed"),
 	lspExited: makeEvent<LspExited, LspExited>("lsp-exited"),
 	lspMessage: makeEvent<LspMessage, LspMessage>("lsp-message"),
 	packageTried: makeEvent<PackageTried, PackageTried>("package-tried"),
@@ -809,6 +810,11 @@ export type LayerList = {
 
 /**  Ordered from the top of a stack down, so sorting puts High first. */
 export type LayerPriority = "high" | "normal" | "low";
+
+/**  An import put these packages and layers in the library. */
+export type LibraryChanged = {
+	ids: string[],
+};
 
 export type LibraryCopy = { state: "found"; content_hash: string } | 
 /**  It can't be packed as it is, so applying it says why */

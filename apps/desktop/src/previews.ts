@@ -39,7 +39,7 @@ function listenForStills() {
 }
 
 /** Where the webview loads a file the app allowed it to, fresh for each `version`. One already inline as a data URL is used as it is. */
-export function fileSrc(path: string, version?: number): string {
+export function fileSrc(path: string, version?: number | string): string {
   if (path.startsWith("data:")) return path;
   const src = convertFileSrc(path);
   return version === undefined ? src : `${src}?v=${version}`;

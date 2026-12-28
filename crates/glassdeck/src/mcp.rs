@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use glassdeck_mcp::{CALL_PATH, Call, ConnectionFile, FORMAT, Refusal, tools};
+use glassdeck_mcp::{CALL_PATH, Call, ConnectionFile, FORMAT, Refusal, Writes, tools};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
@@ -17,8 +17,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 const NOT_OPEN: &str = "Glassdeck isn't open. Ask the user to open Glassdeck, then try again.";
 /// Checking a large folder of shaders takes a while; past this, the app is stuck.
 const LONGEST_CALL: Duration = Duration::from_secs(5 * 60);
-const INSTRUCTIONS: &str = "Glassdeck draws widgets, key effects, backgrounds and key layers on the user's keyboard. These tools read the user's library, explain the script API and \
-                            check packages. They change nothing. To write a package, get `api_types` for its kind, write the files in a project folder outside AppData, then `check` that folder.";
+const INSTRUCTIONS: &str = "Glassdeck draws widgets, key effects, backgrounds and key layers on the user's keyboard. These tools read the user's library, explain the script API, \
+                            check packages and put them in the library. To write a package, get `api_types` for its kind, `make` one in a project folder outside AppData, or `copy` one the user has, \
+                            edit the files there, then `check` and `import` that folder. The keyboard only changes once the user presses Apply in Glassdeck.";
 
 /// Serves the AI program that started this, until it closes stdin.
 pub fn run(connection_file: PathBuf) -> Result<()> {
@@ -65,7 +66,8 @@ impl ServerHandler for Client {
 
 fn described(tool: glassdeck_mcp::Tool) -> Tool {
     let Value::Object(arguments) = tool.arguments else { unreachable!("a tool's arguments are an object schema") };
-    Tool::new(tool.name, tool.description, arguments).with_annotations(ToolAnnotations::new().read_only(true).open_world(false))
+    let annotations = ToolAnnotations::new().read_only(tool.writes == Writes::Nothing).destructive(tool.writes == Writes::Replaces).open_world(false);
+    Tool::new(tool.name, tool.description, arguments).with_annotations(annotations)
 }
 
 /// Has the running app do `call`.

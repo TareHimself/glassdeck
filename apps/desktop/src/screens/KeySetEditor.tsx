@@ -81,11 +81,15 @@ export function KeySetEditor() {
   const log = useDebugLog();
   const narrow = useMediaQuery("(max-width: 900px)");
 
+  const drawAgain = (summary: KeySetSummary) => {
+    setPressedFaces(new Map());
+    forgetFaces(summary);
+  };
+
   /** Lets go of what was drawn or added before the set's files were as `summary` lists them. */
   const showFresh = (summary: KeySetSummary) => {
     setAdded([]);
-    setPressedFaces(new Map());
-    forgetFaces(summary);
+    drawAgain(summary);
   };
 
   const editor = useSourceEditor({
@@ -117,9 +121,16 @@ export function KeySetEditor() {
   const summary = loaded.state === "ready" ? loaded.summary : null;
   const definitions = useMemo(() => (check.state === "checking" ? null : { check, resources: resourcesVersion }), [check, resourcesVersion]);
 
+  const { imports } = editor;
+  const drawnAt = useRef(imports);
+  useEffect(() => {
+    if (summary && drawnAt.current !== imports) drawAgain(summary);
+    drawnAt.current = imports;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imports]);
   useEffect(() => {
     void commands.listResources(id).then((result) => result.status === "ok" && setResources(result.data));
-  }, [id, resourcesVersion]);
+  }, [id, resourcesVersion, imports]);
 
   useEffect(() => {
     void panelKeySize().then(setKeySize);

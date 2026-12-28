@@ -2,6 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
+  Program,
   ControllerSummary,
   ConvertedVideo,
   KeyTravel,
@@ -1437,6 +1438,25 @@ function setOnKeyboard(on_keyboard: boolean | null) {
   setApplied({ ...state.status.applied, packages: state.status.applied.packages.map((a) => ({ ...a, on_keyboard })) });
 }
 
+/** As when an AI has imported `ids`, whose files were changed first. */
+function sendImported(ids: string[]) {
+  void emit("library-changed", { ids });
+}
+
+/** As when an AI imports a key effect that is drawn another way than the one there was. */
+function importProgram(id: string, program: Program) {
+  state.effects = state.effects.map((e) => (e.id === id ? { ...e, program } : e));
+  state.savedFiles.set(id, [{ name: program === "shader" ? "effect.slang" : "keyboard.luau", text: "// imported\n" }]);
+  sendImported([id]);
+}
+
+/** As when an AI imports a new widget. */
+function importWidget(title: string) {
+  const id = `widget.local.user.${title.toLowerCase()}`;
+  state.widgets.push({ id, title, version: "1.0.0", sizing: { kind: "any", size: { w: 320, h: 160 } }, has_options: false, runs_on_host: false, preview: null, older_api: null });
+  sendImported([id]);
+}
+
 /** As when the app has tried a package. */
 function sendTried(id: string, older_api: OlderApi | null) {
   void emit("package-tried", { id, older_api });
@@ -1444,7 +1464,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; savedFiles: (id: string) => SourceFile[] | undefined; changeSource: typeof changeSource; changeLayer: typeof changeLayer; breakLayer: typeof breakLayer; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; sendImported: typeof sendImported; importWidget: typeof importWidget; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; savedFiles: (id: string) => SourceFile[] | undefined; changeSource: typeof changeSource; changeLayer: typeof changeLayer; breakLayer: typeof breakLayer; importProgram: typeof importProgram; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
   }
 }
 
@@ -1498,5 +1518,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, savedFiles: (id) => state.savedFiles.get(id), changeSource, changeLayer, breakLayer, holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, sendImported, importWidget, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, savedFiles: (id) => state.savedFiles.get(id), changeSource, changeLayer, breakLayer, importProgram, holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
 }

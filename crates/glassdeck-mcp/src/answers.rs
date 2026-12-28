@@ -125,3 +125,79 @@ pub enum Severity {
     Error,
     Warning,
 }
+
+/// `make`'s answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Made {
+    pub id: String,
+    /// From the project folder, with `/` between folders
+    pub files: Vec<String>,
+}
+
+/// `copy`'s answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Copied {
+    /// From the project folder, with `/` between folders
+    pub files: Vec<String>,
+}
+
+/// `import`'s answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Imported {
+    /// Everything is in the library, by id
+    Imported {
+        added: Vec<String>,
+        replaced: Vec<String>,
+        same: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<Problem>,
+    },
+    /// Nothing was imported, as `check` finds these
+    Mistakes { message: &'static str, problems: Vec<Problem> },
+    /// Nothing was imported, as it would lose what the library has of these
+    LibraryDiffers { message: &'static str, items: Vec<LibraryItem> },
+}
+
+/// What the library has of an item that an import didn't replace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LibraryItem {
+    pub id: String,
+    pub why: WhyKept,
+    /// What `replace` has to say to import over it
+    pub revision: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileDifference>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyKept {
+    /// Since the project last had it. The files' lines go from that version to the library's
+    UserChanged,
+    /// Since the project last had it
+    UserDeleted,
+    /// The project never had it from the library. The files' lines go from the project's version to the library's
+    NeverCopied,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FileDifference {
+    pub name: String,
+    pub change: FileChange,
+    /// Those that differ, as in a unified diff. Left out for a file that is too large or isn't text
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<String>,
+    /// How many more lines differ
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines_left_out: Option<usize>,
+}
+
+/// What the library's version has that the other doesn't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileChange {
+    Added,
+    Changed,
+    Deleted,
+}

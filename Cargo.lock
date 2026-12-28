@@ -2151,6 +2151,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "similar",
  "specta",
  "specta-typescript",
  "stylua",

@@ -304,9 +304,11 @@ pub fn set_preview(root: &Path, id: &QualifiedId, seconds: f64) -> Result<String
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
     let bad = |e: anyhow::Error| logged("setting a video's preview", &e, LibraryError::BadVideo);
     let jpeg = frame_jpeg(&folder, seconds).map_err(bad)?;
+    let editing = crate::library::editing();
     let mut deck = read_manifest(&folder)?;
     deck.insert("preview_at".into(), serde_json::json!(seconds));
     crate::library::write_manifest(&folder, &deck)?;
+    drop(editing);
     let still = crate::stills::store_video(&folder, &jpeg).map_err(bad)?;
     let bytes = fs::read(&still.path).map_err(io("reading the video's still".into()))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -317,6 +319,7 @@ pub fn replace(root: &Path, id: &QualifiedId, source: &Path, cut: VideoCut) -> R
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
     let (record, conversion) = plan(id, &folder, source, cut)?;
     let path = folder.join(VIDEO_RECORD);
+    let _editing = crate::library::editing();
     fs::write(&path, record_text(&record)).map_err(io(format!("writing {}", path.display())))?;
     Ok(conversion)
 }
@@ -332,6 +335,7 @@ pub fn save_details(folder: &Path) -> Result<(), LibraryError> {
     let format = glassdeck_convert::video_format(&file).map_err(|e| logged("reading a converted video's format", &e, LibraryError::BadVideo))?;
     let content = Content::Video { file: VIDEO_FILE.into(), format };
     let details = write_details::<DeckFormat>(&Kind::Background(content)).expect("a video's details serialize");
+    let _editing = crate::library::editing();
     let mut deck = read_manifest(folder)?;
     if deck.get("details") == Some(&details) {
         return Ok(());

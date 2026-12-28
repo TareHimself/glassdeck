@@ -1,14 +1,22 @@
-//! Which version of a package's files an editor opened, so its save can tell that they changed since.
+//! Which version of a package's or layer's files this is: for an editor, what it opened, and for an import,
+//! all of them.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use glassdeck_package::{MANIFEST, PackageType, json_hash};
-use serde::Serialize;
+use anyhow::Context;
+use glassdeck_package::{MANIFEST, PackageType, data_hash, json_hash};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
 
+use crate::key_layers::LAYER_EXTENSION;
 use crate::library::{LibraryError, SourceFile, editing, failed, io, read_manifest, read_sources};
+use crate::projects::files_of;
+
+/// A larger file is only known by its hash and size.
+const LARGEST_TEXT: u64 = 256 * 1024;
 
 /// What a save answers with: the package as it is now, and the revision its editor saves over next.
 #[derive(Clone, Debug, Serialize, Type)]
@@ -100,6 +108,76 @@ fn edited_settings(manifest: &Map<String, Value>) -> Option<&Value> {
     manifest.get("details").filter(|_| edits_details)
 }
 
+/// All files of a package or layer at one moment, by name.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Contents(BTreeMap<String, FileContent>);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileContent {
+    pub hash: String,
+    /// None for a large file, a picture and the like
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl Contents {
+    /// `place` is a package's folder or a layer's file.
+    pub fn read(place: &Path) -> anyhow::Result<Self> {
+        files_of(place)?.into_iter().map(|(name, path)| Ok((name.clone(), FileContent::read(&name, &path)?))).collect::<anyhow::Result<_>>().map(Self)
+    }
+
+    /// Stands for exactly these files.
+    pub fn revision(&self) -> String {
+        let hashes: BTreeMap<&str, &str> = self.0.iter().map(|(name, file)| (name.as_str(), file.hash.as_str())).collect();
+        json_hash(&hashes).expect("names and hashes serialize")
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    pub fn file(&self, name: &str) -> Option<&FileContent> {
+        self.0.get(name)
+    }
+
+    #[cfg(test)]
+    pub fn of_text(text: &str) -> Self {
+        Self([("keyboard.luau".to_owned(), FileContent { hash: text.to_owned(), text: Some(text.to_owned()) })].into())
+    }
+}
+
+impl FileContent {
+    fn read(name: &str, path: &Path) -> anyhow::Result<Self> {
+        let reading = || format!("reading {}", path.display());
+        // The app saves with its own line endings, which isn't a change to the text
+        let text = text_of(path)?.map(|text| text.replace("\r\n", "\n"));
+        let hash = match (settings_in(name, text.as_deref()), &text) {
+            (Some(settings), _) => json_hash(&settings)?,
+            (None, Some(text)) => data_hash(text.as_bytes()).with_context(reading)?,
+            (None, None) => fs::File::open(path).and_then(data_hash).with_context(reading)?,
+        };
+        Ok(Self { hash, text })
+    }
+}
+
+/// A manifest or layer, which the app writes again in its own layout, so only what it says counts.
+fn settings_in(name: &str, text: Option<&str>) -> Option<Value> {
+    let is_settings = name == MANIFEST || name.ends_with(LAYER_EXTENSION);
+    text.filter(|_| is_settings).and_then(|text| serde_json::from_str(text).ok())
+}
+
+/// The file's text, or None for one that is large or isn't text.
+pub fn text_of(path: &Path) -> anyhow::Result<Option<String>> {
+    let reading = || format!("reading {}", path.display());
+    if fs::metadata(path).with_context(reading)?.len() > LARGEST_TEXT {
+        return Ok(None);
+    }
+    let bytes = fs::read(path).with_context(reading)?;
+    Ok(String::from_utf8(bytes).ok().filter(|text| !text.contains('\0')))
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -174,6 +252,28 @@ mod tests {
             write_manifest(&folder, &as_made).unwrap();
             assert_eq!(read_effect(&root, &glow).unwrap().revision, opened.revision);
         }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_save_that_fails_halfway_writes_nothing_and_can_be_tried_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const OTHERS_MAY_READ: u32 = 1;
+        let root = scratch("halfway");
+        let glow = effect_in(&root, Program::Script);
+        let folder = root.join(glow.to_string());
+        let effect = read_effect(&root, &glow).unwrap();
+        let mut edit = edit_of(&effect, "Mine");
+        for file in &mut edit.source.files {
+            file.text = format!("-- mine: {}", file.name);
+        }
+        let before = Contents::read(&folder).unwrap().revision();
+        let held = fs::File::options().read(true).share_mode(OTHERS_MAY_READ).open(folder.join("host.luau")).unwrap();
+        assert!(matches!(save_effect(&root, &glow, &effect.revision, edit.clone()), Err(LibraryError::Io)));
+        assert_eq!(Contents::read(&folder).unwrap().revision(), before);
+        drop(held);
+        assert_eq!(save_effect(&root, &glow, &effect.revision, edit).unwrap().summary.title, "Mine");
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -4,6 +4,7 @@ import { checkLibrary, useLibraryChangeCount } from "./applying";
 import { askLater } from "./askLater";
 import { useSaveShortcut, type LogLine, type StatusTone } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
+import { useImportCount } from "./imports";
 import { describeLibraryError, type Answer } from "./library";
 import { useSavingOver } from "./savingOver";
 import { useSecrets } from "./secrets";
@@ -54,14 +55,20 @@ export const listOf = (files: Files, order: string[]): SourceFile[] => order.fil
 
 const sameFiles = (a: Files, b: Files) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The last check of a package. */
-function usePackageCheck<C>(ask: () => Promise<Answer<C>>) {
+/** The last check of a package, which runs again after each import of it. */
+function usePackageCheck<C>(ask: () => Promise<Answer<C>>, imports: number) {
   const [check, setCheck] = useState<Check<C>>({ state: "checking" });
   const runCheck = async () => {
     setCheck({ state: "checking" });
     const result = await ask();
     setCheck(result.status === "ok" ? { state: "done", result: result.data } : { state: "unavailable", reason: describeLibraryError(result.error) });
   };
+  const checkedAt = useRef(imports);
+  useEffect(() => {
+    if (checkedAt.current !== imports) void runCheck();
+    checkedAt.current = imports;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imports]);
   return { check, runCheck };
 }
 
@@ -74,7 +81,9 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   const [version, setVersion] = useState("");
   const [problem, setProblem] = useState<LibraryError | null>(null);
 
-  const { check, runCheck } = usePackageCheck(parts.check);
+  /** Goes up with each import, which may have changed only pictures: what draws the package has to draw it again. */
+  const imports = useImportCount(id);
+  const { check, runCheck } = usePackageCheck(parts.check, imports);
 
   const show = ({ summary, files: list, revision }: Opened<S>, load: "first" | "newer") => {
     const savedFiles = filesOf(list);
@@ -174,7 +183,7 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
     if (result.status === "error") setProblem(result.error);
   };
 
-  return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, asked, save, pack };
+  return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, imports, asked, save, pack };
 }
 
 /** The source panel props every editor fills the same way. */

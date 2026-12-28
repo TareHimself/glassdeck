@@ -24,6 +24,7 @@ import { previewedOf, useEffectPreview } from "../effects";
 import { refreshStreams, useGlassdeckd } from "../glassdeckd";
 import { itemsOf, keyOf, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
 import { Latest, useLatest } from "../latest";
+import { useImportCount } from "../imports";
 import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer, type Listed } from "../library";
 import type { Box } from "../placement";
 import { nextPreviewRun, pngUrl } from "../previews";
@@ -130,11 +131,12 @@ function useLibrary() {
   const [widgets, setWidgets] = useState<Library<WidgetSummary>>({ state: "loading" });
   const [effects, setEffects] = useState<Library<EffectSummary>>({ state: "loading" });
   const builtIn = useBuiltInBackground();
+  const imports = useImportCount();
   useEffect(() => {
     void commands.listBackgrounds().then((r) => setBackgrounds(listed(r, (l) => l.backgrounds)));
     void commands.listWidgets().then((r) => setWidgets(listed(r, (l) => l.widgets)));
     void commands.listEffects().then((r) => setEffects(listed(r, (l) => l.effects)));
-  }, []);
+  }, [imports]);
   const failures = [backgrounds, widgets, effects].flatMap((list) => (list.state === "failed" ? [describeLibraryError(list.error)] : []));
   return {
     backgrounds: [builtIn, ...itemsOf(backgrounds)],

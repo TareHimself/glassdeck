@@ -15,20 +15,19 @@ use axum::{Json, Router};
 use glassdeck_mcp::{CALL_PATH, Call, ConnectionFile, FORMAT, Refusal};
 use tokio::net::TcpListener;
 
-use super::answer;
-use crate::check::Folders;
+use super::{Answers, answer};
 
 /// Answers forever. `file` tells clients the port and token, which are new every time.
-pub async fn serve(folders: Folders, file: &Path) -> Result<()> {
+pub async fn serve(answers: Answers, file: &Path) -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await.context("listening on 127.0.0.1")?;
     let connection = ConnectionFile { format: FORMAT, port: listener.local_addr()?.port(), token: new_token()? };
     glassdeck_paths::write_atomically(file, &serde_json::to_vec_pretty(&connection)?)?;
-    axum::serve(listener, router(folders, &connection.token)).await.context("answering calls")
+    axum::serve(listener, router(answers, &connection.token)).await.context("answering calls")
 }
 
-fn router(folders: Folders, token: &str) -> Router {
+fn router(answers: Answers, token: &str) -> Router {
     let expected: Arc<str> = format!("Bearer {token}").into();
-    Router::new().route(CALL_PATH, post(call)).with_state(Arc::new(folders)).layer(middleware::from_fn_with_state(expected, authorize))
+    Router::new().route(CALL_PATH, post(call)).with_state(Arc::new(answers)).layer(middleware::from_fn_with_state(expected, authorize))
 }
 
 fn new_token() -> Result<String> {
@@ -44,12 +43,12 @@ async fn authorize(State(expected): State<Arc<str>>, request: Request, next: Nex
     }
 }
 
-async fn call(State(folders): State<Arc<Folders>>, call: Result<Json<Call>, JsonRejection>) -> Response {
+async fn call(State(answers): State<Arc<Answers>>, call: Result<Json<Call>, JsonRejection>) -> Response {
     let call = match call {
         Ok(Json(call)) => call,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, e.body_text()),
     };
-    match tokio::task::spawn_blocking(move || answer(&call, &folders)).await {
+    match tokio::task::spawn_blocking(move || answer(&call, &answers)).await {
         Ok(Ok(answer)) => Json(answer).into_response(),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, format!("{e:#}")),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Glassdeck failed while answering: {e}")),

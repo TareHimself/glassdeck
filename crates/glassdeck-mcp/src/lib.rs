@@ -5,9 +5,10 @@ mod answers;
 mod tools;
 
 pub use answers::{
-    ApiTypes, CheckReport, Checked, ExampleFile, FoundFile, Listed, ListedState, Listing, PackageFiles, Place, Problem, ScriptTypeFiles, Severity, TypeFile,
+    ApiTypes, CheckReport, Checked, Copied, ExampleFile, FileChange, FileDifference, FoundFile, Imported, LibraryItem, Listed, ListedState, Listing, Made, PackageFiles, Place, Problem,
+    ScriptTypeFiles, Severity, TypeFile, WhyKept,
 };
-pub use tools::{ApiKind, Call, Tool, tools};
+pub use tools::{ApiKind, Call, Tool, Writes, tools};
 
 use serde::{Deserialize, Serialize};
 

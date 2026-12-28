@@ -6,32 +6,69 @@ mod server;
 #[cfg(test)]
 mod tests;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use glassdeck_mcp::Call;
 use glassdeck_paths::DataFolder;
+use serde::Serialize;
 use serde_json::Value;
+use specta::Type;
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 
 use crate::check::{Folders, check};
 use crate::native::native_libraries;
+use crate::projects::{self, ItemId, RunningApp};
+use crate::stills::Stills;
+use crate::videos::Conversions;
+
+/// An import put these packages and layers in the library.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct LibraryChanged {
+    pub ids: Vec<String>,
+}
+
+impl RunningApp for AppHandle {
+    fn check_idle(&self, id: &ItemId) -> Result<()> {
+        self.state::<Conversions>().check_done(id.as_str()).map_err(|_| anyhow!("Glassdeck is still converting the video of {id}. Try again when it's done"))
+    }
+
+    fn library_changed(&self, ids: &[ItemId]) {
+        for id in ids.iter().filter(|id| matches!(id, ItemId::Package(_))) {
+            self.state::<Stills>().request(id.as_str().to_owned());
+        }
+        if let Err(e) = (LibraryChanged { ids: ids.iter().map(|id| id.as_str().to_owned()).collect() }).emit(self) {
+            eprintln!("emitting what an import changed: {e}");
+        }
+    }
+}
 
 /// Starts answering in the background. The app works without this, so a failure only goes to the log.
-pub fn start(data: &DataFolder) {
+pub fn start(app: AppHandle, data: &DataFolder) {
     // `native_libraries` logs why it fails.
     let Ok(native) = native_libraries() else { return };
     let folders = Folders { library: data.library(), native, scratch: std::env::temp_dir().join(format!("glassdeck-mcp-{}", std::process::id())) };
     let file = data.mcp();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = server::serve(folders, &file).await {
+        if let Err(e) = server::serve(Answers { folders, app: Box::new(app) }, &file).await {
             eprintln!("error: answering `glassdeck mcp`: {e:#}");
         }
     });
 }
 
-fn answer(call: &Call, folders: &Folders) -> Result<Value> {
+/// What the tools work on.
+struct Answers {
+    folders: Folders,
+    app: Box<dyn RunningApp>,
+}
+
+fn answer(call: &Call, Answers { folders, app }: &Answers) -> Result<Value> {
     Ok(match call {
         Call::List {} => serde_json::to_value(packages::list(&folders.library)?),
         Call::Read { id } => serde_json::to_value(packages::read(&folders.library, id)?),
         Call::ApiTypes { kind } => serde_json::to_value(script_api::api_types(*kind, &folders.scratch)?),
         Call::Check { target } => serde_json::to_value(check(target, folders)?),
+        Call::Make { folder, kind, title, id } => serde_json::to_value(projects::make(folder, *kind, title, id.as_deref(), folders)?),
+        Call::Copy { folder, ids } => serde_json::to_value(projects::copy(folder, ids, &folders.library, app.as_ref())?),
+        Call::Import { folder, replace } => serde_json::to_value(projects::import(folder, replace, folders, app.as_ref())?),
     }?)
 }

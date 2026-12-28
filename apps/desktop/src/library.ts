@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing, type Unopenable, type UnreadablePackage } from "./bindings";
+import { useImportCount } from "./imports";
 
 /** A library command's result, as the bindings give it. */
 export type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
@@ -83,16 +84,17 @@ export function slug(title: string): string {
 /** A library list as a page holds it: `L` is what the list command answers with. */
 export type Listed<L> = { state: "loading" } | ({ state: "ready" } & L) | { state: "failed"; error: LibraryError };
 
-/** What `list` answers, read when the page opens and again on `reload`. */
+/** What `list` answers, read when the page opens, after an import, and again on `reload`. */
 export function useListed<L>(list: () => Promise<Answer<L>>) {
   const [library, setLibrary] = useState<Listed<L>>({ state: "loading" });
   const reload = async () => {
     const result = await list();
     setLibrary(result.status === "ok" ? { state: "ready", ...result.data } : { state: "failed", error: result.error });
   };
+  const imports = useImportCount();
   useEffect(() => {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [imports]);
   return { library, reload };
 }

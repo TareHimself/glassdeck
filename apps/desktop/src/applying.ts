@@ -38,6 +38,7 @@ function listenForLibraryChanges() {
   const changed = () => useLibraryChanges.setState(({ count }) => ({ count: count + 1 }));
   // A package that works gets this build's API
   void events.packageTried.listen(changed);
+  void events.libraryChanged.listen(changed);
   void events.videoUpdate.listen(({ payload }) => {
     if (payload.state === null) changed();
   });

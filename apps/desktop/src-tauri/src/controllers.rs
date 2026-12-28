@@ -70,11 +70,14 @@ pub fn save_controller(root: &Path, id: &QualifiedId, opened: &str, edit: Source
 /// A new controller under the first free id, whose scripts turn layers on by the app in front.
 pub fn create_controller(root: &Path) -> Result<ControllerSummary, LibraryError> {
     let base = PackageId::from_name("local.user", NEW_TITLE).expect("the new title makes an id");
-    let new = NewPackage::numbered(root, PackageType::Controller, NEW_TITLE, &base);
+    write_controller(root, &NewPackage::numbered(root, PackageType::Controller, NEW_TITLE, &base))
+}
+
+pub fn write_controller(root: &Path, new: &NewPackage) -> Result<ControllerSummary, LibraryError> {
     let details = write_details::<DeckFormat>(&Kind::Controller(ControllerDetails {})).expect("a controller's details serialize");
     let manifest = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::Controller, Some(details));
     let files = [(MANIFEST, manifest_text(&manifest)), (KEYBOARD_SCRIPT, STARTING_KEYBOARD.into()), (HOST_SCRIPT, STARTING_HOST.into()), (BRIDGE_SCRIPT, STARTING_BRIDGE.into())];
-    let folder = create_package(root, &new, |folder| write_files(folder, files))?;
+    let folder = create_package(root, new, |folder| write_files(folder, files))?;
     summary(&folder, &new.qualified)
 }
 

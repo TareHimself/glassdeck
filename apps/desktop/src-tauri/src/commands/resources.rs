@@ -14,6 +14,15 @@ pub(crate) async fn in_resources<T: Send + 'static>(id: String, call: impl FnOnc
     in_library(move |root| call(&library::resources_folder(root, &id)?)).await
 }
 
+/// As `in_resources`, for a call that changes the files, which waits for a save or an import that runs.
+async fn change_resources<T: Send + 'static>(id: String, call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
+    in_resources(id, |folder| {
+        let _editing = library::editing();
+        call(folder)
+    })
+    .await
+}
+
 /// The widget's resources, each with its key in `script.resources`.
 #[tauri::command]
 #[specta::specta]
@@ -44,7 +53,7 @@ pub async fn resource_file(app: AppHandle, id: String, half: resources::Half, pa
 #[specta::specta]
 pub async fn add_resource_files(id: String, half: resources::Half, folder: String, sources: Vec<String>) -> Result<resources::ResourceList, LibraryError> {
     let folder = resources::folder_path(&folder)?;
-    in_resources(id, move |widget| resources::add_files(widget, half, folder.as_ref(), &sources)).await
+    change_resources(id, move |widget| resources::add_files(widget, half, folder.as_ref(), &sources)).await
 }
 
 /// What the add-GIF dialog shows of the GIF at `source`, added to `folder`.
@@ -63,7 +72,7 @@ pub async fn gif_facts(app: AppHandle, id: String, half: resources::Half, folder
 #[specta::specta]
 pub async fn add_gif(id: String, half: resources::Half, folder: String, source: String, how: sprites::GifAs) -> Result<resources::Renamed, LibraryError> {
     let folder = resources::folder_path(&folder)?;
-    in_resources(id, move |widget| {
+    change_resources(id, move |widget| {
         let prefix = folder.as_ref().map_or(String::new(), |folder| format!("{}/", folder.as_str()));
         let path = sprites::add_gif(&resources::in_half(widget, half, folder.as_ref()), &prefix, Path::new(&source), how)?;
         Ok(resources::Renamed { path, list: resources::list(widget)? })
@@ -76,7 +85,7 @@ pub async fn add_gif(id: String, half: resources::Half, folder: String, source: 
 #[specta::specta]
 pub async fn set_sprite_timing(id: String, half: resources::Half, path: String, delays: Vec<u32>) -> Result<resources::ResourceList, LibraryError> {
     let path = resources::resource_path(&path)?;
-    in_resources(id, move |widget| {
+    change_resources(id, move |widget| {
         sprites::set_timing(&resources::half_folder(widget, half), path.as_str(), &delays)?;
         resources::list(widget)
     })
@@ -88,7 +97,7 @@ pub async fn set_sprite_timing(id: String, half: resources::Half, path: String, 
 #[specta::specta]
 pub async fn use_as_sprite(id: String, half: resources::Half, path: String, cutting: sprites::Cutting) -> Result<resources::Renamed, LibraryError> {
     let path = resources::resource_path(&path)?;
-    in_resources(id, move |widget| {
+    change_resources(id, move |widget| {
         let path = sprites::use_as_sprite(&resources::half_folder(widget, half), path.as_str(), cutting)?;
         Ok(resources::Renamed { path, list: resources::list(widget)? })
     })
@@ -108,7 +117,7 @@ pub async fn pick_resource_files(app: AppHandle) -> Result<Vec<String>, LibraryE
 #[specta::specta]
 pub async fn make_resource_folder(id: String, half: resources::Half, parent: String, name: String) -> Result<resources::ResourceList, LibraryError> {
     let path = resources::resource_path(&joined(&parent, &resources::plain_name(&name)?))?;
-    in_resources(id, move |folder| resources::make_folder(folder, half, &path)).await
+    change_resources(id, move |folder| resources::make_folder(folder, half, &path)).await
 }
 
 /// Gives a file or folder a new name, made plain, in the same folder.
@@ -120,7 +129,7 @@ pub async fn rename_resource(id: String, half: resources::Half, path: String, na
     let plain = resources::plain_name(&name)?;
     let plain = if sprites::is_sheet(&path) && !sprites::is_sheet(&plain) { format!("{plain}.sprite.json") } else { plain };
     let to = resources::resource_path(&joined(parent, &plain))?;
-    in_resources(id, move |folder| {
+    change_resources(id, move |folder| {
         let list = resources::move_to(folder, half, &from, half, &to)?;
         Ok(resources::Renamed { path: to.as_str().to_owned(), list })
     })
@@ -132,21 +141,29 @@ pub async fn rename_resource(id: String, half: resources::Half, path: String, na
 #[specta::specta]
 pub async fn move_resource(id: String, from_half: resources::Half, from: String, to_half: resources::Half, to: String) -> Result<resources::ResourceList, LibraryError> {
     let (from, to) = (resources::resource_path(&from)?, resources::resource_path(&to)?);
-    in_resources(id, move |folder| resources::move_to(folder, from_half, &from, to_half, &to)).await
+    change_resources(id, move |folder| resources::move_to(folder, from_half, &from, to_half, &to)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_resource(id: String, half: resources::Half, path: String) -> Result<resources::DeletedResource, LibraryError> {
     let (id, path) = (library::parse_id(&id)?, resources::resource_path(&path)?);
-    in_library(move |root| resources::delete(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), half, &path)).await
+    in_library(move |root| {
+        let _editing = library::editing();
+        resources::delete(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), half, &path)
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn restore_resource(id: String, token: String) -> Result<resources::ResourceList, LibraryError> {
     let id = library::parse_id(&id)?;
-    in_library(move |root| resources::restore(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), &token)).await
+    in_library(move |root| {
+        let _editing = library::editing();
+        resources::restore(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), &token)
+    })
+    .await
 }
 
 pub(crate) fn joined(parent: &str, name: &str) -> String {
