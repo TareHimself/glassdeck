@@ -1,6 +1,10 @@
 //! Which keys go down and up, and when.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
+
+use glassdeck_key_layers::FwLayer;
+use glassdeck_layout::keymap::{KeyAction, Keymap};
 
 /// One key held for a while. `key` is its place on the keyboard, or in a key set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +37,24 @@ pub fn changes(presses: &[Press]) -> Vec<KeyChange> {
     let mut changes: Vec<KeyChange> = downs.chain(ups).collect();
     changes.sort_by_key(|change| (change.at, change.down));
     changes
+}
+
+/// The keys that are down.
+#[derive(Clone, Debug, Default)]
+pub struct Held(BTreeSet<usize>);
+
+impl Held {
+    pub fn follow(&mut self, change: KeyChange) {
+        if change.down { self.0.insert(change.key) } else { self.0.remove(&change.key) };
+    }
+
+    /// The keymap's layer that is on, and whether a Shift is down.
+    pub fn modifiers(&self, keymap: &Keymap) -> (FwLayer, bool) {
+        let actions = || self.0.iter().filter_map(|key| keymap.base().get(*key));
+        let fn_held = actions().any(|action| matches!(action, KeyAction::Layer { .. }));
+        let shift = actions().any(|action| matches!(action, KeyAction::Key { code, .. } if code == "KC_LEFT_SHIFT" || code == "KC_RIGHT_SHIFT"));
+        (if fn_held { FwLayer::Fn } else { FwLayer::Base }, shift)
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! What an AI asks of `picture`, and what it gets.
+//! What an AI asks of `picture` and `keyboard_picture`, and what it gets.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -12,7 +12,7 @@ fn default_seconds() -> f64 {
 /// Option values by path.
 pub type OptionValues = Map<String, Value>;
 
-/// Sizes and places are in keyboard pixels, and times in seconds from the start.
+/// Sizes and places are in keyboard pixels, and times in seconds from the start, here and below.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PictureRequest {
@@ -41,7 +41,72 @@ pub struct PressedKey {
     pub up_at: Option<f64>,
 }
 
-/// `picture`'s answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyboardPictureRequest {
+    #[serde(default)]
+    pub start_from: StartFrom,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub background: Option<ChosenPackage>,
+    #[serde(default)]
+    pub effect: Option<ChosenPackage>,
+    #[serde(default)]
+    pub widgets: Option<Vec<ChosenWidget>>,
+    #[serde(default)]
+    pub layers: Option<Vec<String>>,
+    #[serde(default)]
+    pub fn_layers: Option<Vec<String>>,
+    #[serde(default)]
+    pub controlled_on: Vec<String>,
+    #[serde(default)]
+    pub keys: Vec<PressedKey>,
+    #[serde(default = "default_seconds")]
+    pub seconds: f64,
+    #[serde(default)]
+    pub area: Option<Area>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartFrom {
+    /// What the user last applied
+    #[default]
+    Keyboard,
+    Empty,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChosenPackage {
+    pub package: String,
+    #[serde(default)]
+    pub options: OptionValues,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChosenWidget {
+    pub package: String,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    #[serde(default)]
+    pub options: OptionValues,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Area {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// A picture tool's answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     pub mime_type: String,

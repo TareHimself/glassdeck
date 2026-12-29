@@ -1,6 +1,10 @@
 //! What an AI sees.
 
 use base64::Engine;
+use glassdeck_api::{AppliedLayer, AppliedPackage, AppliedTheme, LayerId};
+use glassdeck_layout::keymap::{KeyAction, Keymap};
+use glassdeck_layout::{Layout, Variant};
+use glassdeck_package::content_hash;
 use image::{Rgb, RgbImage};
 
 use super::writing::{with_ai, write};
@@ -92,6 +96,10 @@ async fn see(ai: &mut Ai, tool: &str, arguments: Value) -> Result<Seen, String> 
 
 async fn picture(ai: &mut Ai, arguments: Value) -> Result<Seen, String> {
     see(ai, "picture", arguments).await
+}
+
+async fn key_area(ai: &mut Ai, arguments: Value) -> Result<Seen, String> {
+    see(ai, "keyboard_picture", arguments).await
 }
 
 /// A sample in `into` with some of its files replaced.
@@ -344,18 +352,18 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
 #[test]
 fn a_background_shows_the_file_its_manifest_names_and_a_wrong_manifest_shows_none() {
     let room = Room::new("picture-file-names");
-    let photo = add_image(&room.library(), "photo", [200, 40, 90]);
+    let photo = add_image(&room.library(), "photo", PHOTO);
     let folder = room.library().join(&photo);
     fs::rename(folder.join("image.png"), folder.join("sunset.png")).unwrap();
     add_background(&room.library(), "photo", &json!({ "format": 2, "content": "image", "file": "sunset.png" }));
-    RgbImage::from_pixel(PANEL.0, PANEL.1, Rgb([20, 120, 140])).save(folder.join("image.png")).unwrap();
+    RgbImage::from_pixel(PANEL.0, PANEL.1, Rgb(OTHER_PHOTO)).save(folder.join("image.png")).unwrap();
     let video = add_video(&room.library(), "clip");
     let manifest = room.library().join(&video).join("manifest.json");
     let mut wrong: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
     wrong["details"]["width"] = json!(1280);
     write(&manifest, wrong.to_string());
     with_ai(&room, async |ai| {
-        assert!(near(picture(ai, json!({ "target": photo })).await.unwrap().middle(), [200, 40, 90]));
+        assert!(near(picture(ai, json!({ "target": photo })).await.unwrap().middle(), PHOTO));
         let refused = picture(ai, json!({ "target": video })).await.map(|_| ()).unwrap_err();
         assert!(refused.contains(&video) && refused.contains("`check`"), "{refused}");
     });
@@ -388,4 +396,323 @@ fn f24_went_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F24};
     // SAFETY: it only reads the key's state.
     unsafe { GetAsyncKeyState(VK_F24.0.into()) != 0 }
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const PHOTO: [u8; 3] = [200, 40, 90];
+const OTHER_PHOTO: [u8; 3] = [20, 120, 140];
+const MEDIA: &str = "key_set.local.user.media";
+
+/// The key that sends `code`: its left, top, width and height.
+fn key(code: &str) -> [u32; 4] {
+    let at = Keymap::default_for(Variant::Ansi).base().iter().position(|action| matches!(action, KeyAction::Key { code: sent, .. } if sent == code)).unwrap();
+    let rect = Layout::new(Variant::Ansi).keys[at];
+    [rect.x, rect.y, rect.width, rect.height].map(|side| side as u32)
+}
+
+impl Seen {
+    fn on_key(&self, code: &str) -> [u8; 3] {
+        let [x, y, w, h] = key(code);
+        self.at(x + w / 2, y + h * 3 / 4)
+    }
+
+    fn key(&self, code: &str) -> RgbImage {
+        let [x, y, w, h] = key(code);
+        image::imageops::crop_imm(&self.picture, x, y, w, h).to_image()
+    }
+}
+
+/// A layer called `name` with the media set's play key on `code`.
+fn play_on(code: &str, name: &str) -> Value {
+    json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { code: { "set": MEDIA, "key": "play" } } })
+}
+
+/// The media keys, with a play key that is red, and green while held.
+fn add_pressable(into: &Path) {
+    let script = fs::read_to_string(Path::new(REPO).join("content/key-sets/media/keyboard.luau")).unwrap();
+    changed_sample(into, "key-sets/media", &[("keyboard.luau", &format!("{script}{PRESSABLE}"))]);
+}
+
+/// A room with a photo behind a red widget at the top left, and play on F7, as last applied.
+fn applied_room(name: &str, native: PathBuf) -> Room {
+    let room = Room::with_checkers(name, native);
+    let photo = add_image(&room.library(), "photo", PHOTO);
+    add_image(&room.library(), "other", OTHER_PHOTO);
+    let filled = changed_sample(&room.library(), "widgets/clock", &FILLED);
+    add_pressable(&room.library());
+    add_layer(&room.library(), "music", &play_on("KC_F7", "Music"));
+    apply(&room, json!({
+        "format": 1,
+        "background": { "package": photo },
+        "widgets": [{ "package": filled, "x": 0, "y": 0, "w": 160, "h": 80 }],
+        "stacks": { "base": [{ "layer": "music" }] }
+    }));
+    room
+}
+
+fn apply(room: &Room, theme: Value) {
+    let (mut packages, mut layers) = (Vec::new(), Vec::new());
+    for entry in fs::read_dir(room.library()).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.join("manifest.json").is_file()) {
+        packages.push(AppliedPackage { package: crate::check::project::name_of(&entry), content_hash: content_hash(&entry).unwrap(), on_keyboard: None });
+    }
+    for item in crate::key_layers::list_layers(&room.library()).unwrap().layers {
+        layers.push(AppliedLayer { layer: LayerId(item.id), content_hash: item.content_hash });
+    }
+    *room.app.applied.lock().unwrap() = Some(AppliedSetup { theme: serde_json::from_value(theme).unwrap(), copies: AppliedTheme { packages, layers } });
+}
+
+#[test]
+fn an_ai_is_told_when_the_library_changed_since_the_user_applied_it() {
+    let Some(native) = native_for_tests() else { return };
+    let room = applied_room("area-changed", native);
+    let clock = room.library().join("widget.local.user.clock/manifest.json");
+    let mut manifest: Value = serde_json::from_str(&fs::read_to_string(&clock).unwrap()).unwrap();
+    manifest["details"]["min"] = json!({ "w": 200, "h": 100 });
+    write(&clock, manifest.to_string());
+    add_layer(&room.library(), "music", &play_on("KC_F8", "Music"));
+    with_ai(&room, async |ai| {
+        let seen = key_area(ai, json!({})).await.unwrap();
+        assert_eq!(seen.about["notes"], json!([
+            "widget.local.user.clock can't be 160 x 80: it can be from 200 x 100 to 640 x 256. Glassdeck can't apply it at that size",
+            "music changed since it was applied, so the keyboard still shows it as it was",
+            "widget.local.user.clock changed since it was applied, so the keyboard still shows it as it was",
+        ]));
+        let named = key_area(ai, json!({ "widgets": [], "layers": [] })).await.unwrap();
+        assert_eq!(named.about["notes"], json!([]));
+    });
+}
+
+/// Right of every key's label and outside the key caps' middles, so only what is behind the keys shows.
+const BEHIND_KEYS: (u32, u32) = (1700, 6);
+
+#[test]
+fn an_ai_sees_the_effect_over_the_background_and_widgets_and_keys_over_both() {
+    let Some(native) = native_for_tests() else { return };
+    let room = applied_room("area-stack", native);
+    let filled = "widget.local.user.clock";
+    let [x, y, ..] = key("KC_G");
+    let widget = json!({ "package": filled, "x": x, "y": y, "w": 200, "h": 100, "options": { "fill": "#0000ff" } });
+    add_layer(&room.library(), "on-widget", &play_on("KC_H", "On the widget"));
+    with_ai(&room, async |ai| {
+        let ask = |effect: bool, widgets: Value, layers: Value| {
+            let mut asked = json!({ "widgets": widgets, "layers": layers, "keys": [{ "key": "KC_G" }] });
+            if effect {
+                asked["effect"] = json!({ "package": "effect.core.glassdeck.ring" });
+            }
+            asked
+        };
+        let plain = key_area(ai, ask(false, json!([]), json!([]))).await.unwrap();
+        assert_eq!(plain.size(), PANEL);
+        let ring = key_area(ai, ask(true, json!([]), json!([]))).await.unwrap();
+        assert!(differing(&plain.key("KC_G"), &ring.key("KC_G")) > 200, "no effect over the background");
+        assert_eq!(differing(&plain.key("KC_ESCAPE"), &ring.key("KC_ESCAPE")), 0);
+        let under = key_area(ai, ask(false, json!([widget]), json!(["on-widget"]))).await.unwrap();
+        let over = key_area(ai, ask(true, json!([widget]), json!(["on-widget"]))).await.unwrap();
+        let [red, green, blue] = over.at(x + 4, y + 90);
+        assert!(red < 40 && green < 40 && blue > 150, "the widget isn't there, darkened by the key over it: {:?}", (red, green, blue));
+        assert!(near(over.on_key("KC_H"), RED), "the key is under the widget: {:?}", over.on_key("KC_H"));
+        let widget_on_g = |seen: &Seen| image::imageops::crop_imm(&seen.picture, x + 8, y + 8, 80, 80).to_image();
+        assert!(differing(&widget_on_g(&plain), &widget_on_g(&ring)) > 200, "the effect isn't where the widget goes");
+        assert_eq!(differing(&widget_on_g(&under), &widget_on_g(&over)), 0, "the effect is over the widget");
+    });
+}
+
+#[test]
+fn an_ai_starts_from_what_the_user_applied_and_replaces_only_what_it_names() {
+    let Some(native) = native_for_tests() else { return };
+    let room = applied_room("area-applied", native);
+    add_sample(&room.library(), "effects/ripple");
+    add_layer(&room.library(), "more", &play_on("KC_J", "More"));
+    let mut cover = play_on("KC_F7", "Cover");
+    cover["slots"]["KC_F7"]["key"] = json!("mute");
+    add_layer(&room.library(), "cover", &cover);
+    apply(&room, json!({
+        "format": 1,
+        "background": { "package": "background.local.user.photo" },
+        "effect": { "package": "effect.core.glassdeck.ring" },
+        "widgets": [{ "package": "widget.local.user.clock", "x": 0, "y": 0, "w": 160, "h": 80, "options": { "fill": "#0000ff" } }],
+        "stacks": { "base": [{ "layer": "cover" }, { "layer": "music", "priority": "high" }], "fn": [{ "layer": "more" }] }
+    }));
+    with_ai(&room, async |ai| {
+        let mut check = async |asked: Value, background: [u8; 3], widget: [u8; 3], f7: bool, fn_j: bool| {
+            let holding = |key: &str| {
+                let mut holding = asked.clone();
+                holding["keys"] = json!([{ "key": key }]);
+                holding
+            };
+            let (g, with_fn) = (key_area(ai, holding("KC_G")).await.unwrap(), key_area(ai, holding("Fn")).await.unwrap());
+            assert_eq!(g.about["notes"], json!([]));
+            let (behind, corner) = (g.at(BEHIND_KEYS.0, BEHIND_KEYS.1), g.at(4, 40));
+            assert!(near(behind, background) && near(corner, widget), "{asked}: {behind:?} {corner:?}");
+            assert_eq!((near(g.on_key("KC_F7"), RED), near(with_fn.on_key("KC_J"), RED)), (f7, fn_j), "{asked}");
+            assert!(differing(&g.key("KC_G"), &with_fn.key("KC_G")) > 200, "{asked}: no effect");
+            g.key("KC_G")
+        };
+        let ring = check(json!({}), PHOTO, BLUE, true, true).await;
+        let ripple = check(json!({ "effect": { "package": "effect.local.user.ripple" } }), PHOTO, BLUE, true, true).await;
+        assert!(differing(&ring, &ripple) > 200, "the effect stayed");
+        check(json!({ "background": { "package": "background.local.user.other" } }), OTHER_PHOTO, BLUE, true, true).await;
+        check(json!({ "widgets": [] }), PHOTO, PHOTO, true, true).await;
+        check(json!({ "layers": [] }), PHOTO, BLUE, false, true).await;
+        check(json!({ "layers": ["cover", "music"] }), PHOTO, BLUE, false, true).await;
+        check(json!({ "fn_layers": [] }), PHOTO, BLUE, true, false).await;
+        for (asked, told) in [
+            (json!({ "background": { "package": "widget.local.user.clock" } }), "isn't the id of a background"),
+            (json!({ "background": { "package": "background.local.user.nope" } }), "the library has no"),
+            (json!({ "widgets": [{ "package": "widget.local.user.clock", "x": 1800, "y": 0, "w": 320, "h": 160 }] }), "1920 x 1080"),
+            (json!({ "widgets": [{ "package": "widget.local.user.clock", "x": 0, "y": 0, "w": 32, "h": 16 }] }), "from 160 x 80"),
+            (json!({ "layers": ["nope"] }), "the library has no layer nope"),
+        ] {
+            let refused = key_area(ai, asked).await.map(|_| ()).unwrap_err();
+            assert!(refused.contains(told), "{refused}");
+        }
+    });
+}
+
+#[test]
+fn an_ai_starts_from_empty_without_glassdeckd() {
+    let room = Room::new("area-empty");
+    with_ai(&room, async |ai| {
+        let empty = key_area(ai, json!({ "start_from": "empty" })).await.unwrap();
+        assert!(empty.size() == PANEL && near(empty.at(BEHIND_KEYS.0, BEHIND_KEYS.1), DARK));
+        assert!(empty.key("KC_J").pixels().any(|pixel| pixel.0.iter().all(|c| *c > 150)), "J has no label");
+        let refused = key_area(ai, json!({})).await.map(|_| ()).unwrap_err();
+        assert!(refused.contains("glassdeckd isn't running") && refused.contains("\"empty\""), "{refused}");
+    });
+}
+
+#[test]
+fn an_ai_sees_its_projects_packages_and_layers_before_the_librarys() {
+    let Some(native) = native_for_tests() else { return };
+    let room = applied_room("area-project", native);
+    changed_sample(&room.project(), "widgets/clock", &[("config.luau", &FILLED[0].1.replace("#ff0000", "#0000ff")), FILLED[1]]);
+    add_layer(&room.project(), "music", &play_on("KC_F2", "Music"));
+    with_ai(&room, async |ai| {
+        let library = key_area(ai, json!({})).await.unwrap();
+        assert!(near(library.at(4, 40), RED) && near(library.on_key("KC_F7"), RED) && !near(library.on_key("KC_F2"), RED));
+        let project = key_area(ai, json!({ "folder": room.project() })).await.unwrap();
+        assert!(near(project.at(4, 40), BLUE) && near(project.on_key("KC_F2"), RED) && !near(project.on_key("KC_F7"), RED));
+    });
+}
+
+#[test]
+fn an_ai_sees_other_keys_while_fn_or_shift_is_held() {
+    let room = Room::new("area-modifiers");
+    add_pressable(&room.library());
+    add_layer(&room.library(), "music", &play_on("KC_F7", "Music"));
+    add_layer(&room.library(), "more", &play_on("KC_J", "More"));
+    with_ai(&room, async |ai| {
+        let mut held = async |keys: Value| key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "fn_layers": ["more"], "keys": keys })).await.unwrap();
+        let plain = held(json!([])).await;
+        assert!(near(plain.on_key("KC_F7"), RED) && !near(plain.on_key("KC_J"), RED));
+        let with_fn = held(json!([{ "key": "Fn" }])).await;
+        assert!(!near(with_fn.on_key("KC_F7"), RED) && near(with_fn.on_key("KC_J"), RED));
+        let keymap = Keymap::default_for(Variant::Ansi);
+        let same = |layer: usize, shift: bool, code: &str| {
+            let at = keymap.base().iter().position(|action| matches!(action, KeyAction::Key { code: sent, .. } if sent == code)).unwrap();
+            keymap.label(0, at) == if shift { keymap.shifted_label(layer, at) } else { keymap.label(layer, at) }
+        };
+        for code in ["KC_F1", "KC_1", "KC_COMMA", "KC_K"] {
+            assert_eq!(differing(&plain.key(code), &with_fn.key(code)) < 20, same(1, false, code), "{code} with Fn");
+        }
+        let shifted = held(json!([{ "key": "KC_LEFT_SHIFT" }])).await;
+        for code in ["KC_F1", "KC_1", "KC_COMMA", "KC_K"] {
+            assert_eq!(differing(&plain.key(code), &shifted.key(code)) < 20, same(0, true, code), "{code} with Shift");
+        }
+        let let_go = held(json!([{ "key": "Fn", "up_at": 0.1 }, { "key": "KC_F7", "down_at": 0.15 }])).await;
+        assert!(near(let_go.on_key("KC_F7"), GREEN) && !near(let_go.on_key("KC_J"), RED));
+        let held_across_fn = json!([{ "key": "KC_F7", "up_at": 0.1 }, { "key": "Fn", "down_at": 0.05, "up_at": 0.15 }]);
+        let started_again = key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "keys": held_across_fn })).await.unwrap();
+        assert!(near(started_again.on_key("KC_F7"), RED), "the keyboard starts the set again, and it knows of no key: {:?}", started_again.on_key("KC_F7"));
+    });
+}
+
+#[test]
+fn an_ai_reads_the_error_of_a_key_set_that_fn_hides_at_once() {
+    let room = Room::new("area-hidden-error");
+    for script in ["script.keys.play.on_pressed(function() error(\"no more\") end)", "error(\"no more\")"] {
+        changed_sample(&room.library(), "key-sets/media", &[("keyboard.luau", script)]);
+        add_layer(&room.library(), "music", &play_on("KC_F7", "Music"));
+        with_ai(&room, async |ai| {
+            let seen = key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "keys": [{ "key": "KC_F7" }, { "key": "Fn" }] })).await.unwrap();
+            assert!(seen.logged(MEDIA, "error", "no more"), "{script}: {:#}", seen.about);
+        });
+    }
+}
+
+#[test]
+fn an_ai_sees_a_controlled_layer_only_when_it_turns_it_on() {
+    let Some(native) = native_for_tests() else { return };
+    let room = applied_room("area-controlled", native);
+    add_layer(&room.library(), "game", &play_on("KC_F3", "Game"));
+    apply(&room, json!({
+        "format": 1,
+        "background": { "package": "background.local.user.photo" },
+        "stacks": { "base": [{ "layer": "game", "controlled": true }, { "layer": "music" }] }
+    }));
+    with_ai(&room, async |ai| {
+        let off = key_area(ai, json!({})).await.unwrap();
+        assert!(!near(off.on_key("KC_F3"), RED) && near(off.on_key("KC_F7"), RED));
+        let on = key_area(ai, json!({ "controlled_on": ["game"] })).await.unwrap();
+        assert!(near(on.on_key("KC_F3"), RED) && near(on.on_key("KC_F7"), RED));
+        let refused = key_area(ai, json!({ "controlled_on": ["music"] })).await.map(|_| ()).unwrap_err();
+        assert!(refused.contains("they are game"), "{refused}");
+    });
+}
+
+#[test]
+fn an_ai_sees_only_the_area_it_asks_for_in_full_detail() {
+    let Some(native) = native_for_tests() else { return };
+    let room = applied_room("area-part", native);
+    with_ai(&room, async |ai| {
+        let whole = key_area(ai, json!({})).await.unwrap();
+        let part = key_area(ai, json!({ "area": { "x": 100, "y": 20, "w": 700, "h": 200 } })).await.unwrap();
+        assert_eq!(part.size(), (700, 200));
+        assert!(differing(&part.picture, &image::imageops::crop_imm(&whole.picture, 100, 20, 700, 200).to_image()) < 200);
+        for wrong in [json!({ "x": 0, "y": 0, "w": 0, "h": 5 }), json!({ "x": 1900, "y": 0, "w": 21, "h": 5 }), json!({ "x": 4_294_967_295_u32, "y": 0, "w": 2, "h": 5 })] {
+            let refused = key_area(ai, json!({ "area": wrong })).await.map(|_| ()).unwrap_err();
+            assert!(refused.contains("1920 x 1080"), "{refused}");
+        }
+    });
+}
+
+#[test]
+fn an_ai_is_told_what_the_picture_leaves_out_or_the_keyboard_would_refuse() {
+    let Some(native) = native_for_tests() else { return };
+    let room = applied_room("area-stream", native);
+    apply(&room, json!({ "format": 1, "background": { "package": "background.local.user.photo" }, "stream": "desk" }));
+    with_ai(&room, async |ai| {
+        let under = key_area(ai, json!({})).await.unwrap();
+        assert!(near(under.at(BEHIND_KEYS.0, BEHIND_KEYS.1), PHOTO));
+        assert_eq!(under.about["notes"], json!(["the live stream desk is left out, so the background under it shows"]));
+        let own = key_area(ai, json!({ "background": { "package": "background.local.user.other" } })).await.unwrap();
+        assert_eq!(own.about["notes"], json!([]));
+        let widget = |x: u32, fill: &str| json!({ "package": "widget.local.user.clock", "x": x, "y": 0, "w": 320, "h": 160, "options": { "fill": fill } });
+        let overlapping = key_area(ai, json!({ "widgets": [widget(0, "#ff0000"), widget(100, "#0000ff")] })).await.unwrap();
+        assert!(near(overlapping.at(4, 40), RED) && near(overlapping.at(104, 6), BLUE), "the later widget isn't on top");
+        assert!(overlapping.about["notes"][1].as_str().unwrap().contains("can't apply widgets that overlap"), "{:#}", overlapping.about);
+    });
+}
+
+#[test]
+fn two_pictures_asked_for_at_once_both_arrive() {
+    let room = Room::new("area-two");
+    let filled = changed_sample(&room.library(), "widgets/clock", &FILLED);
+    with_ai(&room, async |ai| {
+        let mut other = Ai::start(room.connection_file()).await;
+        let (one, two) = tokio::join!(key_area(ai, json!({ "start_from": "empty", "seconds": 0.5 })), picture(&mut other, json!({ "target": filled, "seconds": 0.5 })));
+        assert_eq!((one.unwrap().size(), two.unwrap().middle()), (PANEL, RED));
+    });
+}
+
+#[test]
+fn the_guide_explains_both_picture_tools() {
+    let guide = fs::read_to_string(Path::new(REPO).join("docs/guides/ai.md")).unwrap();
+    let start = guide.find("## Seeing what it made").unwrap();
+    let section = guide[start..].split("\n## ").next().unwrap();
+    for told in ["`picture` runs", "`keyboard_picture` shows", "up to 10 seconds", "reach the internet", "never get your secrets", "last applied", "hold Fn or Shift", "Controlled layers", "live stream", "Without glassdeckd"] {
+        assert!(section.contains(told), "nothing on {told}");
+    }
 }

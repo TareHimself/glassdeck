@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result};
 use image::codecs::jpeg::JpegEncoder;
-use image::imageops::{FilterType, resize};
+use glassdeck_mcp::Area;
+use image::imageops::{FilterType, crop_imm, resize};
 use image::{ImageFormat, RgbImage, RgbaImage};
 
 use super::Encoded;
@@ -56,6 +57,11 @@ impl Sheet {
 
     pub fn lay_all(&mut self, layers: &[Layer]) {
         layers.iter().for_each(|layer| self.lay(layer));
+    }
+
+    /// Only `area`, which is inside it.
+    pub fn cut(&self, Area { x, y, w, h }: Area) -> Self {
+        Self(crop_imm(&self.0, x, y, w, h).to_image())
     }
 
     pub fn png(&self) -> Result<Encoded> {

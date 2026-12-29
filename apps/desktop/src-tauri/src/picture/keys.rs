@@ -1,23 +1,25 @@
 //! What keys show, and their pixels.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use anyhow::{Context, Result, ensure};
-use glassdeck_key_layers::Options;
+use anyhow::{Context, Result, anyhow, ensure};
+use glassdeck_key_layers::doc::{KeyLayersDoc, Placed};
+use glassdeck_key_layers::{Options, Shown, Slot, active, keyboard_label, view};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel};
 use glassdeck_mcp::{LogKind, OptionValues};
 use glassdeck_package::{BoardPictures, NothingToCompile, pack_folder};
 use glassdeck_widget::caps::{self, Cap, DrawnCap, Face, Labels};
-use glassdeck_widget::key_set::{KeySet, ShownKey, declare};
+use glassdeck_widget::key_set::{KeySet, ShownKey, declare, placed_keys};
 use glassdeck_widget::{Installed, PackageScript, built_in_font};
 
 use super::log::Log;
-use super::presses::KeyChange;
+use super::presses::{Held, KeyChange};
 use super::request::{Package, check_options};
+use super::setup::Layers;
 use super::stack::Layer;
 use super::{Moment, Part, Studio};
 use crate::effect_preview::{LAYOUT, still_key};
@@ -48,6 +50,7 @@ fn layer_of(cap: &DrawnCap, x: u32, y: u32) -> Layer {
 struct RunningSet {
     id: String,
     set: KeySet,
+    shown: Vec<ShownKey>,
     looks: BTreeMap<usize, Face>,
     last_frame: Option<Instant>,
     stopped: bool,
@@ -58,7 +61,21 @@ impl RunningSet {
     fn start(installed: Installed, log: &Log) -> Self {
         let id = installed.package.id().to_string();
         let set = KeySet::start(installed, Some(log.printer(&id)));
-        Self { id, set, looks: BTreeMap::new(), last_frame: None, stopped: false, log: log.clone() }
+        Self { id, set, shown: Vec::new(), looks: BTreeMap::new(), last_frame: None, stopped: false, log: log.clone() }
+    }
+
+    fn show(&mut self, keys: Vec<ShownKey>) {
+        for gone in self.shown.iter().filter(|key| !keys.contains(key)) {
+            self.looks.remove(&gone.slot);
+        }
+        self.set.show(keys.clone());
+        self.shown = keys;
+        self.note_error();
+    }
+
+    fn press(&mut self, slot: usize, down: bool) {
+        self.set.press(slot, down);
+        self.note_error();
     }
 
     fn step(&mut self, now: Instant) {
@@ -68,6 +85,11 @@ impl RunningSet {
         let drawn = self.set.draw(built_in_font());
         self.looks.extend(drawn.into_iter().map(|(shown, look)| (shown.slot, Face::Picture(Arc::new(look)))));
         drop(self.set.take_sends());
+        self.note_error();
+    }
+
+    /// Called after everything that runs the script, because the set can be gone before the next step.
+    fn note_error(&mut self) {
         if !self.stopped && let Some(error) = self.set.error() {
             self.log.add(&self.id, LogKind::Error, error.to_owned());
             self.looks.clear();
@@ -85,6 +107,103 @@ fn installed(package: &Package, studio: &Studio) -> Result<Installed> {
     let deck = studio.scratch.join(format!("{}.deck", package.id));
     let built = pack_folder(&package.folder, &deck).and_then(|packed| packed.write_board(&deck.with_extension("board"), NothingToCompile, BoardPictures::AsTheyAre));
     Ok(Installed { package: Rc::new(built.map_err(|e| package.unbuildable(&e))?), modified: SystemTime::now() })
+}
+
+/// The keyboard's keys, with what the layers put on them. A key set that stops gives its keys back.
+pub struct LayeredKeys {
+    labels: Labels,
+    layers: Placed,
+    held: Held,
+    /// What each key shows now, by slot
+    view: Vec<Shown>,
+    installed: BTreeMap<String, Installed>,
+    /// Only the sets with a key that shows, as on the keyboard
+    running: BTreeMap<String, RunningSet>,
+    log: Log,
+    /// The set that heard each held key go down, which hears it come up too
+    pressed: BTreeMap<usize, String>,
+}
+
+impl LayeredKeys {
+    pub fn start(layers: &Layers, studio: &mut Studio) -> Result<Self> {
+        let mut sets = BTreeMap::new();
+        let mut key_sets = BTreeMap::new();
+        for (id, package) in &layers.key_sets {
+            let installed = installed(package, studio)?;
+            key_sets.insert(id.clone(), declare(&installed.package).map_err(|e| package.unbuildable(&e))?);
+            sets.insert(id.clone(), installed);
+        }
+        let doc = KeyLayersDoc { layers: layers.files.clone(), stacks: layers.stacks.clone(), key_sets, controller: None };
+        let checked = doc.check().map_err(|e| anyhow!("there is no picture, because {e}\nRun `check` on the layer to find every mistake"))?;
+        let labels = labels();
+        let layers = checked.place(&labels.keymap);
+        if !layers.unplaced.is_empty() {
+            studio.notes.push(format!("the default keymap has no key for {}, so nothing shows there", layers.unplaced.join(", ")));
+        }
+        let mut keys = Self { labels, layers, held: Held::default(), view: Vec::new(), installed: sets, running: BTreeMap::new(), log: studio.log.clone(), pressed: BTreeMap::new() };
+        keys.show()?;
+        Ok(keys)
+    }
+
+    pub fn layers(&self) -> Vec<Layer> {
+        let caps: Vec<(usize, Cap)> = (0..self.view.len()).map(|slot| (slot, self.cap(slot))).collect();
+        caps::draw(&self.labels, &caps, PANEL.0 as usize, PANEL.1 as usize).iter().map(|cap| layer_of(cap, 0, 0)).collect()
+    }
+
+    fn cap(&self, slot: usize) -> Cap {
+        let keymap = &self.labels.keymap;
+        let (layer, shift) = self.held.modifiers(keymap);
+        match &self.view[slot] {
+            Shown::Keyboard(label) => Cap::Label(label.clone()),
+            Shown::Placed(placed) => match self.running.get(&placed.set.0).filter(|set| !set.stopped) {
+                Some(set) => Cap::Placed { name: keymap.label(layer.keymap_layer(), slot), face: set.look(slot) },
+                None => Cap::Label(Slot::new(slot).map(|slot| keyboard_label(keymap, layer, slot, shift)).unwrap_or_default()),
+            },
+        }
+    }
+
+    /// Shows what the layers put on the keys for the Fn and Shift that are held now.
+    fn show(&mut self) -> Result<()> {
+        let keymap = &self.labels.keymap;
+        let (layer, shift) = self.held.modifiers(keymap);
+        let on = active(self.layers.stacks.on(layer), &self.layers.library, &BTreeSet::new())?;
+        self.view = view(&on, keymap, layer, shift);
+        let shown = placed_keys(&self.view, |slot| caps::cap_size(LAYOUT, slot, PANEL.0 as usize, PANEL.1 as usize));
+        self.running.retain(|id, _| shown.contains_key(id));
+        for (id, keys) in shown {
+            let installed = self.installed.get(&id).with_context(|| format!("the layers use {id}, which isn't here"))?;
+            self.running.entry(id).or_insert_with(|| RunningSet::start(installed.clone(), &self.log)).show(keys);
+        }
+        Ok(())
+    }
+
+    fn press(&mut self, key: usize, down: bool) {
+        let set = match (down, self.view.get(key)) {
+            (true, Some(Shown::Placed(placed))) => Some(placed.set.0.clone()),
+            (true, _) => None,
+            (false, _) => self.pressed.remove(&key),
+        };
+        let Some(id) = set else { return };
+        if let Some(running) = self.running.get_mut(&id) {
+            running.press(key, down);
+        }
+        if down {
+            self.pressed.insert(key, id);
+        }
+    }
+}
+
+impl Part for LayeredKeys {
+    fn key(&mut self, change: KeyChange, _: Instant) -> Result<()> {
+        self.press(change.key, change.down);
+        self.held.follow(change);
+        self.show()
+    }
+
+    fn step(&mut self, moment: Moment) -> Result<()> {
+        self.running.values_mut().for_each(|set| set.step(moment.now));
+        Ok(())
+    }
 }
 
 /// Every key of one key set side by side, each with its id.
@@ -118,7 +237,7 @@ impl KeySheet {
             size: (key.w, key.h),
         });
         let mut running = RunningSet::start(installed, &studio.log);
-        running.set.show(shown.collect());
+        running.show(shown.collect());
         Ok(Self { running, keys })
     }
 
@@ -144,7 +263,7 @@ impl KeySheet {
 
 impl Part for KeySheet {
     fn key(&mut self, change: KeyChange, _: Instant) -> Result<()> {
-        self.running.set.press(change.key, change.down);
+        self.running.press(change.key, change.down);
         Ok(())
     }
 

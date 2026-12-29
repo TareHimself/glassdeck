@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_mcp::{Imported, LibraryItem, Problem, Severity, WhyKept};
+use glassdeck_api::{AppliedTheme, Theme};
 use glassdeck_key_layers::doc::LAYERS_FOLDER;
+use glassdeck_mcp::{Imported, LibraryItem, Problem, Severity, WhyKept};
 use glassdeck_paths::DataFolder;
 
 use super::differences::{LINES_PER_ANSWER, differences, line_count};
@@ -18,11 +19,20 @@ use crate::check::{Folders, check_project};
 use crate::library::editing;
 use crate::revision::Contents;
 
-/// What an import needs of the running app.
+/// What the tools need of the running app.
 pub trait RunningApp: Send + Sync {
     /// Fails while the app itself still writes the item's files, as while it converts a video.
     fn check_idle(&self, id: &ItemId) -> Result<()>;
     fn library_changed(&self, ids: &[ItemId]);
+    fn applied(&self) -> Result<AppliedSetup>;
+}
+
+/// What the keyboard was last told to show.
+#[derive(Clone)]
+pub struct AppliedSetup {
+    pub theme: Theme,
+    /// Which copy of each package and layer that was
+    pub copies: AppliedTheme,
 }
 
 /// Finishes or undoes an import that Glassdeck stopped in the middle of.

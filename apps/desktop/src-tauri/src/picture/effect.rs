@@ -8,6 +8,7 @@ use glassdeck_host::{HostSide, Services};
 use glassdeck_key_layers::Options;
 use glassdeck_layout::Layout;
 use glassdeck_mcp::LogKind;
+use glassdeck_proto::BUILT_IN_EFFECT;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use image::RgbaImage;
 use image::imageops::{FilterType, resize};
@@ -54,9 +55,20 @@ impl Effect {
             });
             Running { effect, host }
         });
+        Ok(Self::running(id, canvas, running, log))
+    }
+
+    /// Glassdeck's own, the ring.
+    pub fn built_in(studio: &Studio) -> Result<Self> {
+        let canvas = Canvas::new()?;
+        let effect = open(None, &canvas, None)?;
+        Ok(Self::running(BUILT_IN_EFFECT.to_owned(), canvas, Some(Running { effect, host: None }), studio.log.clone()))
+    }
+
+    fn running(id: String, canvas: Canvas, running: Option<Running>, log: Log) -> Self {
         let lifetime = running.as_ref().map(|running| running.effect.lifetime());
         let presses = Presses::new(lifetime.unwrap_or_else(|| glassdeck_gpu::key_effects::KeyEffect::BuiltIn.lifetime()));
-        Ok(Self { id, canvas, running, presses, layout: Layout::new(LAYOUT), drawn: None, log })
+        Self { id, canvas, running, presses, layout: Layout::new(LAYOUT), drawn: None, log }
     }
 
     /// What it draws on the key area; `None` for nothing.

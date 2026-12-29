@@ -16,9 +16,10 @@ use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
 use crate::check::{Folders, check};
+use crate::glassdeckd::{Glassdeckd, GlassdeckdError};
 use crate::native::native_libraries;
-use crate::picture::picture;
-use crate::projects::{self, ItemId, RunningApp};
+use crate::picture::{keyboard_picture, picture};
+use crate::projects::{self, AppliedSetup, ItemId, RunningApp};
 use crate::stills::Stills;
 use crate::videos::Conversions;
 
@@ -33,6 +34,12 @@ impl RunningApp for AppHandle {
         self.state::<Conversions>().check_done(id.as_str()).map_err(|_| anyhow!("Glassdeck is still converting the video of {id}. Try again when it's done"))
     }
 
+    fn applied(&self) -> Result<AppliedSetup> {
+        let glassdeckd = self.state::<Glassdeckd>();
+        let answers = async { Ok(AppliedSetup { theme: glassdeckd.theme().await?, copies: glassdeckd.status().await?.applied }) };
+        tauri::async_runtime::block_on(answers).map_err(|e| not_known(&e))
+    }
+
     fn library_changed(&self, ids: &[ItemId]) {
         for id in ids.iter().filter(|id| matches!(id, ItemId::Package(_))) {
             self.state::<Stills>().request(id.as_str().to_owned());
@@ -41,6 +48,15 @@ impl RunningApp for AppHandle {
             eprintln!("emitting what an import changed: {e}");
         }
     }
+}
+
+/// What an AI is told when glassdeckd doesn't say what the keyboard shows.
+fn not_known(why: &GlassdeckdError) -> anyhow::Error {
+    let why = match why {
+        GlassdeckdError::NotRunning => "glassdeckd isn't running".to_owned(),
+        other => format!("glassdeckd didn't answer as it should ({other:?})"),
+    };
+    anyhow!("{why}, so what the keyboard shows isn't known. A picture can start from \"empty\" instead")
 }
 
 /// Starts answering in the background. The app works without this, so a failure only goes to the log.
@@ -71,6 +87,7 @@ fn answer(call: &Call, Answers { folders, app }: &Answers) -> Result<Value> {
         Call::Make { folder, kind, title, id } => serde_json::to_value(projects::make(folder, *kind, title, id.as_deref(), folders)?),
         Call::Copy { folder, ids } => serde_json::to_value(projects::copy(folder, ids, &folders.library, app.as_ref())?),
         Call::Picture(asked) => serde_json::to_value(picture(asked, folders)?),
+        Call::KeyboardPicture(asked) => serde_json::to_value(keyboard_picture(asked, folders, app.as_ref())?),
         Call::Import { folder, replace } => serde_json::to_value(projects::import(folder, replace, folders, app.as_ref())?),
     }?)
 }

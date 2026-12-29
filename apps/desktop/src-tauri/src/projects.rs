@@ -22,7 +22,7 @@ use glassdeck_paths::DataFolder;
 use crate::check::project::{Project, name_of, sorted_paths};
 
 pub use copy::copy;
-pub use import::{RunningApp, import, recover};
+pub use import::{AppliedSetup, RunningApp, import, recover};
 pub use starter::make;
 
 /// Where a package keeps its own Git repository
