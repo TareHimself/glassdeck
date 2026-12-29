@@ -514,6 +514,7 @@ mod tests {
         use glassdeck_luau::standard::Standard;
         use glassdeck_luau_check::definitions;
         let standard = [Standard::All, Standard::Repeatable].map(Standard::definitions);
+        let key_ids = glassdeck_luau::keyboard::key_id_definitions();
         let api = [
             include_str!("../slang/glassdeck.slang"),
             &standard[0],
@@ -524,6 +525,11 @@ mod tests {
             &definitions::without_read(definitions::DRAWING),
             definitions::KEYBOARD,
             definitions::KEYS,
+            &key_ids,
+            definitions::KEY_NAMES,
+            definitions::KEY_SET,
+            definitions::KEY_SET_CONFIG,
+            definitions::CONTROLLER,
             definitions::WIDGET,
             definitions::SCRIPT_EFFECT,
             definitions::SHADER_SCRIPT,

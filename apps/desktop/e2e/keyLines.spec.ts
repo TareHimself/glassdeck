@@ -3,18 +3,18 @@ import { keyLines } from "../src/keyLines";
 
 const CONFIG = `option("accent", "Accent", field.color(color.hex("#6aa8ff")))
 
-key("record", "Record", { prevents_default = true })
+action("record", "Record", { prevents_default = true })
 
-key("scene", "Scene", { prevents_default = true }, function()
+action("scene", "Scene", { prevents_default = true }, function()
     option("number", "Scene", field.number(1))
 end)
 `;
 
-const SCRIPT = `local record_key = script.keys.record
-local scene_key = script.keys.scene
+const SCRIPT = `local record_key = script.actions.record
+local scene_key = script.actions.scene
 
 record_key.on_pressed(function(key: Key)
-    script.send("KC_F13")
+    keyboard.send(keyboard.keys.F13)
 end)
 
 scene_key.on_draw(function(key: Key, ui: Ui)
@@ -23,7 +23,7 @@ scene_key.on_draw(function(key: Key, ui: Ui)
     end
 end)
 
-script.keys.record.on_released(function(key: Key)
+script.actions.record.on_released(function(key: Key)
 end)
 `;
 

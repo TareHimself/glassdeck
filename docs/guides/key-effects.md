@@ -20,7 +20,7 @@ The hue-clock sample draws a ring that grows out of each key you press and fades
 
 The function you pass to [`script.on_draw_press`](ref:ScriptEffect.on_draw_press) runs every frame, once for each press that's still drawing. It draws with the same [`Ui`](ref:Ui) a widget uses, and it's given a [`Press`](ref:Press). The press has the [`key`](ref:Press.key) you pressed, its [`age`](ref:Press.age) in seconds, and [`released`](ref:Press.released), the seconds since you let go. `released` is `nil` while the key is still down. Once the ring has faded, the code calls [`press.done()`](ref:Press.done) and that press stops drawing.
 
-With Around the key, (0, 0) is the top-left corner of the press's area, and `key.center` is the middle of the pressed key inside it. If you need the other keys, [`script.keys`](ref:Keys.keys) has every key on the board, and [`script.on_key`](ref:Keys.on_key) hears each key go down and come up.
+With Around the key, (0, 0) is the top-left corner of the press's area, and `key.center` is the middle of the pressed key inside it. If you need the other keys, [`script.keys`](ref:Keys.keys) has every key on the board, and [`script.on_key`](ref:Keys.on_key) hears each key go down and come up. A key's `id` says which key it is, and [`keyboard.keys`](ref:keyboard.keys) has the names to compare it with, as in `key.id == keyboard.keys.Space`.
 
 ## Colour from your PC
 

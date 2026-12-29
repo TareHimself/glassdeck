@@ -34,9 +34,9 @@ end)
 /// A key is red, and green while it's held.
 const PRESSABLE: &str = "
 local down = false
-script.keys.play.on_pressed(function() down = true script.send(\"KC_F24\") script.redraw() end)
-script.keys.play.on_released(function() down = false script.redraw() end)
-script.keys.play.on_draw(function(_, ui)
+script.actions.play.on_pressed(function() down = true keyboard.send(keyboard.keys.F24) script.redraw() end)
+script.actions.play.on_released(function() down = false script.redraw() end)
+script.actions.play.on_draw(function(_, ui)
     ui:rect({ offset = ui.size / 2, pivot = 0.5, size = ui.size, fill = color.hex(if down then \"#00ff00\" else \"#ff0000\") })
 end)
 ";
@@ -631,10 +631,65 @@ fn an_ai_sees_other_keys_while_fn_or_shift_is_held() {
     });
 }
 
+/// Each action prints the key it's on, as it draws and as it's pressed.
+const NAMING: (&str, &str) = (
+    "action(\"instead\", \"Instead\", { prevents_default = true })\naction(\"too\", \"Too\")\n",
+    "for name, action in { instead = script.actions.instead, too = script.actions.too } do
+    action.on_draw(function(key, ui) print(`{name} is on {key.id} called {key.label}`) end)
+    action.on_pressed(function(key) print(`{name} pressed on {key.id} called {key.label}`) end)
+end
+",
+);
+
+#[test]
+fn an_action_knows_the_id_and_label_of_the_key_it_is_on() {
+    let room = Room::new("area-key-names");
+    changed_sample(&room.library(), "key-sets/media", &[("config.luau", NAMING.0), ("keyboard.luau", NAMING.1)]);
+    let action = |id: &str| json!({ "set": MEDIA, "id": id, "type": "action" });
+    add_layer(&room.library(), "names", &json!({ "format": 1, "name": "Names", "sets": { MEDIA: {} }, "slots": { "F7": action("instead"), "F8": action("too") } }));
+    with_ai(&room, async |ai| {
+        let mut held = async |keys: Value| key_area(ai, json!({ "start_from": "empty", "layers": ["names"], "fn_layers": ["names"], "keys": keys })).await.unwrap();
+        let keymap = Keymap::default_for(Variant::Ansi);
+        let label = |layer: usize, id: &str| keymap.label(layer, KeyId::parse(id).unwrap().position(Variant::Ansi).unwrap());
+        assert_ne!(label(0, "F7"), label(1, "F7"), "F7 is called something else with Fn");
+        let plain = held(json!([{ "key": "F7" }, { "key": "F8" }])).await;
+        let with_fn = held(json!([{ "key": "LeftFn" }, { "key": "F7", "down_at": 0.1 }, { "key": "F8", "down_at": 0.1 }])).await;
+        for (seen, layer) in [(plain, 0), (with_fn, 1)] {
+            for (name, id) in [("instead", "F7"), ("too", "F8")] {
+                for does in ["is", "pressed"] {
+                    let line = format!("{name} {does} on {id} called {}", label(layer, id));
+                    assert!(seen.logged(MEDIA, "print", &line), "{line}: {:#}", seen.about);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn key_effects_and_canvases_read_the_id_of_a_pressed_key() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("pressed-ids", native);
+    let hears = "script.on_key(function(key, down) if down and key.id == keyboard.keys.PageUp then print(`heard {key.id}`) end end)\n";
+    let effect = "script.on_draw_press(function(ui, press) print(`drew {press.key.id}`) end)\n";
+    let effect = changed_sample(&room.library(), "effects/hue-clock", &[("keyboard.luau", &format!("{hears}{effect}"))]);
+    let canvas = changed_sample(&room.library(), "canvases/gradient", &[]);
+    let script = room.library().join(&canvas).join("keyboard.luau");
+    write(&script, format!("{hears}{}", fs::read_to_string(&script).unwrap()));
+    with_ai(&room, async |ai| {
+        for (target, says) in [(&effect, vec!["heard PageUp", "drew PageUp"]), (&canvas, vec!["heard PageUp"])] {
+            let seen = picture(ai, json!({ "target": target, "keys": [{ "key": "PageUp" }, { "key": "J" }] })).await.unwrap();
+            for line in says {
+                assert!(seen.about["log"].to_string().contains(line), "{line}: {:#}", seen.about);
+            }
+            assert!(!seen.about["log"].to_string().contains("heard J"));
+        }
+    });
+}
+
 #[test]
 fn an_ai_reads_the_error_of_a_key_set_that_fn_hides_at_once() {
     let room = Room::new("area-hidden-error");
-    for script in ["script.keys.play.on_pressed(function() error(\"no more\") end)", "error(\"no more\")"] {
+    for script in ["script.actions.play.on_pressed(function() error(\"no more\") end)", "error(\"no more\")"] {
         changed_sample(&room.library(), "key-sets/media", &[("keyboard.luau", script)]);
         add_layer(&room.library(), "music", &play_on("F7", "Music"));
         with_ai(&room, async |ai| {

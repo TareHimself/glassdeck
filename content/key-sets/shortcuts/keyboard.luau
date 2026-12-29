@@ -8,26 +8,26 @@ local function icon(svg: string)
     end
 end
 
--- Holds each code in turn, then lets them go in reverse, as a shortcut is typed.
-local function presses(codes: { string })
+-- Holds each key in turn, then lets them go in reverse, as a shortcut is typed.
+local function presses(ids: { SendKey })
     return function(key: Key)
-        for _, code in codes do
-            script.hold(code)
+        for _, id in ids do
+            keyboard.hold(id)
         end
-        for i = #codes, 1, -1 do
-            script.release(codes[i])
+        for i = #ids, 1, -1 do
+            keyboard.release(ids[i])
         end
     end
 end
 
-script.keys.lock.on_draw(icon("M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3"))
-script.keys.lock.on_pressed(presses({ "KC_LEFT_GUI", "KC_L" }))
+script.actions.lock.on_draw(icon("M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3"))
+script.actions.lock.on_pressed(presses({ keyboard.keys.LeftWin, keyboard.keys.L }))
 
-script.keys.dim.on_draw(icon("M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z M12 4v2 M12 18v2 M4 12h2 M18 12h2"))
-script.keys.dim.on_pressed(presses({ "KC_BRIGHTNESS_DOWN" }))
+script.actions.dim.on_draw(icon("M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z M12 4v2 M12 18v2 M4 12h2 M18 12h2"))
+script.actions.dim.on_pressed(presses({ keyboard.keys.BrightnessDown }))
 
-script.keys.bright.on_draw(icon("M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2"))
-script.keys.bright.on_pressed(presses({ "KC_BRIGHTNESS_UP" }))
+script.actions.bright.on_draw(icon("M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2"))
+script.actions.bright.on_pressed(presses({ keyboard.keys.BrightnessUp }))
 
-script.keys.sleep.on_draw(icon("M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"))
-script.keys.sleep.on_pressed(presses({ "KC_SYSTEM_SLEEP" }))
+script.actions.sleep.on_draw(icon("M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"))
+script.actions.sleep.on_pressed(presses({ keyboard.keys.Sleep }))

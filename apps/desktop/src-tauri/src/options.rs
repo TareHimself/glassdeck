@@ -1,7 +1,7 @@
 //! A package's options panel, from its `config.luau` and the values chosen so far, as the app draws it.
 
 use glassdeck_api::{OptionKind, OptionView, PanelItem, SecretView};
-use glassdeck_luau::options::{Item, Kind, KeySetScript, KeyValues, OptionsScript, Panel, Values, format_color, read_values};
+use glassdeck_luau::options::{Item, Kind, KeySetScript, ActionValues, OptionsScript, Panel, Values, format_color, read_values};
 use serde::Serialize;
 use specta::Type;
 
@@ -90,13 +90,13 @@ pub fn key_set_options(source: &str, set_chosen: &Chosen, key: Option<&str>, key
         let script = KeySetScript::new(source);
         let first = script.first_pass()?;
         let set_values = first.panel.resolve(&read_values("editor", &first.panel, set_chosen.iter())).values;
-        let mut keys = KeyValues::new();
+        let mut keys = ActionValues::new();
         if let Some(key) = key {
-            let panel = &first.key(key).ok_or_else(|| anyhow::anyhow!("the set declares no key {key}"))?.panel;
+            let panel = &first.action(key).ok_or_else(|| anyhow::anyhow!("the set declares no action {key}"))?.panel;
             keys.insert(key.to_owned(), panel.resolve(&read_values("editor", panel, key_chosen.iter())).values);
         }
         let config = script.run(&first, &set_values, &keys)?;
-        let key_items = match key.and_then(|key| config.key(key).map(|k| (k, &keys[key]))) {
+        let key_items = match key.and_then(|key| config.action(key).map(|k| (k, &keys[key]))) {
             Some((declared, values)) => items_of(&declared.panel.items, values, no_secrets)?,
             None => Vec::new(),
         };
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_key_sets_options_show_for_the_set_and_one_key() {
-        let source = r#"option("accent", field.text("blue")) key("scene", "Scene", nil, function() option("number", field.number(1)) end) key("record", "Record")"#;
+        let source = r#"option("accent", field.text("blue")) action("scene", "Scene", nil, function() option("number", field.number(1)) end) action("record", "Record")"#;
         let chosen = serde_json::json!({ "number": 4 });
         let shown = key_set_options(source, &Chosen::new(), Some("scene"), chosen.as_object().unwrap());
         let (OptionsPanel::Ready { items: set }, OptionsPanel::Ready { items: key }) = (&shown.set, &shown.key) else { panic!("didn't run: {shown:?}") };

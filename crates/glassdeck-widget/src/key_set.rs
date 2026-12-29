@@ -1,6 +1,6 @@
-//! A key set: one package's `keyboard.luau` in its own VM. Its `config.luau` declares the scripted keys
-//! and their options; `keyboard.luau` handles each as `script.keys.<id>`, and every key a layer shows
-//! draws like a tiny widget.
+//! A key set: one package's `keyboard.luau` in its own VM. Its `config.luau` declares the actions and
+//! their options; `keyboard.luau` handles each as `script.actions.<id>`, and every key a layer puts one
+//! on draws like a tiny widget.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,16 +10,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use fontdue::Font;
-use glassdeck_key_layers::{Options, Shown};
 use glassdeck_key_layers::doc::{DeclaredKey, DeclaredKeys};
-use glassdeck_layout::usage::{SendUsage, send_usage};
+use glassdeck_key_layers::{Options, Shown, Slot};
+use glassdeck_layout::Variant;
+use glassdeck_layout::key_id::KeyId;
+use glassdeck_layout::usage::SendUsage;
 use glassdeck_luau::events::Event;
 use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, start_keyboard};
 use glassdeck_luau::messages::Sending;
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel, Secrets, Values, current_changed_table, options_table, read_values};
-use glassdeck_luau::{LuaResultExt, PackageResources, Print, ResourceRef, Vm};
+use glassdeck_luau::{LuaResultExt, PackageResources, Print, ResourceRef, Vm, strict};
 use glassdeck_package::{Board, Format, Kind, Package, ResourceKind, SpriteFile, path_key};
-use mlua::{Function, Lua, Table};
+use mlua::{Function, Lua, MultiValue, Table, Value};
 use resvg::tiny_skia::Pixmap;
 
 use crate::Installed;
@@ -29,25 +31,44 @@ use crate::text::Scrolls;
 use crate::ui::Ui;
 use crate::vectors::vector;
 
-/// One key a layer shows from this set, on one key slot.
+/// A key on the keyboard, and what the keyboard calls it now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedKey {
+    pub id: KeyId,
+    pub label: String,
+}
+
+/// One of this set's actions or visuals, on the key a layer put it on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShownKey {
     pub slot: usize,
-    pub key: String,
+    pub on: NamedKey,
+    /// The action's or visual's id in the set
+    pub id: String,
     pub options: Arc<Options>,
     pub set_options: Arc<Options>,
     pub size: (u32, u32),
 }
 
-/// The keys of `view` that layers placed, by key set. `size_of` says how big a slot's key is drawn, for the
-/// slots that are.
-pub fn placed_keys(view: &[Shown], size_of: impl Fn(usize) -> Option<(u32, u32)>) -> BTreeMap<String, Vec<ShownKey>> {
+impl ShownKey {
+    /// Whether at most the label differs, so the key goes on and only draws again.
+    pub fn goes_on_as(&self, next: &Self) -> bool {
+        let labelled = Self { on: NamedKey { label: next.on.label.clone(), ..self.on.clone() }, ..self.clone() };
+        labelled == *next
+    }
+}
+
+/// The keys of `view` that layers placed, by key set. `label` gives the keyboard's own label for a slot, and
+/// `size_of` how big its key is drawn, for the slots that are.
+pub fn placed_keys(view: &[Shown], variant: Variant, label: impl Fn(Slot) -> String, size_of: impl Fn(usize) -> Option<(u32, u32)>) -> BTreeMap<String, Vec<ShownKey>> {
     let mut by_set = BTreeMap::<String, Vec<ShownKey>>::new();
     for (slot, shown) in view.iter().enumerate() {
         if let Shown::Placed(p) = shown
             && let Some(size) = size_of(slot)
+            && let (Some(id), Some(named)) = (KeyId::at(slot, variant), Slot::new(slot))
         {
-            let key = ShownKey { slot, key: p.key.0.clone(), options: Arc::clone(&p.options), set_options: Arc::clone(&p.set_options), size };
+            let on = NamedKey { id, label: label(named) };
+            let key = ShownKey { slot, on, id: p.key.0.clone(), options: Arc::clone(&p.options), set_options: Arc::clone(&p.set_options), size };
             by_set.entry(p.set.0.clone()).or_default().push(key);
         }
     }
@@ -66,7 +87,7 @@ pub fn declare<F: Format>(package: &Rc<Package<F>>) -> Result<DeclaredKeys> {
     Ok(Declared::read(package)?.keys())
 }
 
-/// What a set declares: `config.luau`'s keys with their options, and the manifest's designed keys.
+/// What a set declares: `config.luau`'s actions with their options, and the manifest's designed keys.
 struct Declared {
     config: KeySetConfig,
     designed: Vec<(String, String)>,
@@ -76,34 +97,34 @@ impl Declared {
     fn read<F: Format>(package: &Rc<Package<F>>) -> Result<Self> {
         let config = match package.options_script()? {
             Some(source) => KeySetScript::new(&source).first_pass().context("running config.luau")?,
-            None => KeySetConfig { panel: Panel { items: Vec::new() }, keys: Vec::new() },
+            None => KeySetConfig { panel: Panel { items: Vec::new() }, actions: Vec::new() },
         };
         let designed = match &package.manifest().kind {
             Kind::KeySet(details) => details.designed.iter().map(|key| (key.id.clone(), key.title.clone())).collect(),
             _ => Vec::new(),
         };
         for (id, _) in &designed {
-            ensure!(config.key(id).is_none(), "the designed key {id} has the id of a key config.luau declares");
+            ensure!(config.action(id).is_none(), "the designed key {id} has the id of an action config.luau declares");
         }
         Ok(Self { config, designed })
     }
 
     fn keys(&self) -> DeclaredKeys {
-        let scripted = self.config.keys.iter().map(|key| (key.id.clone(), DeclaredKey::Action { title: key.title.clone(), prevents_default: key.prevents_default }));
+        let scripted = self.config.actions.iter().map(|action| (action.id.clone(), DeclaredKey::Action { title: action.title.clone(), prevents_default: action.prevents_default }));
         let designed = self.designed.iter().map(|(id, title)| (id.clone(), DeclaredKey::Visual { title: title.clone() }));
         scripted.chain(designed).collect()
     }
 
     fn ids(&self) -> impl Iterator<Item = &str> {
-        self.config.keys.iter().map(|key| key.id.as_str()).chain(self.designed.iter().map(|(id, _)| id.as_str()))
+        self.config.actions.iter().map(|action| action.id.as_str()).chain(self.designed.iter().map(|(id, _)| id.as_str()))
     }
 
     /// The options each placed `id` has; a designed key has none.
     fn panel(&self, id: &str) -> Result<Panel> {
-        if let Some(key) = self.config.key(id) {
-            return Ok(key.panel.clone());
+        if let Some(action) = self.config.action(id) {
+            return Ok(action.panel.clone());
         }
-        ensure!(self.designed.iter().any(|(designed, _)| designed == id), "the set declares no key {id}");
+        ensure!(self.designed.iter().any(|(designed, _)| designed == id), "the set has no action or visual {id}");
         Ok(Panel { items: Vec::new() })
     }
 }
@@ -142,6 +163,22 @@ struct Presses {
 type SharedPresses = Rc<RefCell<Presses>>;
 
 impl Presses {
+    fn send(&mut self, usage: SendUsage) {
+        self.sends.extend([KeySend { usage, down: true }, KeySend { usage, down: false }]);
+    }
+
+    fn hold(&mut self, usage: SendUsage) {
+        if self.held.insert(usage_key(usage)) {
+            self.sends.push(KeySend { usage, down: true });
+        }
+    }
+
+    fn release(&mut self, usage: SendUsage) {
+        if self.held.remove(&usage_key(usage)) {
+            self.sends.push(KeySend { usage, down: false });
+        }
+    }
+
     fn let_go(&mut self) {
         let held = std::mem::take(&mut self.held);
         self.sends.extend(held.into_iter().map(|key| KeySend { usage: usage_of(key), down: false }));
@@ -164,7 +201,7 @@ struct RunningKey {
     scrolls: Scrolls,
 }
 
-/// What `script.keys.<id>` was given, for every placed copy of the key.
+/// What `script.actions.<id>` was given, for every key with that action. A designed key only has `draw`.
 #[derive(Default)]
 struct Handlers {
     pressed: Option<Function>,
@@ -172,10 +209,13 @@ struct Handlers {
     draw: Option<Function>,
 }
 
+/// By the action's or designed key's id.
+type SharedHandlers = Rc<RefCell<BTreeMap<String, Handlers>>>;
+
 /// Field order matters: the Lua values drop before the VM that owns them.
 struct Live {
     declared: Declared,
-    handlers: Rc<RefCell<BTreeMap<String, Handlers>>>,
+    handlers: SharedHandlers,
     options: Event,
     redraw_all: Rc<Cell<bool>>,
     vm: Vm,
@@ -248,7 +288,7 @@ impl KeySet {
     /// Each key's first look, for previews: one run of the set, each key in its own slot.
     pub fn draw_each(installed: Installed, keys: Vec<ShownKey>, font: &Font) -> Result<Vec<(String, Pixmap)>> {
         let mut set = Self::start(installed, None);
-        let names: BTreeMap<usize, String> = keys.iter().map(|k| (k.slot, k.key.clone())).collect();
+        let names: BTreeMap<usize, String> = keys.iter().map(|k| (k.slot, k.id.clone())).collect();
         set.show(keys);
         let drawn = set.draw(font);
         if let Some(error) = set.error() {
@@ -294,11 +334,14 @@ impl Running {
         if let Some(first) = wanted.values().next() {
             self.give_set_options(&first.set_options)?;
         }
-        self.shown.retain(|slot, shown| wanted.get(slot) == Some(&shown.key));
+        self.shown.retain(|slot, shown| wanted.get(slot).is_some_and(|key| shown.key.goes_on_as(key)));
         for (slot, key) in wanted {
-            if !self.shown.contains_key(&slot) {
-                let shown = self.live.create(key)?;
-                self.shown.insert(slot, shown);
+            match self.shown.get_mut(&slot) {
+                Some(shown) => shown.relabel(key)?,
+                None => {
+                    let shown = self.live.create(key)?;
+                    self.shown.insert(slot, shown);
+                }
             }
         }
         Ok(())
@@ -327,12 +370,12 @@ impl Running {
         let Some(shown) = self.shown.get(&slot) else { return Ok(()) };
         let handler = {
             let handlers = self.live.handlers.borrow();
-            let handlers = handlers.get(&shown.key.key);
+            let handlers = handlers.get(&shown.key.id);
             if down { handlers.and_then(|h| h.pressed.clone()) } else { handlers.and_then(|h| h.released.clone()) }
         };
         if let Some(handler) = handler {
             let which = if down { "on_pressed" } else { "on_released" };
-            self.live.vm.call::<()>(&handler, shown.table.clone()).with_context(|| format!("in the key {}'s {which}", shown.key.key))?;
+            self.live.vm.call::<()>(&handler, shown.table.clone()).with_context(|| format!("in {}'s {which}", shown.key.id))?;
         }
         Ok(())
     }
@@ -366,13 +409,13 @@ impl Running {
             if !shown.ui.take_redraw() {
                 continue;
             }
-            let on_draw = self.live.handlers.borrow().get(&shown.key.key).and_then(|h| h.draw.clone());
+            let on_draw = self.live.handlers.borrow().get(&shown.key.id).and_then(|h| h.draw.clone());
             let commands = match on_draw {
                 Some(on_draw) => {
                     let (ui, table) = (shown.ui.clone(), shown.table.clone());
                     let call = |draw: &Function, size| vm.call::<()>(draw, size);
                     let mut measure = Measurer { font, images: &mut shown.images, read: &read };
-                    shown.ui.run_draw(&mut measure, &call, || vm.call::<()>(&on_draw, (table, ui)).with_context(|| format!("in the key {}'s on_draw", shown.key.key)))?
+                    shown.ui.run_draw(&mut measure, &call, || vm.call::<()>(&on_draw, (table, ui)).with_context(|| format!("in {}'s on_draw", shown.key.id)))?
                 }
                 None => Vec::new(),
             };
@@ -380,6 +423,19 @@ impl Running {
             drawn.push((shown.key.clone(), pixmap));
         }
         Ok(drawn)
+    }
+}
+
+impl RunningKey {
+    /// Gives the script the key's new label, if it changed, and draws the key again.
+    fn relabel(&mut self, key: ShownKey) -> Result<()> {
+        if self.key == key {
+            return Ok(());
+        }
+        self.table.raw_set("label", key.on.label.as_str()).lua_context("changing key.label")?;
+        self.key = key;
+        self.ui.request_redraw();
+        Ok(())
     }
 }
 
@@ -396,28 +452,30 @@ impl Live {
             let lua = vm.lua();
             lua.globals().set("path", crate::path::path_api(lua)?).lua_context("installing path")?;
             lua.globals().set("sprite", crate::sprite::sprite_api(lua, PackageResources::of(package))?).lua_context("installing sprite")?;
-            install_keys_api(lua, api, &handlers)?;
+            install_actions(lua, api, &declared.config, &handlers)?;
             install_redraw(lua, api, &redraw_all)?;
-            install_send_api(lua, api, presses)?;
+            let keyboard = lua.globals().get("keyboard").lua_context("finding keyboard")?;
+            install_send(lua, &keyboard, presses)?;
+            install_old_names(lua, api)?;
             vm.install_resources(api, ResourceKind::Keyboard, &[], &PackageResources::of(package))
         })?;
-        draw_designed(&vm, package)?;
+        draw_designed(&vm, package, &handlers)?;
         Ok(Self { declared, handlers, options, redraw_all, vm })
     }
 
     fn create(&self, key: ShownKey) -> Result<RunningKey> {
-        let panel = self.declared.panel(&key.key)?;
-        let label = format!("key {}", key.key);
+        let panel = self.declared.panel(&key.id)?;
+        let label = format!("action {}", key.id);
         let values = panel.resolve(&read_values(&label, &panel, key.options.iter())).values;
         let lua = self.vm.lua();
         let ui = Ui::new(key.size.0, key.size.1);
-        let table = key_table(lua, &ui, key.size)?;
+        let table = key_table(lua, &ui, &key)?;
         table.raw_set("options", options_table(lua, &panel, &values, &Secrets::new())?).lua_context("filling key.options")?;
         Ok(RunningKey { key, table, ui, images: ResourceCache::new(), scrolls: Scrolls::default() })
     }
 }
 
-/// Draws each designed key's look, the way `keyboard.luau` would.
+/// Draws each designed key's look, the way `keyboard.luau` draws an action.
 const DESIGNED_KEYS: &str = r#"
 local ICON_SHARE = 0.5
 return function(designed)
@@ -429,7 +487,7 @@ return function(designed)
         local animation = if d.sprite then sprite.auto(look) else nil
         local tint = if d.tint then color.hex(d.tint) else nil
         local shown_at = {}
-        script.keys[d.id].on_draw(function(key, ui)
+        d.on_draw(function(key, ui)
             if animation then
                 shown_at[key] = shown_at[key] or os.clock()
                 ui:sprite(animation, { time = os.clock() - shown_at[key], size = key.size, tint = tint })
@@ -443,7 +501,7 @@ return function(designed)
 end
 "#;
 
-fn draw_designed<F: Format>(vm: &Vm, package: &Rc<Package<F>>) -> Result<()> {
+fn draw_designed<F: Format>(vm: &Vm, package: &Rc<Package<F>>, handlers: &SharedHandlers) -> Result<()> {
     let Kind::KeySet(details) = &package.manifest().kind else { return Ok(()) };
     if details.designed.is_empty() {
         return Ok(());
@@ -455,7 +513,7 @@ fn draw_designed<F: Format>(vm: &Vm, package: &Rc<Package<F>>) -> Result<()> {
         ensure!(resources.iter().any(|name| name.as_str() == key.look), "the designed key {} shows {}, which isn't one of its resources", key.id, key.look);
         let sprite = matches!(SpriteFile::of(&key.look), Some(SpriteFile::Sheet { .. }));
         let entry = lua.create_table().lua_context("listing designed keys")?;
-        entry.raw_set("id", key.id.as_str()).lua_context("listing designed keys")?;
+        entry.raw_set("on_draw", setter(lua, handlers, &key.id, |h, f| h.draw = Some(f))?).lua_context("listing designed keys")?;
         entry.raw_set("path", path_key(&key.look)).lua_context("listing designed keys")?;
         entry.raw_set("sprite", sprite).lua_context("listing designed keys")?;
         entry.raw_set("icon", key.look.ends_with(".svg")).lua_context("listing designed keys")?;
@@ -468,40 +526,52 @@ fn draw_designed<F: Format>(vm: &Vm, package: &Rc<Package<F>>) -> Result<()> {
 
 type SetHandler = fn(&mut Handlers, Function);
 
-/// `script.keys.<id>` for each declared key: `on_pressed`, `on_released` and `on_draw`. An undeclared key
-/// is an error naming the declared ones.
-fn install_keys_api(lua: &Lua, api: &Table, handlers: &Rc<RefCell<BTreeMap<String, Handlers>>>) -> Result<()> {
-    let keys = lua.create_table().lua_context("creating script.keys")?;
-    let ids: Vec<String> = handlers.borrow().keys().cloned().collect();
-    for id in &ids {
-        let entry = lua.create_table().lua_context("creating script.keys")?;
-        let setters: [(&str, SetHandler); 3] = [
-            ("on_pressed", |h, f| h.pressed = Some(f)),
-            ("on_released", |h, f| h.released = Some(f)),
-            ("on_draw", |h, f| h.draw = Some(f)),
-        ];
+fn setter(lua: &Lua, handlers: &SharedHandlers, id: &str, set: SetHandler) -> Result<Function> {
+    let (handlers, id) = (Rc::clone(handlers), id.to_owned());
+    lua.create_function(move |_, callback: Function| {
+        set(handlers.borrow_mut().entry(id.clone()).or_default(), callback);
+        Ok(())
+    })
+    .lua_context("creating a key's handlers")
+}
+
+/// `script.actions.<id>` for each action `config` declares: `on_pressed`, `on_released` and `on_draw`. An
+/// undeclared one is an error naming the declared ones.
+fn install_actions(lua: &Lua, api: &Table, config: &KeySetConfig, handlers: &SharedHandlers) -> Result<()> {
+    let actions = lua.create_table().lua_context("creating script.actions")?;
+    let setters: [(&str, SetHandler); 3] =
+        [("on_pressed", |h, f| h.pressed = Some(f)), ("on_released", |h, f| h.released = Some(f)), ("on_draw", |h, f| h.draw = Some(f))];
+    for action in &config.actions {
+        let entry = lua.create_table().lua_context("creating script.actions")?;
         for (name, set) in setters {
-            let (handlers, id) = (Rc::clone(handlers), id.clone());
-            let setter = lua
-                .create_function(move |_, callback: Function| {
-                    set(handlers.borrow_mut().get_mut(&id).expect("listed from handlers"), callback);
-                    Ok(())
-                })
-                .lua_context("creating script.keys")?;
-            entry.raw_set(name, setter).lua_context("creating script.keys")?;
+            entry.raw_set(name, setter(lua, handlers, &action.id, set)?).lua_context("creating script.actions")?;
         }
-        keys.raw_set(id.as_str(), entry).lua_context("creating script.keys")?;
+        actions.raw_set(action.id.as_str(), entry).lua_context("creating script.actions")?;
     }
-    let known = if ids.is_empty() { "none; config.luau declares keys with key(...)".to_owned() } else { ids.join(", ") };
-    let metatable = lua.create_table().lua_context("creating script.keys")?;
-    let missing = lua
-        .create_function(move |_, (_, id): (Table, String)| -> mlua::Result<()> {
-            Err(mlua::Error::runtime(format!("script.keys.{id} isn't a key this set declares (it declares: {known})")))
-        })
-        .lua_context("creating script.keys")?;
-    metatable.raw_set("__index", missing).lua_context("creating script.keys")?;
-    keys.set_metatable(Some(metatable)).lua_context("creating script.keys")?;
-    api.raw_set("keys", keys).lua_context("installing script.keys")
+    let ids = config.actions.iter().map(|action| action.id.clone()).collect();
+    strict(lua, &actions, ids, |id, known| format!("script.actions.{id} isn't an action config.luau declares with action(...) (it declares: {known})"))?;
+    api.raw_set("actions", actions).lua_context("installing script.actions")
+}
+
+/// `script.keys`, `script.send`, `script.hold` and `script.release`, which only say what to write instead.
+fn install_old_names(lua: &Lua, api: &Table) -> Result<()> {
+    let meta = api.metatable().context("script has no metatable")?;
+    let others: Function = meta.raw_get("__index").lua_context("finding script's names")?;
+    let index = lua.create_function(move |_, (script, name): (Value, Value)| match &name {
+        // Reading it fails, because a loop over an empty table would do nothing and say nothing
+        Value::String(text) if *text == "keys" => Err(mlua::Error::runtime("script.keys is now script.actions, as in script.actions.play")),
+        _ => others.call::<Value>((script, name)),
+    });
+    meta.raw_set("__index", index.lua_context("creating script's old names")?).lua_context("installing script's old names")?;
+    for name in ["send", "hold", "release"] {
+        let old = lua
+            .create_function(move |_, _: MultiValue| -> mlua::Result<()> {
+                Err(mlua::Error::runtime(format!("script.{name} is now keyboard.{name}, as in keyboard.{name}(keyboard.keys.F13)")))
+            })
+            .lua_context("creating script's old names")?;
+        api.raw_set(name, old).lua_context("installing script's old names")?;
+    }
+    Ok(())
 }
 
 /// `script.redraw`, which redraws every shown key of the set.
@@ -516,47 +586,36 @@ fn install_redraw(lua: &Lua, api: &Table, redraw_all: &Rc<Cell<bool>>) -> Result
     api.raw_set("redraw", redraw).lua_context("installing script.redraw")
 }
 
-/// `script.send`, `script.hold` and `script.release`.
-fn install_send_api(lua: &Lua, api: &Table, presses: &SharedPresses) -> Result<()> {
-    let parse = |code: &str| send_usage(code).ok_or_else(|| mlua::Error::runtime(format!("{code} isn't a key code the keyboard can send, such as KC_F13 or KC_MEDIA_PLAY_PAUSE")));
-    let pressing = Rc::clone(presses);
-    let send = lua
-        .create_function(move |_, code: String| {
-            let usage = parse(&code)?;
-            pressing.borrow_mut().sends.extend([KeySend { usage, down: true }, KeySend { usage, down: false }]);
-            Ok(())
-        })
-        .lua_context("creating script.send")?;
-    let pressing = Rc::clone(presses);
-    let hold = lua
-        .create_function(move |_, code: String| {
-            let usage = parse(&code)?;
-            let mut presses = pressing.borrow_mut();
-            if presses.held.insert(usage_key(usage)) {
-                presses.sends.push(KeySend { usage, down: true });
-            }
-            Ok(())
-        })
-        .lua_context("creating script.hold")?;
-    let pressing = Rc::clone(presses);
-    let release = lua
-        .create_function(move |_, code: String| {
-            let usage = parse(&code)?;
-            let mut presses = pressing.borrow_mut();
-            if presses.held.remove(&usage_key(usage)) {
-                presses.sends.push(KeySend { usage, down: false });
-            }
-            Ok(())
-        })
-        .lua_context("creating script.release")?;
-    api.raw_set("send", send).lua_context("creating script.send")?;
-    api.raw_set("hold", hold).lua_context("creating script.hold")?;
-    api.raw_set("release", release).lua_context("creating script.release")
+/// What the key called `id` sends the PC.
+fn sent_by(id: &str) -> mlua::Result<SendUsage> {
+    let key = KeyId::parse(id).map_err(|why| mlua::Error::runtime(why.to_string()))?;
+    key.sends().ok_or_else(|| mlua::Error::runtime(format!("{key} can't be sent: the keyboard handles Fn itself")))
 }
 
-/// The `key` a shown key's handlers get: its size, its options, `redraw` and `request_frame`.
-fn key_table(lua: &Lua, ui: &Ui, (w, h): (u32, u32)) -> Result<Table> {
+type Pressing = fn(&mut Presses, SendUsage);
+
+/// `keyboard.send`, `keyboard.hold` and `keyboard.release`.
+fn install_send(lua: &Lua, keyboard: &Table, presses: &SharedPresses) -> Result<()> {
+    let functions: [(&str, Pressing); 3] = [("send", Presses::send), ("hold", Presses::hold), ("release", Presses::release)];
+    for (name, press) in functions {
+        let presses = Rc::clone(presses);
+        let function = lua
+            .create_function(move |_, id: String| {
+                press(&mut presses.borrow_mut(), sent_by(&id)?);
+                Ok(())
+            })
+            .lua_context("creating keyboard's functions")?;
+        keyboard.raw_set(name, function).lua_context("installing keyboard's functions")?;
+    }
+    Ok(())
+}
+
+/// The `key` a shown key's handlers get, before its options.
+fn key_table(lua: &Lua, ui: &Ui, ShownKey { on, size: (w, h), .. }: &ShownKey) -> Result<Table> {
+    let (w, h) = (*w, *h);
     let table = lua.create_table().lua_context("creating a key")?;
+    table.raw_set("id", on.id.as_str()).lua_context("creating key.id")?;
+    table.raw_set("label", on.label.as_str()).lua_context("creating key.label")?;
     table.raw_set("size", vector((w as f32, h as f32))).lua_context("creating key.size")?;
     let redrawn = ui.clone();
     let redraw = lua.create_function(move |_, ()| {
@@ -621,10 +680,10 @@ mod tests {
 
     const CONFIG: &str = r##"
         option("pressed_width", field.number(10))
-        key("play", "Play", { prevents_default = true }, function()
+        action("play", "Play", { prevents_default = true }, function()
             option("color", field.text("#ff0000"))
         end)
-        key("shift", "Shift")
+        action("shift", "Shift")
     "##;
 
     const PLAY: &str = r##"
@@ -633,25 +692,30 @@ mod tests {
         script.on_options(function(options)
             wide = options.pressed_width
         end)
-        script.keys.play.on_draw(function(key, ui)
+        script.actions.play.on_draw(function(key, ui)
             local width = if down then wide else ui.size.x / 2
             ui:rect({ size = vector.create(width, ui.size.y), fill = color.hex(key.options.color) })
         end)
-        script.keys.play.on_pressed(function(key)
+        script.actions.play.on_pressed(function(key)
             down = true
-            script.send("KC_MEDIA_PLAY_PAUSE")
+            keyboard.send(keyboard.keys.PlayPause)
             key.redraw()
         end)
-        script.keys.play.on_released(function(key)
+        script.actions.play.on_released(function(key)
             down = false
             script.redraw()
         end)
-        script.keys.shift.on_pressed(function() script.hold("KC_LEFT_SHIFT") end)
+        script.actions.shift.on_pressed(function() keyboard.hold(keyboard.keys.LeftShift) end)
     "##;
 
-    fn shown(slot: usize, key: &str, color: &str) -> ShownKey {
+    fn on(slot: usize) -> NamedKey {
+        let id = KeyId::at(slot, Variant::Ansi).unwrap();
+        NamedKey { id, label: id.to_string() }
+    }
+
+    fn shown(slot: usize, id: &str, color: &str) -> ShownKey {
         let options = serde_json::json!({ "color": color }).as_object().unwrap().clone();
-        ShownKey { slot, key: key.into(), options: Arc::new(options), set_options: Arc::default(), size: (10, 4) }
+        ShownKey { slot, on: on(slot), id: id.into(), options: Arc::new(options), set_options: Arc::default(), size: (10, 4) }
     }
 
     fn red_columns(pixmap: &Pixmap) -> usize {
@@ -659,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn config_luau_declares_the_keys() {
+    fn config_luau_declares_the_actions() {
         let (_scratch, installed) = key_set("declares", CONFIG, PLAY);
         let declared = declare(&installed.package).unwrap();
         assert_eq!(declared["play"], DeclaredKey::Action { title: "Play".into(), prevents_default: true });
@@ -687,13 +751,131 @@ mod tests {
         assert_eq!(set.error(), None);
     }
 
+    fn started(name: &str, config: &str, script: &str) -> (Scratch, KeySet) {
+        let (scratch, installed) = key_set(name, config, script);
+        (scratch, KeySet::start(installed, None))
+    }
+
+    #[test]
+    fn a_set_declares_actions_and_the_old_names_say_what_to_write() {
+        let handled = "script.actions.go.on_pressed(function() keyboard.send(keyboard.keys.F13) end)";
+        let (_scratch, set) = started("actions", "action('go', 'Go')", handled);
+        assert_eq!(set.error(), None);
+        for (config, script, says) in [
+            ("key('go', 'Go')", handled, "key(...) is now action(...)"),
+            ("action('go', 'Go')", "script.keys.go.on_pressed(function() end)", "script.keys is now script.actions"),
+            ("action('go', 'Go')", "for id, key in script.keys do end", "script.keys is now script.actions"),
+            ("action('go', 'Go')", "for id, key in pairs(script.keys) do end", "script.keys is now script.actions"),
+            ("action('go', 'Go')", "script.on_nothing(function() end)", "on_nothing isn't an event this script has"),
+            ("action('go', 'Go')", "script.send('KC_F13')", "script.send is now keyboard.send"),
+            ("action('go', 'Go')", "script.hold('KC_F13')", "script.hold is now keyboard.hold"),
+            ("action('go', 'Go')", "script.release('KC_F13')", "script.release is now keyboard.release"),
+        ] {
+            let (_scratch, set) = started("old-names", config, script);
+            assert!(set.error().is_some_and(|e| e.contains(says)), "{config} {script}: {:?}", set.error());
+        }
+    }
+
+    #[test]
+    fn an_action_sends_holds_and_releases_keys_by_their_id() {
+        let script = "
+            script.actions.go.on_pressed(function(key) keyboard.send(keyboard.keys.F13) keyboard.hold(keyboard.keys.LeftCtrl) keyboard.send(key.id) end)
+            script.actions.go.on_released(function() keyboard.release(keyboard.keys.LeftCtrl) end)
+        ";
+        let (_scratch, mut set) = started("sends", "action('go', 'Go')", script);
+        set.show(vec![shown(7, "go", "#ff0000")]);
+        let (f13, ctrl, f7) = (SendUsage::Key(0x68), SendUsage::Key(0xe0), SendUsage::Key(0x40));
+        set.press(7, true);
+        let tap = |usage| [KeySend { usage, down: true }, KeySend { usage, down: false }];
+        assert_eq!(set.take_sends(), [&tap(f13)[..], &[KeySend { usage: ctrl, down: true }], &tap(f7)].concat());
+        set.press(7, false);
+        assert_eq!(set.take_sends(), [KeySend { usage: ctrl, down: false }]);
+        for (id, says) in [("LeftFn", "LeftFn can't be sent"), ("KC_F7", "KC_F7 isn't a key id: write F7"), ("PlayPuase", "PlayPuase isn't a key id")] {
+            let (_scratch, set) = started("refused", "action('go', 'Go')", &format!("keyboard.send('{id}')"));
+            assert!(set.error().is_some_and(|e| e.contains(says)), "{id}: {:?}", set.error());
+        }
+    }
+
+    #[test]
+    fn every_sendable_id_sends_what_its_old_code_did() {
+        use glassdeck_layout::keymap::{KeyAction, Keymap};
+        let mut old: BTreeMap<String, String> = BTreeMap::new();
+        for variant in [Variant::Ansi, Variant::Iso] {
+            for (position, action) in Keymap::default_for(variant).base().iter().enumerate() {
+                if let KeyAction::Key { code, .. } = action {
+                    old.insert(KeyId::at(position, variant).unwrap().to_string(), code.clone());
+                }
+            }
+        }
+        let only_sent = [
+            ("PlayPause", "KC_MEDIA_PLAY_PAUSE"),
+            ("NextTrack", "KC_MEDIA_NEXT_TRACK"),
+            ("PreviousTrack", "KC_MEDIA_PREV_TRACK"),
+            ("Stop", "KC_MEDIA_STOP"),
+            ("Mute", "KC_AUDIO_MUTE"),
+            ("VolumeUp", "KC_AUDIO_VOL_UP"),
+            ("VolumeDown", "KC_AUDIO_VOL_DOWN"),
+            ("BrightnessUp", "KC_BRIGHTNESS_UP"),
+            ("BrightnessDown", "KC_BRIGHTNESS_DOWN"),
+            ("Sleep", "KC_SYSTEM_SLEEP"),
+            ("RightWin", "KC_RIGHT_GUI"),
+            ("Menu", "KC_APPLICATION"),
+            ("NumLock", "KC_NUM_LOCK"),
+            ("ScrollLock", "KC_SCROLL_LOCK"),
+            ("NonUsHash", "KC_NONUS_HASH"),
+        ];
+        old.extend(only_sent.map(|(id, code)| (id.to_owned(), code.to_owned())));
+        old.extend((13..=24).map(|n| (format!("F{n}"), format!("KC_F{n}"))));
+        let sendable = KeyId::all().filter(|key| key.sends().is_some()).map(|key| key.to_string()).collect::<Vec<_>>();
+        assert_eq!(old.keys().collect::<BTreeSet<_>>(), sendable.iter().collect(), "an id without its old code here");
+        let script: String = old.keys().map(|id| format!("keyboard.send(keyboard.keys.{id})\n")).collect();
+        let (_scratch, mut set) = started("every-id", "action('go', 'Go')", &script);
+        let sent: Vec<SendUsage> = set.take_sends().iter().step_by(2).map(|send| send.usage).collect();
+        assert_eq!(set.error(), None);
+        for ((id, code), usage) in old.iter().zip(sent) {
+            assert_eq!(Some(usage), glassdeck_layout::usage::send_usage(code), "{id}");
+        }
+    }
+
+    #[test]
+    fn one_action_on_two_keys_knows_which_it_is_on() {
+        let script = "script.actions.go.on_pressed(function(key) keyboard.send(key.id) end)";
+        let (_scratch, mut set) = started("two-keys", "action('go', 'Go')", script);
+        set.show(vec![shown(7, "go", "#ff0000"), shown(8, "go", "#ff0000")]);
+        for (slot, usage) in [(7, 0x40), (8, 0x41)] {
+            set.press(slot, true);
+            assert_eq!(set.take_sends()[0].usage, SendUsage::Key(usage));
+        }
+    }
+
+    #[test]
+    fn a_new_label_draws_the_key_again_without_starting_it_over() {
+        let script = "
+            local pressed = 0
+            script.actions.go.on_pressed(function() pressed += 1 end)
+            script.actions.go.on_draw(function(key, ui) print(key.id, key.label, pressed) end)
+        ";
+        let (_scratch, mut set) = started("label", "action('go', 'Go')", script);
+        let labelled = |label: &str| ShownKey { on: NamedKey { label: label.into(), ..on(7) }, ..shown(7, "go", "#ff0000") };
+        let font = crate::built_in_font();
+        set.show(vec![labelled("F7")]);
+        assert_eq!(set.draw(font).len(), 1);
+        set.press(7, true);
+        set.show(vec![labelled("F7")]);
+        assert!(set.draw(font).is_empty(), "nothing changed");
+        set.show(vec![labelled("Prev")]);
+        assert_eq!(set.draw(font).len(), 1);
+        assert_eq!(set.error(), None);
+        assert!(shown(7, "go", "#ff0000").goes_on_as(&labelled("Prev")) && !shown(7, "go", "#ff0000").goes_on_as(&shown(8, "go", "#ff0000")));
+    }
+
     #[test]
     fn set_options_reach_on_options_and_key_options_default() {
         let (_scratch, installed) = key_set("options", CONFIG, PLAY);
         let font = crate::built_in_font();
         let mut set = KeySet::start(installed, None);
         let set_options = serde_json::json!({ "pressed_width": 3 }).as_object().unwrap().clone();
-        set.show(vec![ShownKey { slot: 1, key: "play".into(), options: Arc::default(), set_options: Arc::new(set_options), size: (10, 4) }]);
+        set.show(vec![ShownKey { slot: 1, on: on(1), id: "play".into(), options: Arc::default(), set_options: Arc::new(set_options), size: (10, 4) }]);
         set.press(1, true);
         assert_eq!(red_columns(&set.draw(font)[0].1), 3, "the set's options, and the key's default colour");
     }
@@ -717,17 +899,17 @@ mod tests {
 
     #[test]
     fn a_failing_key_stops_its_set() {
-        let (_scratch, installed) = key_set("fails", "key('bad', 'Bad')", "script.keys.bad.on_draw(function() error('no') end)");
+        let (_scratch, installed) = key_set("fails", "action('bad', 'Bad')", "script.actions.bad.on_draw(function() error('no') end)");
         let mut set = KeySet::start(installed, None);
         set.show(vec![shown(1, "bad", "#ff0000")]);
         set.draw(crate::built_in_font());
-        assert!(set.error().is_some_and(|e| e.contains("in the key bad's on_draw")));
+        assert!(set.error().is_some_and(|e| e.contains("in bad's on_draw")));
         let (_scratch, installed) = key_set("unknown", CONFIG, PLAY);
         let mut unknown = KeySet::start(installed, None);
         unknown.show(vec![shown(1, "rewind", "#ff0000")]);
-        assert!(unknown.error().is_some_and(|e| e.contains("no key rewind")));
-        let (_scratch, installed) = key_set("undeclared", CONFIG, "script.keys.rewind.on_draw(function() end)");
-        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.contains("script.keys.rewind isn't a key this set declares (it declares: play, shift)")));
+        assert!(unknown.error().is_some_and(|e| e.contains("no action or visual rewind")));
+        let (_scratch, installed) = key_set("undeclared", CONFIG, "script.actions.rewind.on_draw(function() end)");
+        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.contains("script.actions.rewind isn't an action config.luau declares with action(...) (it declares: play, shift)")));
     }
 
     const WHITE_SQUARE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/></svg>"##;
@@ -740,7 +922,7 @@ mod tests {
         assert_eq!(declared["replay"], DeclaredKey::Visual { title: "Replay".into() });
 
         let mut set = KeySet::start(installed, None);
-        set.show(vec![ShownKey { slot: 2, key: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }]);
+        set.show(vec![ShownKey { slot: 2, on: on(2), id: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }]);
         let drawn = set.draw(crate::built_in_font());
         assert_eq!(set.error(), None);
         let middle = drawn[0].1.pixel(4, 4).unwrap();
@@ -761,7 +943,7 @@ mod tests {
     fn each_key_of_a_set_draws_by_its_name() {
         let designed = r##"[{ "id": "replay", "title": "Replay", "look": "icons/replay.svg" }]"##;
         let (_scratch, installed) = designed_set("each", Some(CONFIG), PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
-        let keys = vec![shown(0, "play", "#ff0000"), ShownKey { slot: 1, key: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }];
+        let keys = vec![shown(0, "play", "#ff0000"), ShownKey { slot: 1, on: on(1), id: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }];
         let mut drawn = KeySet::draw_each(installed, keys, crate::built_in_font()).unwrap();
         drawn.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(drawn.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["play", "replay"]);
@@ -775,14 +957,14 @@ mod tests {
         assert!(KeySet::start(installed, None).error().is_some_and(|e| e.contains("isn't one of its resources")));
         let designed = r#"[{ "id": "play", "title": "Play", "look": "icons/replay.svg" }]"#;
         let (_scratch, installed) = designed_set("clash", Some(CONFIG), PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
-        assert!(format!("{:#}", declare(&installed.package).unwrap_err()).contains("has the id of a key config.luau declares"));
+        assert!(format!("{:#}", declare(&installed.package).unwrap_err()).contains("has the id of an action config.luau declares"));
     }
 
     #[test]
     fn a_set_that_breaks_lets_go_of_the_keys_it_held() {
         let script = r#"
-            script.keys.play.on_pressed(function() script.hold("KC_LEFT_SHIFT") end)
-            script.keys.play.on_released(function() error("broke") end)
+            script.actions.play.on_pressed(function() keyboard.hold(keyboard.keys.LeftShift) end)
+            script.actions.play.on_released(function() error("broke") end)
         "#;
         let (_scratch, installed) = key_set("breaks-holding", CONFIG, script);
         let mut set = KeySet::start(installed, None);

@@ -649,6 +649,7 @@ mod tests {
             (2, "script.", ["on_draw", "on_resize", "on_unload", "on_options", "every"].as_slice()),
             (4, "string.", &["format", "split"]),
             (5, "table.", &["insert", "sort"]),
+            (6, "keyboard.keys.", &["F7", "PlayPause"]),
         ] {
             let labels = complete(id, id, line);
             assert!(expected.iter().all(|name| labels.iter().any(|label| label == name)), "after {line}: {labels:?}");
@@ -659,34 +660,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(folder);
     }
 
+    /// What the editor would mark in `text`, opened as `file` in `folder`, once there is something to mark.
+    fn marked_in(folder: &Path, native: &Path, server: LspServer, types: &ScriptTypes, file: &str, text: &str) -> Vec<String> {
+        let temporary = folder.join("temporary");
+        let (sessions, rx) = sessions();
+        let session = sessions.start(launch(server, types, folder, native, &temporary).unwrap()).unwrap();
+        let root = file_uri(folder);
+        let send = |value: serde_json::Value| sessions.send(session, &value.to_string()).unwrap();
+        send(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "processId": null, "rootUri": root, "workspaceFolders": [{ "uri": root, "name": "package" }],
+            "capabilities": { "textDocument": { "publishDiagnostics": {} } }
+        }}));
+        wait_for(&rx, |v| v["id"] == 1);
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": { "uri": format!("{root}/{file}"), "languageId": "luau", "version": 1, "text": text }
+        }}));
+        let published = wait_for(&rx, |v| v["method"] == "textDocument/publishDiagnostics" && v["params"]["diagnostics"].as_array().is_some_and(|d| !d.is_empty()));
+        sessions.stop(session).unwrap();
+        assert_no_files(&temporary);
+        published["params"]["diagnostics"].as_array().unwrap().iter().filter_map(|d| d["message"].as_str().map(str::to_owned)).collect()
+    }
+
     #[test]
     fn host_luau_knows_its_api_although_it_uses_types_from_common() {
         let Some(native) = crate::native::native_for_tests() else { return };
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-host-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let temporary = folder.join("temporary");
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
-        let launch = launch(LspServer::LuauHost, &types, &folder, &native, &temporary).unwrap();
-        let (sessions, rx) = sessions();
-        let session = sessions.start(launch).unwrap();
-        let root = file_uri(&folder);
-        let send = |value: serde_json::Value| sessions.send(session, &value.to_string()).unwrap();
-        send(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "processId": null, "rootUri": root, "workspaceFolders": [{ "uri": root, "name": "widget" }],
-            "capabilities": { "textDocument": { "publishDiagnostics": {} } }
-        }}));
-        wait_for(&rx, |v| v["id"] == 1);
-        send(serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
         let text = "--!strict\nlocal count: number = \"three\"\nscript.every(1, function() print(system.cpu().percent) end)\n";
-        send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
-            "textDocument": { "uri": format!("{root}/host.luau"), "languageId": "luau", "version": 1, "text": text }
-        }}));
-        let published = wait_for(&rx, |v| v["method"] == "textDocument/publishDiagnostics" && v["params"]["diagnostics"].as_array().is_some_and(|d| !d.is_empty()));
-        let messages: Vec<&str> = published["params"]["diagnostics"].as_array().unwrap().iter().filter_map(|d| d["message"].as_str()).collect();
+        let messages = marked_in(&folder, &native, LspServer::LuauHost, &types, "host.luau", text);
         assert!(messages.iter().any(|m| m.contains("string") && m.contains("number")), "the planted type error is found: {messages:?}");
         assert!(!messages.iter().any(|m| m.contains("Unknown global")), "script and system come from host.d.luau: {messages:?}");
-        sessions.stop(session).unwrap();
-        assert_no_files(&temporary);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_editor_marks_unknown_keys_and_old_names_in_a_key_set() {
+        let Some(native) = crate::native::native_for_tests() else { return };
+        let folder = std::env::temp_dir().join(format!("glassdeck-lsp-key-set-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let types = ScriptTypes::untyped(PackageType::KeySet, &folder).unwrap();
+        let text = "--!strict\nkeyboard.send(keyboard.keys.PlayPause)\nkeyboard.send(keyboard.keys.PlayPuase)\nkeyboard.send(\"KC_F13\")\nkeyboard.send(keyboard.keys.LeftFn)\nscript.send(\"KC_F13\")\nscript.keys.play.on_pressed(function() end)\n";
+        let messages = marked_in(&folder, &native, LspServer::LuauKeyboard, &types, "keyboard.luau", text);
+        for says in ["PlayPuase", "KC_F13", "LeftFn", "script.send is now keyboard.send", "ScriptKeysIsNowScriptActions"] {
+            assert!(messages.iter().any(|m| m.contains(says)), "{says}: {messages:?}");
+        }
+        assert_eq!(messages.len(), 5, "{messages:?}");
+        let messages = marked_in(&folder, &native, LspServer::LuauOptions, &types, "config.luau", "--!strict\naction(\"play\", \"Play\")\nkey(\"play\", \"Play\")\n");
+        assert!(messages.len() == 1 && messages[0].contains("key(...) is now action(...)"), "{messages:?}");
         let _ = std::fs::remove_dir_all(folder);
     }
 

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use anyhow::{Context, Result, bail, ensure};
+use glassdeck_luau::keyboard::KeyId;
 use glassdeck_luau::standard::{FUNCTIONS, REMOVED, Standard};
 
 use crate::parse::split_top;
@@ -54,6 +55,7 @@ const CM: &str = "common.d.luau";
 const KO: &str = "keyboard-options.d.luau";
 const KY: &str = "key-set.d.luau";
 const KC: &str = "key-set-config.d.luau";
+const KN: &str = "key-names.d.luau";
 const CT: &str = "controller.d.luau";
 
 /// One reference page.
@@ -80,7 +82,8 @@ pub const PAGES: &[Spec] = &[
     Spec { part_of: Some("script"), ..page(&KEYBOARD, "keyboard", "Keyboard", &[(KB, "Keyboard"), (KO, "OptionsEvent")]) },
     Spec { part_of: Some("script"), ..page(&KEYBOARD, "keys", "Keys", &[(KS, "Keys"), (KS, "Key")]) },
     Spec { label: Some("Widget script"), ..page(&KEYBOARD, "script", "script", &[(WI, "script"), (WI, "Widget")]) },
-    Spec { label: Some("Key set script"), ..page(&KEYBOARD, "key-set", "script", &[(KY, "KeySet"), (KY, "Key"), (KC, "key"), (KC, "KeyFlags")]) },
+    Spec { label: Some("Key set script"), ..page(&KEYBOARD, "key-set", "script", &[(KY, "KeySet"), (KY, "Key"), (KC, "action"), (KC, "ActionFlags")]) },
+    Spec { covers: &[(KN, "keyboard")], ..page(&KEYBOARD, "keyboard-global", "keyboard", &[(KY, "keyboard")]) },
     Spec { label: Some("Controller script"), ..page(&KEYBOARD, "controller", "layers", &[(CT, "layers"), (CT, "ControlledLayer"), (CT, "script"), (CT, "ControllerScript")]) },
     page(
         &KEYBOARD,
@@ -886,6 +889,7 @@ fn written_page(page: &Page, links: &Links, repo: &impl Repo) -> Result<String> 
         let filled = match line.trim().strip_prefix("<!-- ").and_then(|marker| marker.strip_suffix(" -->")) {
             _ if in_code || fence => line.to_owned(),
             Some("luau") => luau_library(),
+            Some("keys") => key_ids(),
             Some(marker) if marker.starts_with("sample ") => {
                 let (path, from) = marker["sample ".len()..].split_once(' ').map_or((&marker["sample ".len()..], None), |(path, from)| (path, Some(from)));
                 let text = repo.read(path).with_context(|| format!("reading the sample {path}"))?;
@@ -984,6 +988,13 @@ fn package(from: &str, args: &str, repo: &impl Repo) -> Result<String> {
     }
     out.push_str("</pre>\n</aside>");
     Ok(out)
+}
+
+/// The ids of the keys on the keyboard, then those that can only be sent.
+fn key_ids() -> String {
+    let list = |on_a_board: bool| KeyId::all().filter(|key| key.is_on_a_board() == on_a_board).map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", ");
+    let (on_a_board, only_sent) = (list(true), list(false));
+    format!("| | Ids |\n| --- | --- |\n| On the keyboard | {on_a_board} |\n| Only for sending | {only_sent} |\n")
 }
 
 fn luau_library() -> String {

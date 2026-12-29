@@ -79,6 +79,7 @@ export default defineConfig({
             reference("Host scripts", "host"),
             reference("Everywhere", "everywhere"),
             { label: "Options", slug: "main/reference/options" },
+            { label: "Key ids", slug: "main/reference/key-ids" },
             { label: "Luau built-ins", slug: "main/reference/luau" },
           ],
         },

@@ -318,14 +318,14 @@ pub fn effect_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScrip
     scripted_problems(luau, folder, ScriptTypes::effect)
 }
 
-/// As `widget_problems`, for a key set, whose `config.luau` declares its keys and their options.
+/// As `widget_problems`, for a key set, whose `config.luau` declares its actions and their options.
 pub fn key_set_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
     let scripts = ScriptSources::read(folder)?;
     let config = match &scripts.options {
         Some(options) => KeySetScript::new(options).first_pass()?,
-        None => KeySetConfig { panel: Panel { items: Vec::new() }, keys: Vec::new() },
+        None => KeySetConfig { panel: Panel { items: Vec::new() }, actions: Vec::new() },
     };
-    let types = ScriptTypes::key_set(config.panel.definitions(), config.key_definitions(), scripts.halves(), folder);
+    let types = ScriptTypes::key_set(config.panel.definitions(), config.action_definitions(), scripts.halves(), folder);
     let mut check = check_scripts(
         luau,
         &types,
@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
-    fn a_key_sets_keys_are_typed_from_its_config() {
+    fn a_key_sets_actions_are_typed_from_its_config() {
         let luau = LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-key-set-types-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -413,7 +413,7 @@ mod tests {
         );
         write(
             CONFIG_SCRIPT,
-            "option('accent', field.color(color.hex('#6aa8ff')))\nkey('record', 'Record', { prevents_default = true })\nkey('scene', 'Scene', nil, function()\n  option('number', field.number(1):min(1):max(12))\n  local n: number = current.number\nend)\n",
+            "option('accent', field.color(color.hex('#6aa8ff')))\naction('record', 'Record', { prevents_default = true })\naction('scene', 'Scene', nil, function()\n  option('number', field.number(1):min(1):max(12))\n  local n: number = current.number\nend)\n",
         );
         let keyboard = |text: &str| {
             let checked = key_set_problems(&luau, &folder).unwrap();
@@ -421,12 +421,26 @@ mod tests {
             luau.check(&checked.types.definitions(ScriptFile::Keyboard), LuauFile { name: "keyboard.luau", text }).unwrap()
         };
         let good = "script.on_options(function(options: Current) local accent: Color = options.accent end)\n\
-            script.keys.scene.on_pressed(function(key: SceneKey) local n: number = key.options.number; script.send('KC_F13') end)\n\
-            script.keys.scene.on_draw(function(key: SceneKey, ui: Ui) key.redraw() end)\n\
-            script.keys.record.on_released(function(key: RecordKey) script.redraw() end)\n";
+            script.actions.scene.on_pressed(function(key: SceneKey) local n: number = key.options.number; keyboard.send(keyboard.keys.F13); keyboard.send(key.id) end)\n\
+            script.actions.scene.on_draw(function(key: SceneKey, ui: Ui) key.redraw() end)\n\
+            script.actions.record.on_released(function(key: RecordKey) script.redraw() end)\n";
         assert_eq!(keyboard(good), Vec::<String>::new());
-        let problems = keyboard("script.keys.rewind.on_pressed(function() end)\nscript.keys.scene.on_pressed(function(key: SceneKey) local s: string = key.options.number end)\n");
+        let problems = keyboard("script.actions.rewind.on_pressed(function() end)\nscript.actions.scene.on_pressed(function(key: SceneKey) local s: string = key.options.number end)\n");
         assert_eq!(problems.len(), 2, "{problems:?}");
+        let wrong = [
+            ("keyboard.send(keyboard.keys.PlayPuase)", "PlayPuase"),
+            ("keyboard.send('KC_F13')", "KC_F13"),
+            ("keyboard.send(keyboard.keys.LeftFn)", "LeftFn"),
+            ("script.send('KC_F13')", "script.send is now keyboard.send"),
+            ("script.keys.scene.on_pressed(function() end)", "ScriptKeysIsNowScriptActions"),
+        ];
+        for (line, says) in wrong {
+            let problems = keyboard(line);
+            assert!(problems.len() == 1 && problems[0].contains(says) && problems[0].len() < 400, "{line}: {problems:?}");
+        }
+        write(CONFIG_SCRIPT, "key('record', 'Record')\n");
+        let old = format!("{:#}", key_set_problems(&luau, &folder).err().unwrap());
+        assert!(old.contains("key(...) is now action(...)"), "{old}");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

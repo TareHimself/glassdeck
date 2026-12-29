@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import type { Listed } from "./library";
 import { importsOf, useImportCount } from "./imports";
-import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage, type Value } from "./bindings";
+import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type OnKey, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage, type Value } from "./bindings";
 
 type Library<T> = Listed<{ items: T[]; unreadable: UnreadablePackage[] }>;
 
@@ -173,11 +173,11 @@ async function drawFaces(set: KeySetSummary) {
   useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: faces }, last: { ...s.last, [set.id]: faces } }));
 }
 
-/** Has `saved`'s keys drawn again, after its scripts changed. */
-export function forgetFaces(saved: KeySetSummary) {
-  const stamp = stampOf(saved);
-  drawing.delete(stamp);
-  useFaceStore.setState(({ drawn: { [stamp]: _, ...drawn } }) => ({ drawn }));
+/** Has the set's keys drawn again, also the ones on layers, after its scripts changed. */
+export function forgetFaces(setId: string) {
+  const isOfSet = (stamp: string) => stamp.startsWith(`${setId}|`);
+  for (const stamp of [...drawing.keys()].filter(isOfSet)) drawing.delete(stamp);
+  useFaceStore.setState(({ drawn }) => ({ drawn: Object.fromEntries(Object.entries(drawn).filter(([stamp]) => !isOfSet(stamp))) }));
 }
 
 /** Each key's face in `sets`, drawing the sets' keys the first time they're asked for. */
@@ -198,38 +198,39 @@ export function useFaces(sets: KeySetSummary[]): (set: string, key: string) => F
 /** Waits out a drag on a colour or a burst of typing before drawing. */
 const REDRAW_MS = 120;
 
-type PlacedKey = { slot: string; stamp: string; set: KeySetSummary; setOptions: Layer["sets"][string]; placed: Placed };
+type PlacedKey = { slot: string; stamp: string; set: KeySetSummary; setOptions: Layer["sets"][string]; placed: Placed; on: OnKey };
 
-/** The layers' keys that draw differently from their set's own look, because options are set for them. */
-function placedWithOptions(sets: KeySetSummary[], layers: Layer[]): PlacedKey[] {
+/** The layers' actions. Each draws by itself, because it can look different by its options, its key and that key's label. */
+function placedActions(sets: KeySetSummary[], layers: Layer[], withFn: boolean): PlacedKey[] {
   return layers.flatMap((layer, n) =>
     Object.entries(layer.slots).flatMap(([slot, placed]) => {
       const set = sets.find((s) => s.id === placed.set && !s.problem);
+      if (!set || placed.type !== "action") return [];
       const setOptions = layer.sets[placed.set] ?? {};
-      if (!set || Object.keys(setOptions).length + Object.keys(optionsOf(placed)).length === 0) return [];
-      return [{ slot: `${n}|${slot}|${placed.set}|${placed.id}`, stamp: `${stampOf(set)}|${placed.id}|${JSON.stringify([optionsOf(placed), setOptions])}`, set, setOptions, placed }];
+      const on = { id: slot, with_fn: withFn };
+      return [{ slot: `${n}|${slot}|${placed.set}|${placed.id}`, stamp: `${stampOf(set)}|${placed.id}|${JSON.stringify([on, placed.options, setOptions])}`, set, setOptions, placed, on }];
     }),
   );
 }
 
-async function drawPlaced({ stamp, set, setOptions, placed }: PlacedKey) {
+async function drawPlaced({ stamp, set, setOptions, placed, on }: PlacedKey) {
   if (drawing.has(stamp) || useFaceStore.getState().drawn[stamp]) return;
   const run = Symbol(stamp);
   drawing.set(stamp, run);
   const { w, h } = await panelKeySize();
-  const result = await commands.drawPlacedKey(set.id, placed.id, optionsOf(placed), setOptions, w, h);
+  const result = await commands.drawPlacedKey(on, placed, setOptions, w, h);
   if (drawing.get(stamp) !== run) return;
   drawing.delete(stamp);
   if (result.status === "error") return console.error(`drawing ${set.id}'s ${placed.id}`, result.error);
   useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: { [placed.id]: result.data } } }));
 }
 
-/** The face of the key in a slot of the `n`th layer, drawn with its options. A changed key keeps its last face until the new one is drawn. */
-export function usePlacedFaces(sets: KeySetSummary[], layers: Layer[]): (n: number, slot: string) => Face | null {
+/** The face of the key in a slot of the `n`th layer, drawn with its options and on its key, `withFn` or not. A changed key keeps its last face until the new one is drawn. */
+export function usePlacedFaces(sets: KeySetSummary[], layers: Layer[], withFn = false): (n: number, slot: string) => Face | null {
   const faceOf = useFaces(sets);
   const drawn = useFaceStore((s) => s.drawn);
   const last = useRef(new Map<string, string>());
-  const wanted = placedWithOptions(sets, layers);
+  const wanted = placedActions(sets, layers, withFn);
   const stamps = wanted.map((k) => k.stamp).join("\n");
   useEffect(() => {
     const timer = setTimeout(() => wanted.forEach((key) => void drawPlaced(key)), REDRAW_MS);

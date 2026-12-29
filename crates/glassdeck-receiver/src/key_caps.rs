@@ -83,11 +83,12 @@ impl Inputs {
         let on = glassdeck_key_layers::controlled_on(stacks, library, &self.controlled);
         let active = |layer| glassdeck_key_layers::active(stacks.on(layer), library, &on).expect("a checked doc's stacks only name layers it has");
         let mut caps = glassdeck_key_layers::view(&active(self.layer), &self.keymap, self.layer, self.shift);
-        let scripted = placed_keys(&caps, cap_size);
+        let label = |slot| glassdeck_key_layers::keyboard_label(&self.keymap, self.layer, slot, self.shift);
+        let scripted = placed_keys(&caps, self.keymap.variant(), label, cap_size);
         for (slot, cap) in caps.iter_mut().enumerate() {
             if matches!(cap, Shown::Placed(p) if self.stopped.contains(&p.set)) {
                 let slot = Slot::new(slot).expect("a slot of the view");
-                *cap = Shown::Keyboard(glassdeck_key_layers::keyboard_label(&self.keymap, self.layer, slot, self.shift));
+                *cap = Shown::Keyboard(label(slot));
             }
         }
         let mask = |layer| glassdeck_key_layers::mask(&active(layer), &self.stopped).0;
@@ -161,7 +162,7 @@ impl KeyCaps {
 
     /// A key set's key drew `picture`; it goes on the cap if the key is still shown there.
     pub fn scripted_drawn(&mut self, set: &str, key: &ShownKey, picture: Pixmap) {
-        let still_shown = matches!(self.told.caps.get(key.slot), Some(Shown::Placed(p)) if p.set.0 == set && p.key.0 == key.key && p.options == key.options && p.set_options == key.set_options);
+        let still_shown = matches!(self.told.caps.get(key.slot), Some(Shown::Placed(p)) if p.set.0 == set && p.key.0 == key.id && p.options == key.options && p.set_options == key.set_options);
         if still_shown {
             self.draw(&[(key.slot, Cap::Placed { name: self.inputs.name(key.slot), face: Face::Picture(Arc::new(picture)) })]);
         }
@@ -301,20 +302,43 @@ pub(crate) mod tests {
         "key_sets": { "key_set.local.user.test": { "play": { "type": "action", "title": "Play", "prevents_default": true } } }
     }"#;
 
-    #[test]
-    fn a_key_sets_key_is_run_on_the_widget_thread_and_hears_its_own_release() {
-        let folder = scratch("scripted");
+    fn labelled_caps(folder: &Path) -> (KeyCaps, std::sync::mpsc::Receiver<Input>) {
         let keymap = Keymap::default_for(Variant::Ansi);
         let labels = Labels { font: glassdeck_widget::built_in_font(), variant: Variant::Ansi, keymap: keymap.clone() };
         let changes = Arc::new(Changes::new(Arc::new(crate::platform::Doorbell::new().unwrap())));
         let (widgets, inputs) = std::sync::mpsc::channel();
-        let mut caps = KeyCaps::start(Some(labels), keymap, changes, Arc::new(ScannerOut::default()), widgets, &folder, Start::Remembered);
+        (KeyCaps::start(Some(labels), keymap, changes, Arc::new(ScannerOut::default()), widgets, folder, Start::Remembered), inputs)
+    }
+
+    #[test]
+    fn a_key_set_hears_what_its_key_is_called_with_and_without_fn() {
+        let folder = scratch("called");
+        let (mut caps, inputs) = labelled_caps(&folder);
+        let both = PLUGIN_DOC.replace(r#""stacks": { "base": [{ "layer": "keys" }] }"#, r#""stacks": { "base": [{ "layer": "keys" }], "fn": [{ "layer": "keys" }] }"#);
+        caps.set_layers(both.as_bytes()).unwrap();
+        let keymap = Keymap::default_for(Variant::Ansi);
+        let f8 = slot_of("F8");
+        for (on, layer) in [(None, 0), (Some(FwLayer::Fn), 1), (Some(FwLayer::Base), 0)] {
+            if let Some(on) = on {
+                caps.follow(on, false);
+            }
+            let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("the key set isn't told") };
+            let key = &shown["key_set.local.user.test"][0].on;
+            assert_eq!((key.id.as_str(), key.label.as_str()), ("F8", keymap.label(layer, f8).as_str()));
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_key_sets_key_is_run_on_the_widget_thread_and_hears_its_own_release() {
+        let folder = scratch("scripted");
+        let (mut caps, inputs) = labelled_caps(&folder);
         caps.set_layers(PLUGIN_DOC.as_bytes()).unwrap();
         let f8 = slot_of("F8");
 
         let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("the widget thread hears what's shown") };
         let keys = &shown["key_set.local.user.test"];
-        assert_eq!((keys.len(), keys[0].slot, keys[0].key.as_str()), (1, f8, "play"));
+        assert_eq!((keys.len(), keys[0].slot, keys[0].id.as_str()), (1, f8, "play"));
         assert_eq!(keys[0].set_options["account"], "a");
         assert!(keys[0].size.0 > 10 && keys[0].size.1 > 10);
 

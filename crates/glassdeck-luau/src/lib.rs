@@ -43,7 +43,7 @@ pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Makes the table's missing keys errors, so a misspelt name fails loudly. `unknown` says what's wrong
 /// from the key and the names there are.
-fn strict(lua: &Lua, table: &mlua::Table, names: Vec<String>, unknown: fn(&str, &str) -> String) -> Result<()> {
+pub fn strict(lua: &Lua, table: &mlua::Table, names: Vec<String>, unknown: fn(&str, &str) -> String) -> Result<()> {
     let meta = lua.create_table().lua_context("creating a table of names")?;
     let index = lua
         .create_function(move |_, (_, key): (Value, String)| -> mlua::Result<Value> {

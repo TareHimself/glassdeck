@@ -1,10 +1,10 @@
--- A key set's `config.luau` also declares its keys.
+-- A key set's `config.luau` also declares its actions.
 
--- What `key` says about a key besides its id and title. `prevents_default` replaces the key's own code
--- when it's true, and is false when left out.
-export type KeyFlags = { prevents_default: boolean? }
+-- What `action` says about an action besides its id and title. `prevents_default` replaces what the key
+-- types when it's true, and is false when left out.
+export type ActionFlags = { prevents_default: boolean? }
 
--- Declares a key, at the top of `config.luau`. `body` declares the options each placed copy of the key
+-- Declares an action, at the top of `config.luau`. `body` declares the options each key with the action
 -- has, with `option`, `section` and `heading`; inside it, `current` is that key's values. Options outside
--- every `key` are the set's own, which `keyboard.luau` reads with `script.on_options`.
-declare function key(id: string, title: string, flags: KeyFlags?, body: (() -> ())?): ()
+-- every `action` are the set's own, which `keyboard.luau` reads with `script.on_options`.
+declare function action(id: string, title: string, flags: ActionFlags?, body: (() -> ())?): ()

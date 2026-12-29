@@ -24,6 +24,7 @@ use super::stack::Layer;
 use super::{Moment, Part, Studio};
 use crate::effect_preview::{LAYOUT, still_key};
 use crate::images::PANEL;
+use crate::key_layers::preview_key;
 
 const GAP: u32 = 12;
 const MARGIN: u32 = 24;
@@ -65,7 +66,7 @@ impl RunningSet {
     }
 
     fn show(&mut self, keys: Vec<ShownKey>) {
-        for gone in self.shown.iter().filter(|key| !keys.contains(key)) {
+        for gone in self.shown.iter().filter(|shown| !keys.iter().any(|key| shown.goes_on_as(key))) {
             self.looks.remove(&gone.slot);
         }
         self.set.show(keys.clone());
@@ -168,7 +169,8 @@ impl LayeredKeys {
         let (layer, shift) = self.held.modifiers(keymap);
         let on = active(self.layers.stacks.on(layer), &self.layers.library, &BTreeSet::new())?;
         self.view = view(&on, keymap, layer, shift);
-        let shown = placed_keys(&self.view, |slot| caps::cap_size(LAYOUT, slot, PANEL.0 as usize, PANEL.1 as usize));
+        let label = |slot| keyboard_label(keymap, layer, slot, shift);
+        let shown = placed_keys(&self.view, LAYOUT, label, |slot| caps::cap_size(LAYOUT, slot, PANEL.0 as usize, PANEL.1 as usize));
         self.running.retain(|id, _| shown.contains_key(id));
         for (id, keys) in shown {
             let installed = self.installed.get(&id).with_context(|| format!("the layers use {id}, which isn't here"))?;
@@ -231,7 +233,8 @@ impl KeySheet {
         let given = SetOptions::split(options, &config)?;
         let shown = keys.iter().enumerate().map(|(slot, key)| ShownKey {
             slot,
-            key: key.id.clone(),
+            on: preview_key(),
+            id: key.id.clone(),
             options: Arc::new(given.of_key(&key.id, &config)),
             set_options: Arc::clone(&given.of_set),
             size: (key.w, key.h),
@@ -290,7 +293,7 @@ fn grid(ids: Vec<String>) -> Vec<PlacedKey> {
 fn key_set_config(package: &Package) -> Result<KeySetConfig> {
     match package.config()? {
         Some(source) => KeySetScript::new(&source).first_pass().map_err(|e| package.unbuildable(&e)),
-        None => Ok(KeySetConfig { panel: Panel { items: Vec::new() }, keys: Vec::new() }),
+        None => Ok(KeySetConfig { panel: Panel { items: Vec::new() }, actions: Vec::new() }),
     }
 }
 
@@ -302,13 +305,13 @@ struct SetOptions<'a> {
 
 impl<'a> SetOptions<'a> {
     fn split(given: &'a OptionValues, config: &KeySetConfig) -> Result<Self> {
-        let panels: Vec<&Panel> = std::iter::once(&config.panel).chain(config.keys.iter().map(|key| &key.panel)).collect();
+        let panels: Vec<&Panel> = std::iter::once(&config.panel).chain(config.actions.iter().map(|action| &action.panel)).collect();
         check_options(given, &panels)?;
         Ok(Self { of_set: Arc::new(only(given, &config.panel)), given })
     }
 
     fn of_key(&self, id: &str, config: &KeySetConfig) -> Options {
-        config.key(id).map(|key| only(self.given, &key.panel)).unwrap_or_default()
+        config.action(id).map(|action| only(self.given, &action.panel)).unwrap_or_default()
     }
 }
 
