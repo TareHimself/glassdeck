@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::pictures::{LogLine, OptionValues, PressedKey};
+use crate::pictures::{LogKind, LogLine, OptionValues, PressedKey};
 
 const RUN_SECONDS: f64 = 1.0;
 
@@ -35,6 +35,26 @@ pub struct RunLog {
     /// What the scripts said, oldest first
     pub log: Vec<LogLine>,
     pub notes: Vec<String>,
+}
+
+/// What the applied scripts said, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedLog {
+    pub lines: Vec<AppliedLogLine>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedLogLine {
+    /// The PC's local time, as `14:03:22`
+    pub at: String,
+    /// The package's id
+    pub from: String,
+    /// `host.luau` or `keyboard.luau`. Left out when a package without a script failed
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    pub kind: LogKind,
+    pub text: String,
 }
 
 /// Times are in seconds from the start, here and below.

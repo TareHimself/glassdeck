@@ -36,6 +36,7 @@ pub enum Call {
     KeyboardPicture(KeyboardPictureRequest),
     Run(RunRequest),
     TestController(ControllerTest),
+    ScriptLog {},
 }
 
 impl Call {
@@ -168,6 +169,7 @@ pub fn tools() -> Vec<Tool> {
         keyboard_picture(),
         run(),
         test_controller(),
+        script_log(),
     ]
 }
 
@@ -304,6 +306,18 @@ fn test_controller() -> Tool {
         ),
         writes: Writes::Nothing,
         internet: true,
+    }
+}
+
+fn script_log() -> Tool {
+    Tool {
+        name: "script_log",
+        description: "Read what the scripts of the setup the user last applied printed, and the errors that stopped them, each with its time and package. Covers host.luau on the PC and keyboard.luau \
+                      on the keyboard, and a background or key effect without a script that failed. Gives the last 200 lines since glassdeckd started, oldest first, without those of older versions. Secrets show as ***. Use it to find out why something the user applied doesn't work. For a \
+                      package that isn't applied, use `run`.",
+        arguments: arguments(&json!({}), &[]),
+        writes: Writes::Nothing,
+        internet: false,
     }
 }
 

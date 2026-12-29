@@ -75,9 +75,21 @@ impl Compositor {
 
     /// Says that the canvas's script crashed, just before this process stops.
     pub fn script_crashed(&self, error: &str) {
-        let message = ToCompositor::ScriptCrashed { error: error.to_owned() };
+        self.tell(&ToCompositor::ScriptCrashed { error: error.to_owned() });
+    }
+
+    /// Says why this process is about to stop, when its script didn't crash.
+    pub fn failed(&self, error: &str) {
+        self.tell(&ToCompositor::Failed { error: error.to_owned() });
+    }
+
+    pub fn script_printed(&self, text: String) {
+        self.tell(&ToCompositor::ScriptPrinted { text });
+    }
+
+    fn tell(&self, message: &ToCompositor) {
         if let Err(e) = rustix::net::send(&self.socket, &message.encode(), SendFlags::NOSIGNAL) {
-            eprintln!("error: telling the receiver that the script crashed: {e}");
+            eprintln!("error: telling the receiver {message:?}: {e}");
         }
     }
 

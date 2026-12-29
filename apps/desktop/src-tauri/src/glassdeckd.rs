@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, anyhow};
 use futures_util::StreamExt;
-use glassdeck_api::{ApiError, ApiFile, Event, Status, Streams, Theme, ThemeApplied, ThemePush};
+use glassdeck_api::{ApiError, ApiFile, Event, ScriptLog, Status, Streams, Theme, ThemeApplied, ThemePush};
 use serde::Serialize;
 use specta::Type;
 use tauri::AppHandle;
@@ -101,6 +101,10 @@ impl Glassdeckd {
 
     pub async fn theme(&self) -> Result<Theme, GlassdeckdError> {
         self.fetch("/theme").await
+    }
+
+    pub async fn script_log(&self) -> Result<ScriptLog, GlassdeckdError> {
+        self.fetch("/script-log").await
     }
 
     pub async fn streams(&self) -> Result<Streams, GlassdeckdError> {

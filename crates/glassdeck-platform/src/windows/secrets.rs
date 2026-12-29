@@ -50,6 +50,13 @@ impl SecretStore for Store {
         delete(&name.target(), CRED_TYPE_GENERIC)
     }
 
+    fn paths(&self, package: &str) -> Result<Vec<String>> {
+        check_part("package", package)?;
+        let prefix = package_prefix(package);
+        let ours = targets(&prefix)?.into_iter().filter(|(_, kind)| *kind == CRED_TYPE_GENERIC);
+        Ok(ours.filter_map(|(target, _)| target.strip_prefix(&prefix).map(str::to_owned)).collect())
+    }
+
     fn delete_package(&self, package: &str) -> Result<()> {
         check_part("package", package)?;
         for (target, kind) in targets(&package_prefix(package))? {

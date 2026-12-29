@@ -19,6 +19,7 @@ use super::{Change, Changes, write_layout};
 use crate::blocked::BlockedPackages;
 use crate::key_caps::KeyCaps;
 use crate::scanner_out::ScannerOut;
+use crate::script_log::{PackageLog, ScriptLog};
 use crate::upstream::Upstream;
 
 pub trait Outside {
@@ -26,6 +27,8 @@ pub trait Outside {
     fn put(&self, change: Change);
     /// A message from a script to its host half.
     fn script_message(&self, from: ScriptTarget, message: u16, payload: Vec<u8>);
+    /// Where a package's scripts print, and why they stopped goes.
+    fn script_log(&self, package: &str) -> PackageLog;
     /// Why `package` isn't run, if it's blocked.
     fn blocked_error(&self, package: &Board) -> Option<String>;
     /// Blocks a package that crashed. Returns whether it wasn't blocked already.
@@ -49,6 +52,7 @@ pub struct ReceiverSide {
     pub blocked: Arc<BlockedPackages>,
     pub caps: Arc<Mutex<KeyCaps>>,
     pub scanner: Arc<ScannerOut>,
+    pub script_log: Arc<ScriptLog>,
     pub state: PathBuf,
 }
 
@@ -59,6 +63,10 @@ impl Outside for ReceiverSide {
 
     fn script_message(&self, from: ScriptTarget, message: u16, payload: Vec<u8>) {
         self.upstream.script_message(from, message, payload);
+    }
+
+    fn script_log(&self, package: &str) -> PackageLog {
+        self.script_log.of(package)
     }
 
     fn blocked_error(&self, package: &Board) -> Option<String> {
@@ -104,6 +112,6 @@ impl ReceiverSide {
     pub fn for_tests(changes: Arc<Changes>, caps: Arc<Mutex<KeyCaps>>, scanner: Arc<ScannerOut>, folder: &std::path::Path) -> Self {
         let upstream: Arc<Upstream> = Arc::default();
         let blocked = Arc::new(BlockedPackages::open(folder, Arc::clone(&upstream)));
-        Self { changes, upstream, blocked, caps, scanner, state: folder.to_owned() }
+        Self { changes, upstream, blocked, caps, scanner, script_log: Arc::default(), state: folder.to_owned() }
     }
 }

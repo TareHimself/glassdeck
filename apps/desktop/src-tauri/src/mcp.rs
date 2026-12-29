@@ -3,11 +3,13 @@
 mod keyboard;
 mod packages;
 mod script_api;
+mod script_log;
 mod server;
 #[cfg(test)]
 mod tests;
 
 use anyhow::{Result, anyhow};
+use glassdeck_api::ScriptLog;
 use glassdeck_mcp::Call;
 use glassdeck_paths::DataFolder;
 use serde::Serialize;
@@ -22,6 +24,7 @@ use crate::native::native_libraries;
 use crate::controller_test::test_controller;
 use crate::picture::{keyboard_picture, picture, run};
 use crate::projects::{self, AppliedSetup, ItemId, RunningApp};
+use script_log::applied_log;
 use crate::stills::Stills;
 use crate::videos::Conversions;
 
@@ -42,7 +45,11 @@ impl RunningApp for AppHandle {
             let (theme, status) = (glassdeckd.theme().await?, glassdeckd.status().await?);
             Ok(AppliedSetup { theme, copies: status.applied, problem: status.theme_problem })
         };
-        tauri::async_runtime::block_on(answers).map_err(|e| not_known(&e))
+        tauri::async_runtime::block_on(answers).map_err(|e| not_known("what the keyboard shows", &e))
+    }
+
+    fn script_log(&self) -> Result<ScriptLog> {
+        tauri::async_runtime::block_on(self.state::<Glassdeckd>().script_log()).map_err(|e| not_known("what the applied scripts printed", &e))
     }
 
     fn library_changed(&self, ids: &[ItemId]) {
@@ -55,13 +62,13 @@ impl RunningApp for AppHandle {
     }
 }
 
-/// What an AI is told when glassdeckd doesn't say what the keyboard shows.
-fn not_known(why: &GlassdeckdError) -> anyhow::Error {
+/// What an AI is told when glassdeckd doesn't answer.
+fn not_known(what: &str, why: &GlassdeckdError) -> anyhow::Error {
     let why = match why {
         GlassdeckdError::NotRunning => "glassdeckd isn't running".to_owned(),
         other => format!("glassdeckd didn't answer as it should ({other:?})"),
     };
-    anyhow!("{why}, so what the keyboard shows isn't known")
+    anyhow!("{why}, so {what} isn't known")
 }
 
 /// Starts answering in the background. The app works without this, so a failure only goes to the log.
@@ -96,6 +103,7 @@ fn answer(call: &Call, Answers { folders, app }: &Answers) -> Result<Value> {
         Call::KeyboardPicture(asked) => serde_json::to_value(keyboard_picture(asked, folders, app.as_ref())?),
         Call::Run(asked) => serde_json::to_value(run(asked, folders)?),
         Call::TestController(asked) => serde_json::to_value(test_controller(asked, folders, app.as_ref())?),
+        Call::ScriptLog {} => serde_json::to_value(applied_log(app.as_ref())?),
         Call::Import { folder, replace } => serde_json::to_value(projects::import(folder, replace, folders, app.as_ref())?),
     }?)
 }

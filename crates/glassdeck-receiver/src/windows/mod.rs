@@ -64,6 +64,7 @@ impl KeyEffects {
         _feed: std::sync::Arc<crate::effect_feed::EffectFeed>,
         _effect: &crate::key_effect::KeyEffectChoice,
         _font: Option<&std::path::Path>,
+        _log: crate::script_log::PackageLog,
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> anyhow::Result<Self> {
         anyhow::bail!("key effects are only on the keyboard")

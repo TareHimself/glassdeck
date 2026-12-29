@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use axum::extract::{FromRequest, Request, State};
@@ -33,6 +33,7 @@ use crate::blocked::{self, BlockedPackages};
 use crate::error::{Failure, answer, conflict};
 use crate::link::Uplink;
 use crate::module_host::HostCommand;
+use crate::script_log::ScriptLog;
 use crate::runner::{Choice, Reached, Runner};
 use crate::attached::{Attachments, Change};
 use crate::streams::{self, HostCanvas, MonitorStream, Playing, Stream, StreamName, monitor_streams};
@@ -72,6 +73,7 @@ pub struct Api {
     pub applied: Mutex<AppliedCopies>,
     pub module_host: Sender<HostCommand>,
     pub blocked: Arc<BlockedPackages>,
+    pub script_log: Arc<ScriptLog>,
     pub events: broadcast::Sender<Event>,
     pub feeds: Arc<crate::feeds::Feeds>,
     pub whep: Arc<crate::whep::Sessions>,
@@ -284,7 +286,7 @@ impl Api {
                 let (board, digest) = held.board(id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
                 let name = Board::file_name(id);
                 if inventory.get(&name) != Some(&digest) {
-                    self.upload(&name, &board)?;
+                    self.upload(id, &board)?;
                     self.uplink.record_installed(name, digest);
                 }
             }
@@ -304,13 +306,15 @@ impl Api {
         Ok(())
     }
 
-    /// Sends one board, and waits for the keyboard to have it in place.
-    fn upload(&self, name: &str, board: &Path) -> Result<()> {
-        let target = FileTarget::Package(name.to_owned());
+    /// Sends one board, and waits for the keyboard to have it in place. It starts it at once, before the rest is applied.
+    fn upload(&self, id: &QualifiedId, board: &Path) -> Result<()> {
+        let target = FileTarget::Package(Board::file_name(id));
         let size = std::fs::metadata(board).with_context(|| format!("reading {}", board.display()))?.len();
         let _pause = (size >= LARGE_FILE_BYTES).then(|| self.pause_for_upload()).transpose()?;
+        let sent = Instant::now();
         let answered = self.uplink.put_file(target.clone(), board)?;
         answered.recv().context("the Link stopped before the keyboard answered")??;
+        self.script_log.keyboard_starts_over(id.as_str(), sent);
         println!("Keyboard: installed {target}");
         Ok(())
     }
@@ -487,6 +491,7 @@ fn router(api: Arc<Api>) -> Router {
         .route("/streams/{name}/whep", axum::routing::post(whep_offer))
         .route("/streams/{name}/whep/{session}", axum::routing::delete(whep_end))
         .route("/theme", get(get_theme).put(put_theme))
+        .route("/script-log", get(script_log))
         .route("/events", get(events))
         .fallback(|| async { answer(ErrorCode::NotFound, "no such route".to_owned()) })
         .method_not_allowed_fallback(|| async { answer(ErrorCode::MethodNotAllowed, "that route doesn't take this method".to_owned()) })
@@ -522,6 +527,10 @@ fn host_versions() -> HostVersions {
 
 async fn status(State(api): State<Arc<Api>>) -> Reply<Status> {
     blocking(api, |api| Ok(api.status())).await
+}
+
+async fn script_log(State(api): State<Arc<Api>>) -> Json<glassdeck_api::ScriptLog> {
+    Json(api.script_log.read())
 }
 
 async fn list_streams(State(api): State<Arc<Api>>) -> Reply<Streams> {
@@ -620,7 +629,7 @@ mod tests {
         let active = ActivePackages::open(folder.join("active")).unwrap();
         let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap(), &active, &theme::Layers::new());
 
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {}));
         let (events, inbox) = mpsc::channel();
         let (feeds, attachments) = (Feeds::new(String::new()), Attachments::new(String::new(), mpsc::channel().0));
         let parts = runner::Parts {
@@ -647,6 +656,7 @@ mod tests {
             theme: Mutex::new(current),
             module_host,
             blocked: Arc::new(BlockedPackages::open(folder.join("blocked.json"), |_| {})),
+            script_log: Arc::default(),
             events: broadcast::channel(EVENT_BACKLOG).0,
             feeds,
             whep: Arc::default(),
@@ -721,6 +731,40 @@ mod tests {
 
         api.apply_theme(ThemePush { theme: starting(), packages: BTreeMap::new(), layers: BTreeMap::new() }).unwrap();
         assert!(api.status().applied.packages.is_empty(), "it isn't used any more");
+    }
+
+    /// Applies a clock whose first version stopped, and says why the new one did before the keyboard's `answer`.
+    fn log_after_an_upload(name: &str, answer: impl Fn(FileTarget) -> Message) -> Vec<String> {
+        let (scratch, api, _commands) = api(name, &starting());
+        let id = "widget.local.user.clock";
+        let says = |text: &str| {
+            let line = glassdeck_proto::ScriptLine { kind: glassdeck_proto::ScriptLineKind::Error, ago_ms: 0, text: glassdeck_proto::LineText::new(text.into()) };
+            api.script_log.add_from_keyboard(glassdeck_proto::ScriptLog { from: id.into(), lines: vec![line], left_out: 0 }, |text| text.as_str().to_owned());
+        };
+        let pushed = crate::active::tests::widget(&scratch.0, "clock", "return 1");
+        let placed = ThemeWidget { package: id.into(), x: 0, y: 0, w: 64, h: 32, options: Default::default() };
+        let push = ThemePush { theme: Theme { widgets: vec![placed], ..starting() }, packages: BTreeMap::from([(id.to_owned(), pushed)]), layers: BTreeMap::new() };
+        api.uplink.connect_for_test();
+        api.uplink.answered(Message::Inventory { packages: Vec::new() });
+        says("old");
+        std::thread::scope(|scope| {
+            let applying = scope.spawn(|| api.apply_theme(push));
+            let target = api.uplink.send_upload_for_test();
+            says("new");
+            api.uplink.answered(answer(target));
+            let _ = applying.join().unwrap();
+        });
+        api.script_log.read().lines.into_iter().map(|line| line.text).collect()
+    }
+
+    #[test]
+    fn the_log_starts_over_for_a_package_once_the_keyboard_has_its_new_version() {
+        assert_eq!(log_after_an_upload("log", |target| Message::PutDone { target }), ["new"]);
+    }
+
+    #[test]
+    fn a_new_version_that_the_keyboard_refuses_leaves_the_log_as_it_was() {
+        assert_eq!(log_after_an_upload("log-refused", |target| Message::PutRefused { target, reason: "the disk is full".into() }), ["old", "new"]);
     }
 
     /// Attaches a stream that never sends a picture.

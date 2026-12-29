@@ -22,7 +22,7 @@ use glassdeck_capture::link::{IncompatibleReceiver, Link, Throttled, connect_tcp
 use glassdeck_luau::messages::Sent;
 use glassdeck_platform::preferences::{Locale, Temperature};
 use glassdeck_proto::connection::Connection;
-use glassdeck_proto::{BlockedPackage, CanvasFrame, FileTarget, ScriptKind, Message, Mode, PutFile, RunsOn, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
+use glassdeck_proto::{BlockedPackage, CanvasFrame, FileTarget, ScriptKind, Message, Mode, PutFile, RunsOn, ScriptLog, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
 
 pub use feed::LinkFeed;
 
@@ -127,6 +127,8 @@ pub struct Uplink {
     on_script_message: Box<dyn Fn(ScriptTarget, Sent) + Send + Sync>,
     /// Told what the keyboard has blocked, on connect and when that changes
     on_blocked: Box<dyn Fn(Vec<BlockedPackage>) + Send + Sync>,
+    /// Handed what the keyboard's scripts printed
+    on_script_log: Box<dyn Fn(ScriptLog) + Send + Sync>,
     /// Told each frame of the canvas the host draws, from its script on the keyboard
     on_canvas_frame: Box<dyn Fn(CanvasFrame) + Send + Sync>,
 }
@@ -388,6 +390,7 @@ impl Uplink {
         on_script_message: impl Fn(ScriptTarget, Sent) + Send + Sync + 'static,
         on_blocked: impl Fn(Vec<BlockedPackage>) + Send + Sync + 'static,
         on_canvas_frame: impl Fn(CanvasFrame) + Send + Sync + 'static,
+        on_script_log: impl Fn(ScriptLog) + Send + Sync + 'static,
     ) -> Self {
         Self {
             queues: Mutex::new(Queues::default()),
@@ -397,6 +400,7 @@ impl Uplink {
             on_script_message: Box::new(on_script_message),
             on_blocked: Box::new(on_blocked),
             on_canvas_frame: Box::new(on_canvas_frame),
+            on_script_log: Box::new(on_script_log),
         }
     }
 
@@ -602,8 +606,20 @@ impl Uplink {
     }
 
     #[cfg(test)]
-    fn connect_for_test(&self) {
+    pub fn connect_for_test(&self) {
         self.apply(LinkEffect::Resend);
+    }
+
+    /// Waits for the next upload and sends all of it. The keyboard's answer is still to come.
+    #[cfg(test)]
+    pub fn send_upload_for_test(&self) -> FileTarget {
+        loop {
+            let Outgoing::Put(mut upload) = self.next_outgoing() else { continue };
+            let target = upload.waiter.target.clone();
+            while !upload.next_piece().unwrap().completes() {}
+            self.sending_piece(upload, true);
+            return target;
+        }
     }
 
     #[cfg(test)]
@@ -645,6 +661,9 @@ impl Uplink {
         }
         if let Message::Blocked { packages } = message {
             return (self.on_blocked)(packages);
+        }
+        if let Message::ScriptLog(log) = message {
+            return (self.on_script_log)(log);
         }
         if let Message::CanvasFrame(frame) = message {
             return (self.on_canvas_frame)(frame);
@@ -1081,7 +1100,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_learns_the_locale_after_the_time_and_again_when_it_changes() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         let us = Locale { language: "en-US".into(), hour24: false, temperature: Temperature::Fahrenheit, decimal: ".".into() };
         uplink.send_locale(&us);
         uplink.apply(Resend);
@@ -1093,7 +1112,7 @@ mod tests {
 
     #[test]
     fn widgets_wait_behind_the_stream_and_control_goes_first() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         uplink.apply(Resend);
         uplink.put_widget_data(0, vec![1]);
         uplink.push_stream(Message::StreamEnd { stream_id: 7 }, &mut StreamSession::default()).unwrap();
@@ -1108,7 +1127,7 @@ mod tests {
     fn files_go_after_widgets_and_fail_when_the_link_drops() {
         let path = std::env::temp_dir().join(format!("glassdeckd-upload-{}", std::process::id()));
         std::fs::write(&path, [7u8; 10]).unwrap();
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         assert!(uplink.put_file(FileTarget::Package("a.b.board".into()), &path).is_err());
         reconnect(&uplink);
         let first = uplink.put_file(FileTarget::Package("a.b.board".into()), &path).unwrap();
@@ -1128,7 +1147,7 @@ mod tests {
 
     #[test]
     fn resources_go_after_widget_data_latest_wins_and_come_back_after_a_reconnect() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         reconnect(&uplink);
         uplink.put_module_resource(2, "cover".into(), vec![1]);
         uplink.put_module_resource(2, "cover".into(), vec![2]);
@@ -1155,7 +1174,7 @@ mod tests {
 
     #[test]
     fn script_states_keep_their_latest_and_come_back_but_events_go_once() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         let state = |payload| Sent { message: 0, kind: ScriptKind::KeyboardState, payload };
         let event = |payload| Sent { message: 1, kind: ScriptKind::KeyboardEvent, payload };
         uplink.put_script_message(ScriptTarget::Widget(1), event(vec![9]));
@@ -1180,15 +1199,24 @@ mod tests {
     #[test]
     fn what_the_keyboard_scripts_send_goes_to_the_module_host() {
         let (heard, hear) = mpsc::channel();
-        let uplink = Uplink::new(|_| {}, || {}, move |from, sent| heard.send((from, sent)).unwrap(), |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, move |from, sent| heard.send((from, sent)).unwrap(), |_| {}, |_| {}, |_| {});
         uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::HostEvent, message: 4, payload: vec![7] });
         uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 5, payload: vec![] });
         assert_eq!(hear.try_iter().collect::<Vec<_>>(), vec![(ScriptTarget::Widget(2), Sent { message: 4, kind: ScriptKind::HostEvent, payload: vec![7] })]);
     }
 
     #[test]
+    fn what_the_keyboards_scripts_printed_is_handed_on() {
+        let (heard, logs) = mpsc::channel();
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, move |log| heard.send(log).unwrap());
+        let log = ScriptLog { from: "widget.a.b.c".into(), lines: Vec::new(), left_out: 2 };
+        uplink.answered(Message::ScriptLog(log.clone()));
+        assert_eq!(logs.try_recv(), Ok(log));
+    }
+
+    #[test]
     fn the_keyboard_hears_whats_blocked_before_anything_that_could_run_it() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         let text = String::new;
         let blocked = vec![BlockedPackage { package: "widget.a.b.c".into(), deck: text(), made_for: text(), crashed_on: text(), error: text() }];
         uplink.select_background("a.b".into(), RunsOn::Keyboard);
@@ -1204,7 +1232,7 @@ mod tests {
 
     #[test]
     fn an_idle_link_hears_its_session_end_and_sends_nothing_more_on_it() {
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {}));
         let (ended, (done, finished)) = (Arc::new(AtomicBool::new(false)), mpsc::channel());
         let waiting = (Arc::clone(&uplink), Arc::clone(&ended));
         let later = Instant::now() + Duration::from_secs(60);
@@ -1267,7 +1295,7 @@ mod tests {
     fn a_quiet_link_notices_a_keyboard_thats_ended_its_session_and_its_upload_fails() {
         let path = std::env::temp_dir().join(format!("glassdeckd-quiet-upload-{}", std::process::id()));
         std::fs::write(&path, [7u8; 10]).unwrap();
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {}));
         let (session, heard) = session(&uplink, 2);
         uplink.apply(Resend);
         let answer = uplink.put_file(FileTarget::Package("a.b.board".into()), &path).unwrap();
@@ -1281,7 +1309,7 @@ mod tests {
 
     #[test]
     fn a_busy_link_notices_too() {
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {}));
         let (session, _heard) = session(&uplink, 1);
         uplink.apply(Resend);
         let (busy, stop) = (Arc::clone(&uplink), Arc::new(AtomicBool::new(false)));
@@ -1300,7 +1328,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_is_never_probed_during_a_stream_except_to_start_it() {
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {}));
         let (mut session, heard) = session(&uplink, 0);
         uplink.apply(Resend);
         let info = StreamInfo { stream_id: 1, codec: glassdeck_proto::Codec::Hevc, mode: Mode::Paced, width: 1920, height: 1080, background: false };
@@ -1349,7 +1377,7 @@ mod tests {
 
     #[test]
     fn a_widgets_newest_value_replaces_its_unsent_one() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         uplink.apply(Resend);
         uplink.put_widget_data(3, vec![1]);
         uplink.put_widget_data(3, vec![2]);
@@ -1359,7 +1387,7 @@ mod tests {
 
     #[test]
     fn reconnecting_resends_where_the_background_is_drawn() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         uplink.select_background("a.b".into(), RunsOn::Host);
         uplink.apply(Resend);
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
@@ -1369,7 +1397,7 @@ mod tests {
     #[test]
     fn canvas_frames_go_to_whatever_draws_them() {
         let (heard, frames) = mpsc::channel();
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, move |frame| heard.send(frame).unwrap());
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, move |frame| heard.send(frame).unwrap(), |_| {});
         let frame = CanvasFrame { seconds: 2.0, delta: 0.5, index: 4, inputs: vec![] };
         uplink.answered(Message::CanvasFrame(frame.clone()));
         assert_eq!(frames.try_recv(), Ok(frame));
@@ -1377,7 +1405,7 @@ mod tests {
 
     #[test]
     fn a_stream_from_before_a_reconnect_is_refused_on_the_next_connection() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         uplink.apply(Resend);
         let info = StreamInfo { stream_id: 1, codec: glassdeck_proto::Codec::Hevc, mode: Mode::Live { clock_offset_us: 0 }, width: 960, height: 540, background: true };
         let mut before = StreamSession::default();
@@ -1393,7 +1421,7 @@ mod tests {
 
     #[test]
     fn reconnecting_resends_every_widget_and_the_selection() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         uplink.select_background("a.b".into(), RunsOn::Keyboard);
         uplink.put_widget_data(1, vec![9]);
         uplink.apply(Resend);

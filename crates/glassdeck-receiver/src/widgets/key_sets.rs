@@ -40,12 +40,13 @@ impl KeySets {
                     Ok(installed) => {
                         let started = match outside.blocked_error(&installed.package) {
                             Some(error) => KeySet::blocked(installed, &error),
-                            None => KeySet::start(installed, None),
+                            None => KeySet::start(installed, Some(outside.script_log(set).printer())),
                         };
                         self.running.insert(set.clone(), started);
                     }
                     Err(e) => {
                         eprintln!("error: key set {set}: {e:#}");
+                        outside.script_log(set).error(format!("{e:#}"));
                         continue;
                     }
                 }

@@ -89,6 +89,10 @@ impl PackageScript for Instance {
         self.run.crash()
     }
 
+    fn take_stop(&mut self) -> Option<String> {
+        self.run.take_stop()
+    }
+
     /// It shows why, like one that crashed itself.
     fn block(&mut self, error: &str) {
         self.run.block(error);

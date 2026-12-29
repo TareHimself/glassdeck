@@ -3,6 +3,7 @@
 use anyhow::Result;
 use glassdeck_gpu::gpu::{BufferFormat, Gpu};
 use glassdeck_gpu::live::{Buffers, GpuDriver, LiveCanvas};
+use glassdeck_gpu::state::ScriptSetup;
 use glassdeck_draw::render_size;
 use glassdeck_package::{Board, CanvasFiles};
 use glow::HasContext;
@@ -39,5 +40,5 @@ impl Reader {
 pub fn open(gpu: &Gpu, package: &Board, turned: bool, driver: GpuDriver) -> Result<LiveCanvas> {
     let size = render_size(CanvasFiles::read(package)?.canvas.scale);
     let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
-    LiveCanvas::new(gpu, package, Buffers::Linear(targets), size, turned, driver, glassdeck_layout::Variant::Ansi)
+    LiveCanvas::new(gpu, package, Buffers::Linear(targets), size, turned, driver, ScriptSetup { layout: glassdeck_layout::Variant::Ansi, print: None })
 }

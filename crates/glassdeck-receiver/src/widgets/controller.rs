@@ -88,14 +88,17 @@ impl Controllers {
                 Ok(installed) => {
                     let mut running = match outside.blocked_error(&installed.package) {
                         Some(error) => Controller::blocked(installed, &error),
-                        None => Controller::start(installed, self.wanted.names.clone(), None),
+                        None => Controller::start(installed, self.wanted.names.clone(), Some(outside.script_log(package).printer())),
                     };
                     for (&message, payload) in &self.states {
                         running.deliver_message(message, payload);
                     }
                     self.running = Some(running);
                 }
-                Err(e) => eprintln!("error: controller {package}: {e:#}"),
+                Err(e) => {
+                    eprintln!("error: controller {package}: {e:#}");
+                    outside.script_log(package).error(format!("{e:#}"));
+                }
             }
         }
         let on = self.running.as_mut().and_then(Controller::take_on).unwrap_or_default();

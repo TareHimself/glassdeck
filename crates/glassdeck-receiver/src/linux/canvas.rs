@@ -10,6 +10,7 @@ use glassdeck_layout::Variant;
 use super::compositor::Registrar;
 use super::renderer::{KeySink, RENDERER_SOCKET_FD, RendererProcess, Shows, display};
 use crate::mailbox::Mailbox;
+use crate::script_log::PackageLog;
 use crate::upstream::Upstream;
 
 const RENDERER: &str = "glassdeck-gpu";
@@ -21,11 +22,12 @@ impl BuiltInCanvas {
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let job = Job::Canvas { board: None, layout: layout.into(), display: display(&registrar) };
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), log, stopped).map(Self)
     }
 
     pub fn stop(self) {
@@ -42,12 +44,13 @@ impl CanvasBackground {
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: canvas", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let job = Job::Canvas { board: Some(background.to_owned()), layout: layout.into(), display: display(&registrar) };
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), log, stopped).map(Self)
     }
 
     /// Where keys go for the canvas's script, while it runs.
@@ -79,12 +82,13 @@ impl HostCanvasScript {
         registrar: Registrar,
         upstream: Arc<Upstream>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Background {}: canvas, drawn on the host", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let job = Job::ScriptForHost { board: background.to_owned(), layout: layout.into(), compositor_fd: RENDERER_SOCKET_FD };
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::ToHost(upstream), stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::ToHost(upstream), log, stopped).map(Self)
     }
 
     pub fn key_sink(&self) -> KeySink {
@@ -117,12 +121,13 @@ impl ImageBackground {
         background: &Path,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: image", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let job = Job::Image { board: background.to_owned(), display: display(&registrar) };
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), log, stopped).map(Self)
     }
 
     pub fn stop(self) {

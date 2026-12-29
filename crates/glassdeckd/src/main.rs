@@ -10,10 +10,12 @@ mod config;
 mod error;
 mod feeds;
 mod host_canvas;
+mod known_secrets;
 mod link;
 mod module_host;
 mod restarts;
 mod runner;
+mod script_log;
 mod streams;
 mod system;
 mod theme;
@@ -30,6 +32,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use blocked::BlockedPackages;
+use script_log::ScriptLog;
 use glassdeck_package::Blocked;
 use active::ActivePackages;
 use api::Api;
@@ -156,7 +159,7 @@ fn new_uplink(
     module_host: mpsc::Sender<HostCommand>,
     canvas_frames: Arc<CanvasFrames>,
 ) -> Uplink {
-    let (heard, blocked) = (module_host.clone(), module_host.clone());
+    let (heard, blocked, logged) = (module_host.clone(), module_host.clone(), module_host.clone());
     Uplink::new(
         move |connection| {
             if connection == KeyboardLink::Connected {
@@ -175,6 +178,9 @@ fn new_uplink(
             let _ = blocked.send(HostCommand::Blocked(packages));
         },
         move |frame| canvas_frames.deliver(frame),
+        move |log| {
+            let _ = logged.send(HostCommand::ScriptLog(log));
+        },
     )
 }
 
@@ -245,6 +251,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let held = ActivePackages::open(paths.active.clone())?;
     let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held, &theme::load_layers(&paths.key_layers)?);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
+    let script_log = Arc::new(ScriptLog::default());
     module_host::start(
         module_host::Parts {
             packages: paths.active.clone(),
@@ -252,6 +259,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
             theme: running,
             uplink: Arc::clone(&uplink),
             blocked: Arc::clone(&blocked),
+            script_log: Arc::clone(&script_log),
             media: glassdeck_host::Media::watched(),
         },
         module_host.clone(),
@@ -271,6 +279,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         theme: Mutex::new(current),
         module_host,
         blocked,
+        script_log,
         events: published,
         feeds,
         whep: Arc::default(),

@@ -31,6 +31,14 @@ struct Stopped {
     error: String,
     /// The package is broken, rather than a call took too long.
     crashed: bool,
+    /// `take_stop` gave the error already
+    told: bool,
+}
+
+impl Stopped {
+    fn blocked(error: &str) -> Self {
+        Self { error: error.to_owned(), crashed: true, told: false }
+    }
 }
 
 impl<T> ScriptRun<T> {
@@ -46,12 +54,12 @@ impl<T> ScriptRun<T> {
     /// One that isn't run, because its package is blocked.
     pub(crate) fn blocked(label: String, error: &str) -> Self {
         println!("{label}: not run, because it crashed before: {error}");
-        Self { label, state: State::Stopped(Stopped { error: error.to_owned(), crashed: true }) }
+        Self { label, state: State::Stopped(Stopped::blocked(error)) }
     }
 
     /// Stops it, because its package is blocked now.
     pub fn block(&mut self, error: &str) {
-        self.state = State::Stopped(Stopped { error: error.to_owned(), crashed: true });
+        self.state = State::Stopped(Stopped::blocked(error));
     }
 
     /// What `act` gives, or nothing if the script has stopped, before or in `act`.
@@ -88,10 +96,16 @@ impl<T> ScriptRun<T> {
         }
     }
 
+    /// The error that stopped the script, only the first time it's asked for.
+    pub fn take_stop(&mut self) -> Option<String> {
+        let State::Stopped(stopped) = &mut self.state else { return None };
+        (!std::mem::replace(&mut stopped.told, true)).then(|| stopped.error.clone())
+    }
+
     /// The error, if the package is broken. It isn't one for a call that took too long.
     pub fn crash(&self) -> Option<&str> {
         match &self.state {
-            State::Stopped(Stopped { error, crashed: true }) => Some(error),
+            State::Stopped(Stopped { error, crashed: true, .. }) => Some(error),
             State::Stopped(Stopped { crashed: false, .. }) | State::Running(_) => None,
         }
     }
@@ -99,7 +113,7 @@ impl<T> ScriptRun<T> {
 
 fn stopped(label: &str, error: &anyhow::Error) -> Stopped {
     eprintln!("error: {label}: {error:#}");
-    Stopped { error: format!("{error:#}"), crashed: is_crash(error) }
+    Stopped { error: format!("{error:#}"), crashed: is_crash(error), told: false }
 }
 
 /// A package's script, whatever the package is.
@@ -107,6 +121,8 @@ pub trait PackageScript {
     fn installed(&self) -> &Installed;
     fn error(&self) -> Option<&str>;
     fn crash(&self) -> Option<&str>;
+    /// The error that stopped it, only the first time it's asked for
+    fn take_stop(&mut self) -> Option<String>;
     fn block(&mut self, error: &str);
 }
 

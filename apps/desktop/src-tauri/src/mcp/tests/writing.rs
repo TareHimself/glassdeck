@@ -464,6 +464,10 @@ impl<F: Fn() + Send + Sync> RunningApp for ChangedInBetween<F> {
     fn applied(&self) -> anyhow::Result<AppliedSetup> {
         unreachable!("an import doesn't ask what the keyboard shows")
     }
+
+    fn script_log(&self) -> anyhow::Result<glassdeck_api::ScriptLog> {
+        unreachable!("an import doesn't read the log")
+    }
 }
 
 #[test]

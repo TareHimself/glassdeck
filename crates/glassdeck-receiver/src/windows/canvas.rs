@@ -22,6 +22,7 @@ use super::Registrar;
 use super::decode::Picture;
 
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
+use crate::script_log::PackageLog;
 use crate::upstream::{FrameSent, Upstream};
 
 /// The built-in gradient, shown whenever nothing else owns the screen.
@@ -32,9 +33,10 @@ impl BuiltInCanvas {
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        PreviewCanvas::start("built-in canvas", glassdeck_gpu::built_in()?, mailbox, layout, stopped).map(Self)
+        PreviewCanvas::start("built-in canvas", glassdeck_gpu::built_in()?, mailbox, layout, log, stopped).map(Self)
     }
 
     pub fn stop(self) {
@@ -51,11 +53,12 @@ impl CanvasBackground {
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: canvas, drawn on this PC", background.display());
         let files = CanvasFiles::read(&Board::open(background)?)?;
-        PreviewCanvas::start("canvas background", files, mailbox, layout, stopped).map(Self)
+        PreviewCanvas::start("canvas background", files, mailbox, layout, log, stopped).map(Self)
     }
 
     pub fn key_sink(&self) -> KeySink {
@@ -112,6 +115,7 @@ impl HostCanvasScript {
         _registrar: Registrar,
         upstream: Arc<Upstream>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Background {}: canvas, drawn on the host", background.display());
@@ -120,7 +124,7 @@ impl HostCanvasScript {
         let asked = Arc::clone(&stop);
         let (inbox, arriving) = mpsc::channel();
         let thread = thread::Builder::new().name("host canvas script".into()).spawn(move || {
-            let error = match run_for_host(files, layout, &upstream, &asked, &arriving) {
+            let error = match run_for_host(files, layout, &log, &upstream, &asked, &arriving) {
                 Ok(()) => return,
                 Err(e) => e,
             };
@@ -161,9 +165,9 @@ impl HostCanvasScript {
 }
 
 /// Runs the script at the canvas's frame rate, as glassdeck-gpu --host-draws does on the keyboard.
-fn run_for_host(files: CanvasFiles, layout: Variant, upstream: &Upstream, stop: &AtomicBool, inbox: &Receiver<ToScript>) -> Result<()> {
+fn run_for_host(files: CanvasFiles, layout: Variant, log: &PackageLog, upstream: &Upstream, stop: &AtomicBool, inbox: &Receiver<ToScript>) -> Result<()> {
     let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
-    let mut state = CanvasState::new(&files, None, layout)?;
+    let mut state = CanvasState::new(&files, Some(log.printer()), layout)?;
     let started = Instant::now();
     let mut due = started;
     let mut everything = false;
@@ -206,13 +210,14 @@ impl PreviewCanvas {
         files: CanvasFiles,
         mailbox: Arc<Mailbox>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let asked = Arc::clone(&stop);
         let (inbox, arriving) = mpsc::channel();
         let thread = thread::Builder::new().name(label.into()).spawn(move || {
-            let error = match run(label, files, layout, &mailbox, &asked, &arriving) {
+            let error = match run(label, files, layout, &log, &mailbox, &asked, &arriving) {
                 Ok(()) => return,
                 Err(e) => e,
             };
@@ -236,11 +241,11 @@ impl PreviewCanvas {
 }
 
 /// Draws at the canvas's frame rate until asked to stop; frames where nothing changed aren't sent.
-fn run(label: &str, files: CanvasFiles, layout: Variant, mailbox: &Mailbox, stop: &AtomicBool, inbox: &Receiver<ToCanvas>) -> Result<()> {
+fn run(label: &str, files: CanvasFiles, layout: Variant, log: &PackageLog, mailbox: &Mailbox, stop: &AtomicBool, inbox: &Receiver<ToCanvas>) -> Result<()> {
     let size = render_size(files.canvas.scale);
     let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
     let offscreen = Offscreen::new(size)?;
-    let mut canvas = CanvasProgram::new(&offscreen.gl, files, None, layout)?;
+    let mut canvas = CanvasProgram::new(&offscreen.gl, files, Some(log.printer()), layout)?;
     println!("Preview {label}: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
     let started = Instant::now();
     let mut due = started;
@@ -273,6 +278,7 @@ impl ImageBackground {
         background: &Path,
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
+        _log: PackageLog,
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: image", background.display());

@@ -48,6 +48,11 @@ pub mod secrets {
             unsupported()
         }
 
+        /// None could be written, so there are none.
+        fn paths(&self, _package: &str) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+
         fn delete_package(&self, _package: &str) -> Result<()> {
             unsupported()
         }

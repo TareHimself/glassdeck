@@ -15,7 +15,7 @@ use glassdeck_widget::Drawn;
 
 use crate::key_effects::{KeyEffect, Lifetime, Presses, draw_presses, drawing_area, press_values, shader_lifetime};
 use crate::murrine_effect::MurrineEffect;
-use crate::state::CanvasState;
+use crate::state::{CanvasState, ScriptSetup};
 use crate::widgets::murrine_display::MurrineDisplay;
 use crate::widgets::rect::Rect;
 use crate::widgets::screen::Screen;
@@ -27,18 +27,18 @@ pub const FENCE_WAIT: Duration = Duration::from_secs(1);
 #[expect(clippy::large_enum_variant, reason = "only one is in use at a time")]
 pub enum LayerEffect {
     Shapes { effect: KeyEffect, scale: f32 },
-    Shader { files: EffectShaderFiles, scale: f32, layout: glassdeck_layout::Variant },
+    Shader { files: EffectShaderFiles, scale: f32, script: ScriptSetup },
 }
 
 impl LayerEffect {
     /// `font`: what a script effect draws text with, read only for one.
-    pub fn open(board: &Path, layout: glassdeck_layout::Variant, scale: f32, font: impl FnOnce() -> Result<&'static Font>) -> Result<Self> {
+    pub fn open(board: &Path, script: ScriptSetup, scale: f32, font: impl FnOnce() -> Result<&'static Font>) -> Result<Self> {
         let package = Board::open(board)?;
         if package.manifest().effect().map(|details| details.program) == Some(EffectProgram::Shader) {
-            return Ok(Self::Shader { files: EffectShaderFiles::read(&package)?, scale, layout });
+            return Ok(Self::Shader { files: EffectShaderFiles::read(&package)?, scale, script });
         }
         drop(package);
-        Ok(Self::Shapes { effect: KeyEffect::scripted(board, layout, None, font()?)?, scale })
+        Ok(Self::Shapes { effect: KeyEffect::scripted(board, script.layout, script.print, font()?)?, scale })
     }
 
     /// The ring, drawn when the theme has no key effect.
@@ -68,11 +68,11 @@ impl Painter {
     pub fn open<const N: usize>(effect: LayerEffect, buffers: [(BorrowedFd, BufferLayout); N], size: (u32, u32)) -> Result<Self> {
         Ok(match effect {
             LayerEffect::Shapes { effect, scale } => Self::Shapes { effect, scale, murrine: Some(MurrineDisplay::open(buffers, Rect::of_size(size))?) },
-            LayerEffect::Shader { files, scale, layout } => Self::Shader {
+            LayerEffect::Shader { files, scale, script } => Self::Shader {
                 area: files.details.area,
                 linger: files.details.linger,
                 scale,
-                state: CanvasState::for_effect(&files, None, layout)?,
+                state: CanvasState::for_effect(&files, script.print, script.layout)?,
                 started: Instant::now(),
                 clock: Clock { seconds: 0.0, delta: 0.0, index: 0 },
                 murrine: Some(MurrineEffect::open(&files, buffers, Rect::of_size(size))?),

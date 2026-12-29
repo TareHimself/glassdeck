@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_layout::Variant;
 use glassdeck_package::{Board, Content};
-use glassdeck_proto::ScriptKind;
+use glassdeck_proto::{BUILT_IN_BACKGROUND, ScriptKind};
 
 use crate::blocked::BlockedPackages;
 use crate::handover::{self, Fed, Handover};
@@ -23,6 +23,7 @@ use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailbox, Mailboxes};
 use crate::platform::{BuiltInCanvas, HostCanvasScript, Registrar};
 use crate::screen::{BackgroundName, Effect, Event, RunsOn, Screen, Selection, step};
+use crate::script_log::{PackageLog, ScriptLog};
 use crate::unfinished_start::Start;
 use crate::local::BackgroundKeys;
 use crate::upstream::Upstream;
@@ -118,6 +119,7 @@ pub struct Parts {
     pub layout: Variant,
     pub background_keys: Arc<BackgroundKeys>,
     pub upstream: Arc<Upstream>,
+    pub script_log: Arc<ScriptLog>,
 }
 
 pub struct Director {
@@ -367,6 +369,7 @@ impl Director {
     fn script_stopped(&mut self, run: u64, error: anyhow::Error) -> Result<()> {
         let Some(HostScript { name, script, board, .. }) = self.script.take_if(|script| script.run == run) else { return Ok(()) };
         eprintln!("error: the script of {name} stopped: {error:#}");
+        self.log_of(&name).error(format!("{error:#}"));
         if let (Some(ScriptCrashed(crash)), Some(package)) = (error.downcast_ref(), board.unpromised()) {
             self.parts.blocked.crashed(&package, crash);
         }
@@ -382,6 +385,7 @@ impl Director {
         let stopped = match &playing.source {
             Source::Background { name, board, .. } => {
                 eprintln!("error: the local background stopped: {error:#}");
+                self.log_of(name).error(format!("{error:#}"));
                 if let (Some(ScriptCrashed(crash)), Some(package)) = (error.downcast_ref(), board.unpromised()) {
                     self.parts.blocked.crashed(&package, crash);
                 }
@@ -408,6 +412,10 @@ impl Director {
         }
     }
 
+    fn log_of(&self, background: &BackgroundName) -> PackageLog {
+        self.parts.script_log.of_board(background.as_str(), Some(&self.parts.packages.join(background.file_name())))
+    }
+
     /// What a background, canvas or script runs if it stops by itself.
     fn report_for(&self, what: Stopper) -> impl FnOnce(anyhow::Error) + Send + 'static {
         let stopped = self.stopped.clone();
@@ -417,6 +425,11 @@ impl Director {
 
     /// Starts `name` to take over the screen. If it's already on screen, that's kept, unless it has to restart.
     fn start_background(&mut self, name: &BackgroundName, restart: Restart) -> Result<()> {
+        let started = self.take_over_with(name, restart);
+        started.inspect_err(|e| self.log_of(name).error(format!("{e:#}")))
+    }
+
+    fn take_over_with(&mut self, name: &BackgroundName, restart: Restart) -> Result<()> {
         if restart == Restart::IfNotRunning {
             if self.playing.incoming().is_some_and(|incoming| incoming.is_background(name)) {
                 return Ok(());
@@ -437,7 +450,7 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(Stopper::Feed(feed));
         self.parts.mailboxes.expect(feed);
-        let background = LocalBackground::start(&path, Arc::clone(&board), self.parts.registrar.clone(), mailbox, self.parts.layout, report)?;
+        let background = LocalBackground::start(&path, Arc::clone(&board), self.parts.registrar.clone(), mailbox, self.parts.layout, self.log_of(name), report)?;
         self.parts.background_keys.follow(background.key_sink());
         if let Some(payload) = &self.background_data
             && let Err(e) = background.deliver(payload)
@@ -472,7 +485,7 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(Stopper::Feed(feed));
         self.parts.mailboxes.expect(feed);
-        match BuiltInCanvas::start(self.parts.registrar.clone(), mailbox, self.parts.layout, report) {
+        match BuiltInCanvas::start(self.parts.registrar.clone(), mailbox, self.parts.layout, self.parts.script_log.of(BUILT_IN_BACKGROUND), report) {
             Ok(canvas) => {
                 self.follow(handover::Event::Expect(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }));
             }
@@ -486,6 +499,11 @@ impl Director {
 
     /// Runs the script of `name`, a canvas the host draws, in place of any other.
     fn start_script(&mut self, name: &BackgroundName) -> Result<()> {
+        let started = self.replace_script(name);
+        started.inspect_err(|e| self.log_of(name).error(format!("{e:#}")))
+    }
+
+    fn replace_script(&mut self, name: &BackgroundName) -> Result<()> {
         self.stop_script();
         let path = self.parts.packages.join(name.file_name());
         let board = Board::open(&path)?;
@@ -496,7 +514,8 @@ impl Director {
         self.script_runs += 1;
         let run = self.script_runs;
         let report = self.report_for(Stopper::Script(run));
-        let script = HostCanvasScript::start(&path, self.parts.registrar.clone(), Arc::clone(&self.parts.upstream), self.parts.layout, report)?;
+        let log = self.log_of(name);
+        let script = HostCanvasScript::start(&path, self.parts.registrar.clone(), Arc::clone(&self.parts.upstream), self.parts.layout, log, report)?;
         self.parts.background_keys.follow(script.key_sink());
         if let Some(payload) = &self.background_data
             && let Err(e) = script.deliver(payload)

@@ -31,6 +31,7 @@ use glassdeck_proto::ScriptTarget;
 use crate::blocked::BlockedPackages;
 use crate::key_caps::{ControllerWanted, KeyCaps, ShownScripts};
 use crate::scanner_out::ScannerOut;
+use crate::script_log::ScriptLog;
 use crate::unfinished_start::Start;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
@@ -222,6 +223,7 @@ pub struct Config {
     pub caps: Arc<Mutex<KeyCaps>>,
     /// Where key sets' keys send keys to the PC
     pub scanner: Arc<ScannerOut>,
+    pub script_log: Arc<ScriptLog>,
 }
 
 /// What the scripts' thread needs to run them.
@@ -241,7 +243,7 @@ pub fn start(config: Config, inputs: Receiver<Input>, changes: Arc<Changes>, ups
 
 /// What the scripts need, the layout they start with, and the rest of the receiver as they reach it.
 fn split(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> (Scripts, Vec<PlacedWidget>, ReceiverSide) {
-    let Config { packages, state, start, font, drawing, blocked, caps, scanner } = config;
+    let Config { packages, state, start, font, drawing, blocked, caps, scanner, script_log } = config;
     let layout = match start {
         Start::Remembered => read_layout(&state).unwrap_or_else(|e| {
             eprintln!("error: forgetting the saved widget layout: {e:#}");
@@ -249,7 +251,7 @@ fn split(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> (Scr
         }),
         Start::Bare => Vec::new(),
     };
-    (Scripts { packages, font, drawing }, layout, ReceiverSide { changes, upstream, blocked, caps, scanner, state })
+    (Scripts { packages, font, drawing }, layout, ReceiverSide { changes, upstream, blocked, caps, scanner, script_log, state })
 }
 
 struct Host {
@@ -324,6 +326,7 @@ impl Host {
                 self.draw_due = false;
             }
             self.block_crashed();
+            self.log_stops();
             self.send_messages();
         }
     }
@@ -345,6 +348,14 @@ impl Host {
         }
     }
 
+    fn log_stops(&mut self) {
+        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.controllers) {
+            if let Some(error) = script.take_stop() {
+                self.outside.script_log(script.installed().package.id().as_str()).error(error);
+            }
+        }
+    }
+
     /// Stops every script whose package is blocked, such as another copy of a widget that crashed.
     fn stop_blocked(&mut self) {
         for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.controllers) {
@@ -359,7 +370,10 @@ impl Host {
     fn start_instance(&self, instance: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>) -> Instance {
         match self.outside.blocked_error(&installed.package) {
             Some(error) => Instance::blocked(instance, widget, installed, &error),
-            None => Instance::start(instance, widget, installed, saved, None),
+            None => {
+                let print = self.outside.script_log(installed.package.id().as_str()).printer();
+                Instance::start(instance, widget, installed, saved, Some(print))
+            }
         }
     }
 
@@ -674,6 +688,7 @@ mod tests {
             blocked: Arc::clone(&blocked),
             caps: Arc::new(Mutex::new(caps)),
             scanner,
+            script_log: Arc::default(),
         };
         let (scripts, layout, outside) = split(config, changes, Arc::default());
         (blocked, Host::new(scripts, layout, Box::new(outside)))
@@ -728,6 +743,23 @@ mod tests {
         restarted.seen = None;
         restarted.rescan();
         assert_eq!(errors(&restarted), [false, false], "it was edited, so it's tried again");
+    }
+
+    #[test]
+    fn what_a_widget_prints_and_why_it_stops_goes_in_the_log_once() {
+        let script = "print('ready', 3)\nscript.on_draw(function(ui) end)\nscript.every(1, function() error('gone') end)";
+        let Keyboard { host, .. } = &mut keyboard("log", "0.3.0", script);
+        let stopped = host.instances.pop().expect("a second copy");
+        drop(stopped);
+        host.log_stops();
+        host.instances[0].tick(Instant::now() + Duration::from_secs(5), None);
+        host.log_stops();
+        host.log_stops();
+        let lines = host.outside.script_log("widget.local.user.old").waiting_lines();
+        let printed = "widget.local.user.old Print ready\t3";
+        assert_eq!(lines[..2], [printed, printed]);
+        assert!(lines[2].contains("Error") && lines[2].contains("keyboard.luau\"]:3: gone"), "{lines:?}");
+        assert_eq!(lines.len(), 3, "{lines:?}");
     }
 
     #[test]
