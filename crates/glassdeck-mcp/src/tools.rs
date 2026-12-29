@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::PictureRequest;
+
 /// One tool with its arguments.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tool", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Call {
     List {},
@@ -29,6 +31,7 @@ pub enum Call {
         #[serde(default)]
         replace: BTreeMap<String, String>,
     },
+    Picture(PictureRequest),
 }
 
 impl Call {
@@ -61,6 +64,8 @@ pub struct Tool {
     /// A JSON schema for the arguments
     pub arguments: Value,
     pub writes: Writes,
+    /// Whether it runs scripts that may reach the internet
+    pub internet: bool,
 }
 
 /// What a tool does to files, in a project folder or the library.
@@ -80,12 +85,14 @@ pub fn tools() -> Vec<Tool> {
                           One that can't be read says why.",
             arguments: arguments(&json!({}), &[]),
             writes: Writes::Nothing,
+            internet: false,
         },
         Tool {
             name: "read",
             description: "Read a package or layer from the user's Glassdeck library: its text files, and the name and size of the others.",
             arguments: arguments(&json!({ "id": { "type": "string", "description": "An id from `list`, such as widget.local.user.clock, or a layer's, such as music" } }), &["id"]),
             writes: Writes::Nothing,
+            internet: false,
         },
         Tool {
             name: "api_types",
@@ -93,6 +100,7 @@ pub fn tools() -> Vec<Tool> {
                           For a layer, the file format instead. Read this before writing one.",
             arguments: arguments(&json!({ "kind": { "type": "string", "enum": ApiKind::ALL } }), &["kind"]),
             writes: Writes::Nothing,
+            internet: false,
         },
         Tool {
             name: "check",
@@ -103,6 +111,7 @@ pub fn tools() -> Vec<Tool> {
                 &["target"],
             ),
             writes: Writes::Nothing,
+            internet: false,
         },
         Tool {
             name: "make",
@@ -118,6 +127,7 @@ pub fn tools() -> Vec<Tool> {
                 &["folder", "kind", "title"],
             ),
             writes: Writes::Adds,
+            internet: false,
         },
         Tool {
             name: "copy",
@@ -128,6 +138,7 @@ pub fn tools() -> Vec<Tool> {
                 &["folder", "ids"],
             ),
             writes: Writes::Adds,
+            internet: false,
         },
         Tool {
             name: "import",
@@ -146,8 +157,57 @@ pub fn tools() -> Vec<Tool> {
                 &["folder"],
             ),
             writes: Writes::Replaces,
+            internet: false,
         },
+        picture(),
     ]
+}
+
+fn picture() -> Tool {
+    Tool {
+        name: "picture",
+        description: "See what a widget, background, key effect or key set looks like on the keyboard: runs it for a moment and gives a picture, with what its scripts printed and \
+                      any error that stopped one. Works on a package in a project folder before it's imported. Nothing is playing, it gets no secrets, and its scripts may use the internet.",
+        arguments: arguments(
+            &json!({
+                "target": { "type": "string", "description": "A library id, such as widget.local.user.clock, or the full path of one package's folder" },
+                "width": { "type": "integer", "description": "Only for a widget: a size it allows, in keyboard pixels. Left out, its own" },
+                "height": { "type": "integer", "description": "As width" },
+                "options": options_argument(),
+                "keys": keys_argument("For a key set, a key's id in that set, such as play. Left out, a key effect gets J held"),
+                "seconds": seconds_argument()
+            }),
+            &["target"],
+        ),
+        writes: Writes::Nothing,
+        internet: true,
+    }
+}
+
+fn options_argument() -> Value {
+    json!({ "type": "object", "description": "Option values by name, as in the package's config.luau, such as {\"color\": \"#ff0000ff\"}. The rest have their defaults" })
+}
+
+fn seconds_argument() -> Value {
+    json!({ "type": "number", "minimum": 0, "maximum": 10, "description": "How long it runs, in real time, before the picture is taken. Left out, 0.2" })
+}
+
+fn keys_argument(more: &str) -> Value {
+    let time = |description: &str| json!({ "type": "number", "minimum": 0, "description": description });
+    json!({
+        "type": "array",
+        "description": "Keys pressed while it runs",
+        "items": {
+            "type": "object",
+            "properties": {
+                "key": { "type": "string", "description": format!("A code such as KC_F7, a position such as key:84, or Fn. {more}") },
+                "down_at": time("In seconds from the start. Left out, 0"),
+                "up_at": time("Left out, it's still held")
+            },
+            "required": ["key"],
+            "additionalProperties": false
+        }
+    })
 }
 
 fn folder_argument() -> Value {
@@ -177,8 +237,12 @@ mod tests {
         match (schema["type"].as_str().unwrap(), &schema["enum"]) {
             ("string", Value::Null) => json!("anything"),
             ("string", values) => values[0].clone(),
-            ("array", _) => json!(["anything"]),
-            ("object", _) => json!({ "anything": "anything" }),
+            ("integer" | "number", _) => json!(1),
+            ("array", _) => json!([example_of(&schema["items"])]),
+            ("object", _) => match schema["properties"].as_object() {
+                Some(properties) => properties.iter().map(|(name, schema)| (name.clone(), example_of(schema))).collect::<serde_json::Map<_, _>>().into(),
+                None => json!({ "anything": "anything" }),
+            },
             (other, _) => panic!("no example of {other}"),
         }
     }

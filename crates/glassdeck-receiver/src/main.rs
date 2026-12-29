@@ -77,6 +77,7 @@ use glassdeck_layout::{Layout, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
+use glassdeck_widget::caps::Labels;
 use key_caps::KeyCaps;
 use scanner_out::ScannerOut;
 use key_effect::KeyEffectSlot;
@@ -84,7 +85,6 @@ use local::BackgroundKeys;
 use key_presses::ReportStats;
 use indicator::UploadProgress;
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Timing};
-use overlay::Labels;
 use platform::{Compositor, Decoder};
 use playout::{PlayoutClock, steady_micros, wait_until};
 use put::{Folders, QUEUED_PIECES};
@@ -350,7 +350,7 @@ impl KeyFollower {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub(crate) use glassdeck_widget::built_in_font;
 pub(crate) use glassdeck_widget::load_font;
 

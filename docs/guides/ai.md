@@ -4,7 +4,7 @@ sidebar:
   order: 7
 ---
 
-An AI program that speaks MCP, like Claude Code, can make packages and key layers for you, check them for mistakes, and put them in your library. Nothing reaches your keyboard until you press Apply in Glassdeck.
+An AI program that speaks MCP, like Claude Code, can make packages and key layers for you, check them for mistakes, see what they look like, and put them in your library. Nothing reaches your keyboard until you press Apply in Glassdeck.
 
 ## Adding it
 
@@ -26,15 +26,24 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | `read` | The files of one package or layer |
 | `api_types` | The script types for one kind of package, or the layer format, and a small example |
 | `check` | The mistakes in a package or layer, with their file and line |
+| `picture` | What a widget, background, key effect or key set looks like, with what its scripts printed |
 | `make` | A new package or layer in its project folder, the same one the app's New button starts you with |
 | `copy` | A copy of packages and layers from your library in its project folder, pictures and all |
 | `import` | Everything in its project folder put into your library, or the reason it wasn't |
 
-The first four only read. `make` and `copy` add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
+The first five only read. `make` and `copy` add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
 
 `check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it and their key layers in `layers/`. A layer can use key sets from that folder and from your library.
 
 A layer's keys are checked against the keyboard's default keymap, so a key you've remapped yourself gives a warning.
+
+## Seeing what it made
+
+`picture` runs a package for a moment, with no window, and gives the AI a picture of it. That also works for a package in its project folder, before it's imported. The AI can choose the option values, a widget's size, which keys are held and for how long it runs, up to 10 seconds. A picture takes a few seconds to draw, and your AI program counts it as part of your usage.
+
+The scripts run for real, so a weather widget shows the real weather. A script the AI just wrote can reach the internet too, and some AI programs ask you first. Scripts in a picture never get your secrets, nothing is playing, and they can't press keys on your PC or change its volume.
+
+If a script stops with an error, the picture shows what the keyboard would show, and the AI gets the error with it.
 
 ## Your changes are safe
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use glassdeck_mcp::{CALL_PATH, Call, ConnectionFile, FORMAT, Refusal, Writes, tools};
+use glassdeck_mcp::{CALL_PATH, Call, ConnectionFile, FORMAT, Picture, Refusal, Writes, tools};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
@@ -18,8 +18,8 @@ const NOT_OPEN: &str = "Glassdeck isn't open. Ask the user to open Glassdeck, th
 /// Checking a large folder of shaders takes a while; past this, the app is stuck.
 const LONGEST_CALL: Duration = Duration::from_secs(5 * 60);
 const INSTRUCTIONS: &str = "Glassdeck draws widgets, key effects, backgrounds and key layers on the user's keyboard. These tools read the user's library, explain the script API, \
-                            check packages and put them in the library. To write a package, get `api_types` for its kind, `make` one in a project folder outside AppData, or `copy` one the user has, \
-                            edit the files there, then `check` and `import` that folder. The keyboard only changes once the user presses Apply in Glassdeck.";
+                            check packages, show what they look like and put them in the library. To write a package, get `api_types` for its kind, `make` one in a project folder outside AppData, or `copy` one the user has, \
+                            edit the files there, then `check` that folder, look at a `picture` of each package, and `import` it. The keyboard only changes once the user presses Apply in Glassdeck.";
 
 /// Serves the AI program that started this, until it closes stdin.
 pub fn run(connection_file: PathBuf) -> Result<()> {
@@ -55,9 +55,9 @@ impl ServerHandler for Client {
     async fn call_tool(&self, request: CallToolRequestParams, _: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         let call = Call::parse(&request.name, Value::Object(request.arguments.unwrap_or_default())).map_err(|e| ErrorData::invalid_params(e, None))?;
         let file = Arc::clone(&self.connection_file);
-        let answer = tokio::task::spawn_blocking(move || send(&file, &call)).await.unwrap_or_else(|e| Err(anyhow!("the call failed: {e}")));
+        let answer = tokio::task::spawn_blocking(move || send(&file, &call).and_then(|answer| content(&call, answer))).await.unwrap_or_else(|e| Err(anyhow!("the call failed: {e}")));
         let result = match answer {
-            Ok(answer) => CallToolResult::success(vec![ContentBlock::text(answer.to_string())]),
+            Ok(answer) => CallToolResult::success(answer),
             Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e:#}"))]),
         };
         Ok(result.into())
@@ -66,8 +66,17 @@ impl ServerHandler for Client {
 
 fn described(tool: glassdeck_mcp::Tool) -> Tool {
     let Value::Object(arguments) = tool.arguments else { unreachable!("a tool's arguments are an object schema") };
-    let annotations = ToolAnnotations::new().read_only(tool.writes == Writes::Nothing).destructive(tool.writes == Writes::Replaces).open_world(false);
+    let annotations = ToolAnnotations::new().read_only(tool.writes == Writes::Nothing).destructive(tool.writes == Writes::Replaces).open_world(tool.internet);
     Tool::new(tool.name, tool.description, arguments).with_annotations(annotations)
+}
+
+/// A picture comes as an image, then the text about it.
+fn content(call: &Call, answer: Value) -> Result<Vec<ContentBlock>> {
+    if !matches!(call, Call::Picture(_)) {
+        return Ok(vec![ContentBlock::text(answer.to_string())]);
+    }
+    let Picture { mime_type, data, about } = serde_json::from_value(answer).context("reading the picture Glassdeck sent")?;
+    Ok(vec![ContentBlock::image(data, mime_type), ContentBlock::text(serde_json::to_string(&about)?)])
 }
 
 /// Has the running app do `call`.

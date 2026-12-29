@@ -24,7 +24,7 @@ fn music(name: &str) -> Value {
     json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { "KC_F7": { "set": MEDIA, "key": "play" } } })
 }
 
-fn write(file: &Path, bytes: impl AsRef<[u8]>) {
+pub(super) fn write(file: &Path, bytes: impl AsRef<[u8]>) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, bytes).unwrap();
 }
@@ -36,7 +36,7 @@ fn add_line(root: &Path, line: &str) {
     fs::write(file, format!("{text}{line}\n")).unwrap();
 }
 
-fn bytes_of(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+pub(super) fn bytes_of(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let files = files_of(folder).into_iter();
     files.map(|(path, (bytes, _))| (path.strip_prefix(folder).unwrap().to_owned(), bytes)).collect()
 }
@@ -56,7 +56,7 @@ fn empty_bin_of(room: &Room) {
 }
 
 /// Runs `go` for an AI connected to the room's app.
-fn with_ai(room: &Room, go: impl AsyncFnOnce(&mut Ai)) {
+pub(super) fn with_ai(room: &Room, go: impl AsyncFnOnce(&mut Ai)) {
     block_on(async {
         let app = open_app(room).await;
         let mut ai = Ai::start(room.connection_file()).await;
@@ -392,6 +392,7 @@ fn an_ai_program_is_told_which_tools_change_files() {
         for tool in tools["result"]["tools"].as_array().unwrap() {
             let writes = matches!(tool["name"].as_str().unwrap(), "make" | "copy" | "import");
             assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{tool:#}");
+            assert_eq!(tool["annotations"]["openWorldHint"], tool["name"].as_str().unwrap().contains("picture"), "only a picture runs scripts: {tool:#}");
             assert_eq!(tool["annotations"]["destructiveHint"], tool["name"] == "import", "only an import replaces what is there: {tool:#}");
         }
     });

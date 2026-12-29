@@ -21,9 +21,8 @@ use glassdeck_gpu::widgets::ShapePainter;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_layout::{Layout, Variant};
-use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
-use glassdeck_luau::options::{Secrets, read_values};
-use glassdeck_luau::{PackageResources, Print};
+use glassdeck_host::{HostSide, Media, Services, Stores, Wake};
+use glassdeck_luau::Print;
 use glassdeck_proto::compositor::{MAX_SCRIPT_PAYLOAD_LEN, PanelRect};
 use glassdeck_package::{Board, Deck, EffectArea, EffectProgram, EffectShaderFiles, PANEL, pack_folder};
 use glassdeck_slang::compile::{Compilers, LoadWhenNeeded};
@@ -33,6 +32,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::effects::{EffectEdit, NewEffect, Program, create_effect, write_effect};
+use crate::host_half::{HostStart, KeyboardHalf, start_host, step_host};
 use crate::library::LibraryError;
 use crate::preview::{PreviewRun, ShownRun, copy_folder};
 use crate::script_errors::{ScriptError, located};
@@ -138,31 +138,43 @@ pub fn layer_size() -> (u32, u32) {
     (scaled(PANEL.0), scaled(PANEL.1))
 }
 
+/// `at` on the effect layer, as premultiplied RGBA, its top row first.
+pub(crate) struct EffectPixels {
+    pub at: Rect,
+    pub rgba: Vec<u8>,
+}
+
+impl EffectPixels {
+    fn picture(&self) -> Result<EffectPicture> {
+        let Rect { x, y, w, h } = self.at;
+        Ok(EffectPicture { x, y, width: w, height: h, png: png_of(&self.rgba, w, h)? })
+    }
+}
+
 /// The hidden context and what paints into it, made when the first effect is drawn.
-struct Canvas {
+pub(crate) struct Canvas {
     painter: ShapePainter,
-    offscreen: Offscreen,
+    pub(crate) offscreen: Offscreen,
 }
 
 impl Canvas {
-    fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         let offscreen = Offscreen::new(layer_size())?;
         let painter = ShapePainter::new(&offscreen.gl)?;
         Ok(Self { painter, offscreen })
     }
 
     /// Paints every press on `screen`, and gives the part of the layer they're on.
-    fn paint(&mut self, screen: &Screen) -> Result<Option<EffectPicture>> {
+    fn paint(&mut self, screen: &Screen) -> Result<Option<EffectPixels>> {
         let scenes = screen.scenes();
         let Some(drawn) = scenes.iter().map(|scene| scene.clip).reduce(Rect::union) else { return Ok(None) };
         let framebuffer = Some(self.offscreen.framebuffer());
         self.painter.redraw(&self.offscreen.gl, &scenes, &[drawn], framebuffer, Rect::of_size(layer_size()), false)?;
-        let png = png_of(&self.offscreen.read_rgba(drawn), drawn.w, drawn.h)?;
-        Ok(Some(EffectPicture { x: drawn.x, y: drawn.y, width: drawn.w, height: drawn.h, png }))
+        Ok(Some(EffectPixels { at: drawn, rgba: self.offscreen.read_rgba(drawn) }))
     }
 
     /// Draws `program` once for each press in its area, over the part of the layer they're on cleared.
-    fn paint_shader(&mut self, program: &GlEffect, presses: &[(Rect, PressValues)], clock: Clock, inputs: &Values) -> Result<Option<EffectPicture>> {
+    fn paint_shader(&mut self, program: &GlEffect, presses: &[(Rect, PressValues)], clock: Clock, inputs: &Values) -> Result<Option<EffectPixels>> {
         let Some(part) = presses.iter().map(|(at, _)| *at).reduce(Rect::union) else { return Ok(None) };
         self.offscreen.clear(part);
         let layer = GlLayer { framebuffer: self.offscreen.framebuffer(), size: layer_size() };
@@ -171,20 +183,19 @@ impl Canvas {
             // SAFETY: the context is current on this thread, and the framebuffer is the offscreen's, `layer_size` big.
             unsafe { program.draw_press(&self.offscreen.gl, &layer, area, press, clock, inputs) }?;
         }
-        let png = png_of(&self.offscreen.read_rgba(part), part.w, part.h)?;
-        Ok(Some(EffectPicture { x: part.x, y: part.y, width: part.w, height: part.h, png }))
+        Ok(Some(EffectPixels { at: part, rgba: self.offscreen.read_rgba(part) }))
     }
 }
 
 /// What draws the previewed presses.
-enum PreviewEffect {
+pub(crate) enum PreviewEffect {
     /// The ring, or a script: shapes, as the keyboard's painter draws them
     Shapes { effect: Box<KeyEffect>, screen: Screen },
     /// A shader, drawn once for each press
     Shader(Box<ShaderPreview>),
 }
 
-struct ShaderPreview {
+pub(crate) struct ShaderPreview {
     program: GlEffect,
     area: EffectArea,
     linger: f32,
@@ -195,7 +206,7 @@ struct ShaderPreview {
 }
 
 impl PreviewEffect {
-    fn lifetime(&self) -> Lifetime {
+    pub(crate) fn lifetime(&self) -> Lifetime {
         match self {
             Self::Shapes { effect, .. } => effect.lifetime(),
             Self::Shader(shader) => shader_lifetime(shader.linger),
@@ -203,7 +214,7 @@ impl PreviewEffect {
     }
 
     /// Moves every press on to `now`, and paints them.
-    fn frame(&mut self, presses: &mut Presses, canvas: &mut Canvas, now: Instant) -> Result<Option<EffectPicture>> {
+    pub(crate) fn frame(&mut self, presses: &mut Presses, canvas: &mut Canvas, now: Instant) -> Result<Option<EffectPixels>> {
         let finished = presses.tick(now);
         match self {
             Self::Shapes { effect, screen } => {
@@ -226,31 +237,15 @@ impl PreviewEffect {
         }
     }
 
-    /// Options from the host half, for the effect's script.
-    fn deliver_options(&self, payload: &[u8]) -> Result<()> {
-        match self {
-            Self::Shapes { effect, .. } => effect.deliver_options(payload),
-            Self::Shader(shader) => shader.state.deliver_options(payload),
-        }
-    }
-
-    /// A message from the host half, for the effect's script.
-    fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
-        match self {
-            Self::Shapes { effect, .. } => effect.deliver_message(message, payload),
-            Self::Shader(shader) => shader.state.deliver_message(message, payload),
-        }
-    }
-
     /// Key `key` went down or came up, for the effect's script.
-    fn deliver_key(&self, key: u16, down: bool) -> Result<()> {
+    pub(crate) fn deliver_key(&self, key: u16, down: bool) -> Result<()> {
         match self {
             Self::Shapes { effect, .. } => effect.deliver_key(key, down),
             Self::Shader(shader) => shader.state.deliver_key(key, down),
         }
     }
 
-    fn run_due_timers(&self, now: Instant) -> Result<()> {
+    pub(crate) fn run_due_timers(&self, now: Instant) -> Result<()> {
         match self {
             Self::Shapes { effect, .. } => effect.run_due_timers(now),
             Self::Shader(shader) => shader.state.run_due_timers(now),
@@ -268,6 +263,22 @@ impl PreviewEffect {
     fn close(self, canvas: &Canvas) {
         if let Self::Shader(shader) = self {
             shader.program.delete(&canvas.offscreen.gl);
+        }
+    }
+}
+
+impl KeyboardHalf for PreviewEffect {
+    fn deliver_options(&self, payload: &[u8]) -> Result<()> {
+        match self {
+            Self::Shapes { effect, .. } => effect.deliver_options(payload),
+            Self::Shader(shader) => shader.state.deliver_options(payload),
+        }
+    }
+
+    fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+        match self {
+            Self::Shapes { effect, .. } => effect.deliver_message(message, payload),
+            Self::Shader(shader) => shader.state.deliver_message(message, payload),
         }
     }
 }
@@ -316,16 +327,16 @@ impl Running {
     /// Runs what's due in its scripts, then draws a frame if it's time for one. Gives what changed.
     fn step(&mut self, canvas: &mut Canvas, log: &dyn Fn(String)) -> Result<Option<EffectPreviewChange>> {
         self.effect.run_due_timers(Instant::now())?;
-        step_host(&self.effect, &mut self.host, log)?;
+        step_host(&mut self.host, &self.effect, log)?;
         let now = Instant::now();
         if now < self.due {
             return Ok(None);
         }
         self.due = (self.due + FRAME).max(now);
-        let picture = self.effect.frame(&mut self.presses, canvas, now)?;
-        let was_shown = std::mem::replace(&mut self.shown, picture.is_some());
-        Ok(match picture {
-            Some(picture) => Some(EffectPreviewChange::Frame { picture }),
+        let drawn = self.effect.frame(&mut self.presses, canvas, now)?;
+        let was_shown = std::mem::replace(&mut self.shown, drawn.is_some());
+        Ok(match drawn {
+            Some(pixels) => Some(EffectPreviewChange::Frame { picture: pixels.picture()? }),
             None => was_shown.then_some(EffectPreviewChange::Cleared),
         })
     }
@@ -333,15 +344,15 @@ impl Running {
 
 /// Makes the boards previews draw from: each in its own slot of a scratch folder, compiled when it's a
 /// shader effect, with the compilers loaded the first time one is.
-struct Boards {
-    scratch: PathBuf,
-    native: Option<PathBuf>,
-    compilers: Option<Compilers>,
+pub(crate) struct Boards {
+    pub(crate) scratch: PathBuf,
+    pub(crate) native: Option<PathBuf>,
+    pub(crate) compilers: Option<Compilers>,
 }
 
 impl Boards {
     /// Packs the effect's folder, with the editor's edit over it, and makes its board. `None` for the ring.
-    fn make(&mut self, slot: &str, source: EffectSource) -> Result<Option<PathBuf>> {
+    pub(crate) fn make(&mut self, slot: &str, source: EffectSource) -> Result<Option<PathBuf>> {
         let slot = self.scratch.join(slot);
         if slot.exists() {
             fs::remove_dir_all(&slot).with_context(|| format!("clearing {}", slot.display()))?;
@@ -375,7 +386,7 @@ impl Boards {
 }
 
 /// Starts the effect on `board`, or the ring without one.
-fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<PreviewEffect> {
+pub(crate) fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<PreviewEffect> {
     let Some(board) = board else { return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::BuiltIn), screen: Screen::new(layer_size()) }) };
     let package = Board::open(board)?;
     if package.manifest().effect().map(|details| details.program) != Some(EffectProgram::Shader) {
@@ -396,12 +407,12 @@ fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<P
 }
 
 /// Key `key` of the layout, in panel pixels.
-fn key_at(layout: &Layout, key: u16) -> Option<PanelRect> {
+pub(crate) fn key_at(layout: &Layout, key: u16) -> Option<PanelRect> {
     let rect = layout.keys.get(usize::from(key))?;
     Some(PanelRect::rounded(rect.x, rect.y, rect.width, rect.height))
 }
 
-fn still_key() -> u16 {
+pub(crate) fn still_key() -> u16 {
     let keymap = glassdeck_layout::keymap::Keymap::default_for(LAYOUT);
     let keys = Layout::new(LAYOUT).keys.len();
     let index = (0..keys).find(|&key| keymap.label(0, key) == STILL_KEY).expect("the layout has a J key");
@@ -420,9 +431,8 @@ fn still(canvas: &mut Canvas, effect: &mut PreviewEffect) -> Result<Option<Effec
     let [x, y, w, h] = at.sides().map(|side| f32::from(side) * EFFECT_SCALE);
     let room = h * AROUND_KEY;
     let around = Rect { x: (x - room).max(0.0) as u32, y: (y - room).max(0.0) as u32, w: (w + 2.0 * room) as u32, h: (h + 2.0 * room) as u32 };
-    let Some(part) = Rect { x: drawn.x, y: drawn.y, w: drawn.width, h: drawn.height }.intersection(around) else { return Ok(None) };
-    let png = png_of(&canvas.offscreen.read_rgba(part), part.w, part.h)?;
-    Ok(Some(EffectPicture { x: part.x, y: part.y, width: part.w, height: part.h, png }))
+    let Some(part) = drawn.at.intersection(around) else { return Ok(None) };
+    EffectPixels { at: part, rgba: canvas.offscreen.read_rgba(part) }.picture().map(Some)
 }
 
 fn failed(e: &anyhow::Error) -> ScriptError {
@@ -445,41 +455,9 @@ fn start(boards: &mut Boards, canvas: &mut Option<Canvas>, slot: &str, source: E
     Ok((effect, board.map(|board| board.with_extension("deck"))))
 }
 
-/// The effect's host half from its `.deck`, with its options at their defaults; `None` without one.
-fn host_half(deck: &Path, services: &Services, wake: &Wake, print: Print) -> Result<Option<HostSide>> {
-    let deck = Rc::new(Deck::open(deck)?);
-    let sources = Sources {
-        label: "host.luau".into(),
-        options: deck.options_script()?,
-        host: deck.host_script()?,
-        resources: Some(PackageResources::of(&deck)),
-        message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
-        print: Some(print),
-        messages: deck.bridge_script()?,
-        wake: Some(Arc::clone(wake)),
-        package: None,
-    };
-    let Some(host) = HostSide::start(sources, services)? else { return Ok(None) };
-    host.apply_options(&read_values("preview", host.first(), serde_json::Map::new().iter()), &Secrets::new(), None)?;
-    Ok(Some(host))
-}
-
-/// Runs the host half's timers and answers, and carries what it and the effect's script send each other.
-/// The host half stops on its own errors, which go to `log`; the effect's come back.
-fn step_host(effect: &PreviewEffect, running_host: &mut Option<HostSide>, log: &dyn Fn(String)) -> Result<()> {
-    let Some(host) = running_host else { return Ok(()) };
-    if let Err(e) = host.run_timers(Instant::now()).and_then(|()| host.run_answers()) {
-        log(format!("{e:#}; host.luau stopped"));
-        *running_host = None;
-        return Ok(());
-    }
-    if let Some(payload) = host.take_options() {
-        effect.deliver_options(&payload)?;
-    }
-    for sent in host.take_messages() {
-        effect.deliver_message(sent.message, &sent.payload)?;
-    }
-    Ok(())
+/// The effect's host half from its `.deck`; `None` without one.
+pub(crate) fn host_half(deck: &Path, start: HostStart) -> Result<Option<HostSide>> {
+    start_host(&Rc::new(Deck::open(deck)?), start)
 }
 
 fn emit(app: &AppHandle, run: PreviewRun, change: EffectPreviewChange) {
@@ -551,7 +529,9 @@ impl PreviewThread {
         let print: Print = Rc::new(move |text| emit(&printer, run, EffectPreviewChange::Log { text }));
         match start(&mut self.boards, &mut self.canvas, "live", source, Some(Rc::clone(&print))) {
             Ok((effect, deck)) => {
-                let host = deck.map(|deck| host_half(&deck, &self.services, &self.wake, print)).transpose().unwrap_or_else(|e| {
+                let options = serde_json::Map::new();
+                let start = HostStart { services: &self.services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: Some(Arc::clone(&self.wake)), options: &options };
+                let host = deck.map(|deck| host_half(&deck, start)).transpose().unwrap_or_else(|e| {
                     emit(&self.app, run, EffectPreviewChange::Log { text: format!("{e:#}; host.luau didn't start") });
                     None
                 });
@@ -679,13 +659,13 @@ end)
         let source = EffectSource::Folder { folder: folder.clone(), edit: None };
         let (mut effect, deck) = start(&mut boards, &mut canvas, "host", source, None).unwrap();
         let services = Services::new(Media::nothing(), Stores::in_memory());
-        let wake: Wake = Arc::new(|| {});
-        let mut host = host_half(&deck.unwrap(), &services, &wake, Rc::new(|_| {})).unwrap();
+        let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print: Rc::new(|_| {}), wake: None, options: &serde_json::Map::new() };
+        let mut host = host_half(&deck.unwrap(), start).unwrap();
         assert!(host.is_some(), "the effect has a host half");
         let canvas = canvas.as_mut().expect("starting made it");
         let drawn = |canvas: &mut Canvas, effect: &mut PreviewEffect| opaque_pixels(&still(canvas, effect).unwrap().expect("a press always has an area"));
         assert_eq!(drawn(canvas, &mut effect), 0, "nothing is drawn until the host half is heard");
-        step_host(&effect, &mut host, &|text| panic!("{text}")).unwrap();
+        step_host(&mut host, &effect, &|text| panic!("{text}")).unwrap();
         assert!(drawn(canvas, &mut effect) > 100, "the script heard its host half and drew its key");
         effect.close(canvas);
         fs::remove_dir_all(&scratch).unwrap();

@@ -499,13 +499,13 @@ fn script<'a>(files: &'a [SourceFile], name: &str) -> Option<&'a str> {
 }
 
 /// The editor's files compiled for the GPU, with the scripts the host half runs.
-struct Compiled<'a> {
-    files: CanvasFiles,
+pub(crate) struct Compiled<'a> {
+    pub(crate) files: CanvasFiles,
     options: Option<&'a str>,
     host: Option<&'a str>,
 }
 
-fn compile<'a>(slang: &Slang, files: &'a [SourceFile]) -> Result<Compiled<'a>> {
+pub(crate) fn compile<'a>(slang: &Slang, files: &'a [SourceFile]) -> Result<Compiled<'a>> {
     let sources = sources_of(files)?;
     let code = compile_arm(slang, &sources.source(), CANVAS_SOURCE)?;
     Ok(compiled(code, &sources))

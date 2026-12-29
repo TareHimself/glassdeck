@@ -2,12 +2,14 @@
 //! the file that says how to reach the app.
 
 mod answers;
+mod pictures;
 mod tools;
 
 pub use answers::{
     ApiTypes, CheckReport, Checked, Copied, ExampleFile, FileChange, FileDifference, FoundFile, Imported, LibraryItem, Listed, ListedState, Listing, Made, PackageFiles, Place, Problem,
     ScriptTypeFiles, Severity, TypeFile, WhyKept,
 };
+pub use pictures::{AboutPicture, LogKind, LogLine, OptionValues, Picture, PictureRequest, PressedKey};
 pub use tools::{ApiKind, Call, Tool, Writes, tools};
 
 use serde::{Deserialize, Serialize};

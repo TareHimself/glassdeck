@@ -17,6 +17,7 @@ use tauri_specta::Event;
 
 use crate::check::{Folders, check};
 use crate::native::native_libraries;
+use crate::picture::picture;
 use crate::projects::{self, ItemId, RunningApp};
 use crate::stills::Stills;
 use crate::videos::Conversions;
@@ -69,6 +70,7 @@ fn answer(call: &Call, Answers { folders, app }: &Answers) -> Result<Value> {
         Call::Check { target } => serde_json::to_value(check(target, folders)?),
         Call::Make { folder, kind, title, id } => serde_json::to_value(projects::make(folder, *kind, title, id.as_deref(), folders)?),
         Call::Copy { folder, ids } => serde_json::to_value(projects::copy(folder, ids, &folders.library, app.as_ref())?),
+        Call::Picture(asked) => serde_json::to_value(picture(asked, folders)?),
         Call::Import { folder, replace } => serde_json::to_value(projects::import(folder, replace, folders, app.as_ref())?),
     }?)
 }

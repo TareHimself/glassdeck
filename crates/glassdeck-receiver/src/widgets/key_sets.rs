@@ -40,7 +40,7 @@ impl KeySets {
                     Ok(installed) => {
                         let started = match outside.blocked_error(&installed.package) {
                             Some(error) => KeySet::blocked(installed, &error),
-                            None => KeySet::start(installed),
+                            None => KeySet::start(installed, None),
                         };
                         self.running.insert(set.clone(), started);
                     }
@@ -127,12 +127,12 @@ mod tests {
     use glassdeck_layout::Variant;
     use glassdeck_layout::keymap::Keymap;
     use glassdeck_package::Board;
+    use glassdeck_widget::caps::Labels;
 
     use std::sync::{Arc, Mutex};
 
     use super::*;
     use crate::key_caps::KeyCaps;
-    use crate::overlay::Labels;
     use crate::scanner_out::ScannerOut;
     use crate::unfinished_start::Start;
     use crate::widgets::outside::ReceiverSide;

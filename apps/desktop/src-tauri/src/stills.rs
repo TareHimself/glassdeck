@@ -286,7 +286,7 @@ fn loaded<'a>(slang: &'a mut Option<Slang>, native: Option<&Path>) -> Result<&'a
 
 /// The widget's first frame at `size`, as a PNG, with option defaults and nothing playing.
 fn widget_still(folder: &Path, size: Dims) -> Result<Vec<u8>> {
-    let cx = Session::without_media(std::rc::Rc::new(|_| {}))?;
+    let cx = Session::without_media(std::rc::Rc::new(|_| {}));
     let mut running = preview::show(&cx, "still", folder, &[], size, &serde_json::Map::new())?;
     let deadline = Instant::now() + FIRST_DRAW_LIMIT;
     loop {

@@ -8,11 +8,12 @@ use minifb::{Key, ScaleMode, Window, WindowOptions};
 
 use super::Doorbell;
 use super::decode::Picture;
-use crate::overlay::{Labels, Overlay};
+use crate::overlay::Overlay;
 use crate::presentation::Outcome;
 use crate::widgets::Change;
 use crate::widgets::flat::{Flat, Look, over};
 use glassdeck_gpu::widgets::rect::Rect;
+use glassdeck_widget::caps::Labels;
 use glassdeck_widget::{Drawing, Drawn};
 
 const UNTHROTTLED: usize = 0;

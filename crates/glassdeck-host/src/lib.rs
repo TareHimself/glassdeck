@@ -12,7 +12,6 @@ mod websocket;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -28,7 +27,7 @@ use glassdeck_package::{QualifiedId, ResourceKind};
 use mlua::{Function, Lua, Table, Value};
 
 use api::{LiveOutbox, image_api, live_api, media_api};
-pub use audio::{SharedAudio, audio_tap};
+use audio::Audio;
 pub use glassdeck_platform::media::Media;
 pub use store::{MAX_STORE_BYTES, Stores};
 pub use net::Wake;
@@ -37,14 +36,19 @@ use net::{Net, net_api};
 /// What every host side on one thread shares.
 pub struct Services {
     pub media: Media,
-    pub audio: SharedAudio,
+    audio: Audio,
     /// Each package's `store`, shared by its copies
     pub stores: Stores,
 }
 
 impl Services {
     pub fn new(media: Media, stores: Stores) -> Self {
-        Self { media, audio: audio_tap(), stores }
+        Self { media, audio: Audio::speakers(), stores }
+    }
+
+    /// Nothing plays, and no script changes the PC's sound or keeps anything.
+    pub fn silent() -> Self {
+        Self { media: Media::nothing(), audio: Audio::Silent, stores: Stores::in_memory() }
     }
 }
 
@@ -352,20 +356,22 @@ fn keyboard_change(known: bool, now: bool) -> Option<bool> {
     (known != now).then_some(now)
 }
 
-fn audio_api(lua: &Lua, audio: &SharedAudio) -> Result<Table> {
+fn audio_api(lua: &Lua, audio: &Audio) -> Result<Table> {
     let api = lua.create_table().lua_context("creating audio")?;
-    let tap = Arc::clone(audio);
+    let heard = audio.clone();
     let bands = lua
-        .create_function(move |_, count: usize| tap.bands(count).map_err(|e| mlua::Error::runtime(format!("audio.bands: {e:#}"))))
+        .create_function(move |_, count: usize| heard.bands(count).map_err(|e| mlua::Error::runtime(format!("audio.bands: {e:#}"))))
         .lua_context("creating audio.bands")?;
     api.set("bands", bands).lua_context("installing audio.bands")?;
     let volume = lua.create_function(|_, ()| platform::volume().map_err(|e| failed("audio.volume", e))).lua_context("creating audio.volume")?;
     api.set("volume", volume).lua_context("installing audio.volume")?;
-    let set_volume = lua.create_function(|_, level: f64| platform::set_volume(level).map_err(|e| failed("audio.set_volume", e))).lua_context("creating audio.set_volume")?;
+    let set = audio.clone();
+    let set_volume = lua.create_function(move |_, level: f64| set.set_volume(level).map_err(|e| failed("audio.set_volume", e))).lua_context("creating audio.set_volume")?;
     api.set("set_volume", set_volume).lua_context("installing audio.set_volume")?;
     let muted = lua.create_function(|_, ()| platform::muted().map_err(|e| failed("audio.muted", e))).lua_context("creating audio.muted")?;
     api.set("muted", muted).lua_context("installing audio.muted")?;
-    let set_muted = lua.create_function(|_, muted: bool| platform::set_muted(muted).map_err(|e| failed("audio.set_muted", e))).lua_context("creating audio.set_muted")?;
+    let mute = audio.clone();
+    let set_muted = lua.create_function(move |_, muted: bool| mute.set_muted(muted).map_err(|e| failed("audio.set_muted", e))).lua_context("creating audio.set_muted")?;
     api.set("set_muted", set_muted).lua_context("installing audio.set_muted")?;
     Ok(api)
 }
@@ -488,6 +494,19 @@ mod tests {
         let side = host("local _, a = pcall(media.next)\nlocal _, b = pcall(audio.set_volume, 2)\nnext_error, volume_error = tostring(a), tostring(b)");
         assert!(global::<String>(&side, "next_error").contains("media.next: nothing is playing"));
         assert!(global::<String>(&side, "volume_error").contains("audio.set_volume: the volume goes from 0 to 1, not 2"));
+    }
+
+    #[test]
+    fn a_script_with_silent_services_hears_nothing_and_leaves_the_volume_alone() {
+        let before = platform::volume().ok();
+        let side = host_with(
+            "local now = 0.5\npcall(function() now = audio.volume() end)\naudio.set_volume(if now > 0.5 then now - 0.01 else now + 0.01)\n\
+             bands = audio.bands(2)\nlocal _, e = pcall(audio.set_volume, 2)\nerror_text = tostring(e)",
+            &Services::silent(),
+        );
+        assert_eq!(platform::volume().ok(), before, "the script changed the PC's volume");
+        assert_eq!(global::<Vec<f32>>(&side, "bands"), [0.0, 0.0]);
+        assert!(global::<String>(&side, "error_text").contains("the volume goes from 0 to 1, not 2"));
     }
 
     fn global<T: mlua::FromLua>(side: &HostSide, name: &str) -> T {
