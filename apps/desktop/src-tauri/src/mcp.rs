@@ -1,5 +1,6 @@
 //! What an AI can ask the running app through `glassdeck mcp`.
 
+mod keyboard;
 mod packages;
 mod script_api;
 mod server;
@@ -36,7 +37,10 @@ impl RunningApp for AppHandle {
 
     fn applied(&self) -> Result<AppliedSetup> {
         let glassdeckd = self.state::<Glassdeckd>();
-        let answers = async { Ok(AppliedSetup { theme: glassdeckd.theme().await?, copies: glassdeckd.status().await?.applied }) };
+        let answers = async {
+            let (theme, status) = (glassdeckd.theme().await?, glassdeckd.status().await?);
+            Ok(AppliedSetup { theme, copies: status.applied, problem: status.theme_problem })
+        };
         tauri::async_runtime::block_on(answers).map_err(|e| not_known(&e))
     }
 
@@ -86,6 +90,7 @@ fn answer(call: &Call, Answers { folders, app }: &Answers) -> Result<Value> {
         Call::Check { target } => serde_json::to_value(check(target, folders)?),
         Call::Make { folder, kind, title, id } => serde_json::to_value(projects::make(folder, *kind, title, id.as_deref(), folders)?),
         Call::Copy { folder, ids } => serde_json::to_value(projects::copy(folder, ids, &folders.library, app.as_ref())?),
+        Call::Keyboard {} => serde_json::to_value(keyboard::applied_keyboard(&folders.library, app.as_ref())?),
         Call::Picture(asked) => serde_json::to_value(picture(asked, folders)?),
         Call::KeyboardPicture(asked) => serde_json::to_value(keyboard_picture(asked, folders, app.as_ref())?),
         Call::Import { folder, replace } => serde_json::to_value(projects::import(folder, replace, folders, app.as_ref())?),

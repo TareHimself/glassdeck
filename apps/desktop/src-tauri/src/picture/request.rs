@@ -51,6 +51,13 @@ impl Package {
         Ok(asked.clone())
     }
 
+    /// The options the package doesn't have, or not with that value. It runs with their defaults.
+    pub fn ignored(&self, options: &Options) -> Result<Vec<String>> {
+        let panel = self.panel()?;
+        let taken = |path: &str, value: &serde_json::Value| panel.options().iter().any(|option| option.path.as_str() == path && takes(&option.kind, value));
+        Ok(options.iter().filter(|(path, value)| !taken(path, value)).map(|(path, _)| path.clone()).collect())
+    }
+
     fn panel(&self) -> Result<Panel> {
         match self.config()? {
             Some(source) => OptionsScript::new(&source).first_pass().map_err(|e| self.unbuildable(&e)),

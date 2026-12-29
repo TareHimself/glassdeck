@@ -48,13 +48,14 @@ pub struct Layers {
 
 impl Setup {
     pub fn find(asked: &KeyboardPictureRequest, library: &Path, app: &dyn RunningApp) -> Result<Self> {
-        let shelf = Shelf::open(asked.folder.as_deref(), library)?;
-        let (start, copies) = match asked.start_from {
+        let shelf = Shelf::open(asked.folder.as_deref(), library, app)?;
+        let (start, copies, not_shown) = match asked.start_from {
             StartFrom::Keyboard => {
-                let AppliedSetup { theme, copies } = app.applied()?;
-                (StartingParts::of(theme), copies)
+                let applied = app.applied()?;
+                let not_shown = not_shown(&applied);
+                (StartingParts::of(applied.theme), applied.copies, not_shown)
             }
-            StartFrom::Empty => (StartingParts::default(), AppliedTheme::default()),
+            StartFrom::Empty => (StartingParts::default(), AppliedTheme::default(), Vec::new()),
         };
         let mut setup = Self {
             background: match (&asked.background, start.background) {
@@ -74,10 +75,12 @@ impl Setup {
             layers: shelf.layers(stacks(asked, start.stacks)?)?,
             notes: Vec::new(),
         };
+        setup.notes.extend(not_shown);
         let stream = start.stream.filter(|_| asked.background.is_none());
         setup.notes.extend(stream.map(|stream| format!("the live stream {stream} is left out, so the background under it shows")));
         setup.notes.extend(setup.widgets.iter().filter_map(size_note));
         setup.notes.extend(overlap_note(&setup.widgets));
+        setup.notes.extend(ignored_notes(&setup)?);
         setup.notes.extend(shelf.changed_since_applied(&setup, &copies)?);
         Ok(setup)
     }
@@ -151,19 +154,57 @@ fn overlap_note(widgets: &[PlacedWidget]) -> Option<String> {
     covered.map(|(below, above)| format!("{} covers part of {}. Glassdeck can't apply widgets that overlap", above.package.id, below.package.id))
 }
 
+fn ignored_notes(setup: &Setup) -> Result<BTreeSet<String>> {
+    let parts = [&setup.background, &setup.effect].into_iter().flatten().filter_map(|chosen| match chosen {
+        Chosen::Package(package, options) => Some((package, options)),
+        Chosen::BuiltIn => None,
+    });
+    let mut notes = BTreeSet::new();
+    for (package, options) in parts.chain(setup.widgets.iter().map(|widget| (&widget.package, &widget.options))) {
+        let ignored = package.ignored(options)?;
+        notes.extend(ignored.into_iter().map(|option| format!("{} doesn't take the applied value of {option} any more, so {option} has its default", package.id)));
+    }
+    Ok(notes)
+}
+
+/// What an AI is told of the parts that were applied and that the keyboard doesn't show: all of them, or
+/// those that glassdeckd left out.
+pub fn not_shown(setup: &AppliedSetup) -> Vec<String> {
+    let until = "The user has to apply one that works first";
+    if let Some(why) = &setup.problem {
+        return vec![format!("the keyboard doesn't show this setup, because glassdeckd can't use what was applied any more: {why}. {until}")];
+    }
+    left_out(setup).into_iter().map(|id| format!("the keyboard doesn't show {id}, because glassdeckd can't use the copy that was applied any more. {until}")).collect()
+}
+
+/// The packages and layers the setup names that the keyboard has no copy of. The built-in ones need none.
+pub fn left_out(AppliedSetup { theme, copies, .. }: &AppliedSetup) -> BTreeSet<String> {
+    let StartingParts { background, effect, widgets, stacks: ThemeStacks { base, fn_, controller }, stream: _ } = StartingParts::of(theme.clone());
+    let packages = background.into_iter().chain(effect).map(|(id, _)| id).chain(widgets.into_iter().map(|widget| widget.package)).chain(controller);
+    let without_copy = packages.filter(|id| ![BUILT_IN_BACKGROUND, BUILT_IN_EFFECT].contains(&id.as_str()) && !copies.packages.iter().any(|copy| copy.package == *id));
+    let layers = base.into_iter().chain(fn_).map(|entry| entry.layer.0).filter(|id| !copies.layers.iter().any(|copy| copy.layer.0 == *id));
+    without_copy.chain(layers).collect()
+}
+
+/// What an AI is told of a package or layer whose copy in the library isn't the applied one.
+pub fn changed_since_applied(id: &str) -> String {
+    format!("{id} changed since it was applied, so the keyboard still shows it as it was")
+}
+
 /// Finds packages and layers in the project folder first, then in the library.
 struct Shelf<'a> {
     project: Option<Project>,
     library: &'a Path,
+    app: &'a dyn RunningApp,
 }
 
 impl<'a> Shelf<'a> {
-    fn open(folder: Option<&str>, library: &'a Path) -> Result<Self> {
+    fn open(folder: Option<&str>, library: &'a Path, app: &'a dyn RunningApp) -> Result<Self> {
         let project = folder.map(|folder| {
             ensure!(Path::new(folder).is_absolute(), "{folder:?} isn't a full path, such as C:\\projects\\my-keys");
             Project::folder(Path::new(folder))
         });
-        Ok(Self { project: project.transpose()?, library })
+        Ok(Self { project: project.transpose()?, library, app })
     }
 
     fn package(&self, id: &str, wanted: PackageType) -> Result<Package> {
@@ -194,8 +235,18 @@ impl<'a> Shelf<'a> {
             return Ok(Chosen::BuiltIn);
         }
         let package = self.package(&asked.package, wanted)?;
-        let options = package.options(&asked.options)?;
+        let options = self.options(&package, &asked.options)?;
         Ok(Chosen::Package(package, options))
+    }
+
+    /// The options an AI gives. `keyboard` may have given it one that the package no longer takes, and that's
+    /// left at its default, as on the keyboard.
+    fn options(&self, package: &Package, asked: &Options) -> Result<Options> {
+        let ignored = package.ignored(asked)?;
+        if !ignored.is_empty() && self.app.applied().is_ok_and(|AppliedSetup { theme, .. }| ignored.iter().all(|path| was_applied(theme.clone(), &package.id, path, &asked[path]))) {
+            return Ok(asked.clone());
+        }
+        package.options(asked)
     }
 
     /// What was applied. An option that the package no longer has is left at its default, as on the keyboard.
@@ -216,7 +267,7 @@ impl<'a> Shelf<'a> {
             let size = widget_size(&package.id, own_size(&package.kind)?, Some(asked.w), Some(asked.h))?;
             let (w, h) = PANEL;
             ensure!(fits(asked.x, size.w, w) && fits(asked.y, size.h, h), "{} reaches outside the key area, which is {w} x {h}", package.id);
-            let options = package.options(&asked.options)?;
+            let options = self.options(&package, &asked.options)?;
             Ok(PlacedWidget { package, options, placement: Placement { x: asked.x, y: asked.y, w: size.w, h: size.h } })
         };
         asked.iter().map(widget).collect()
@@ -249,7 +300,7 @@ impl<'a> Shelf<'a> {
         }
         changed.sort_unstable();
         changed.dedup();
-        Ok(changed.into_iter().map(|id| format!("{id} changed since it was applied, so the keyboard still shows it as it was")).collect())
+        Ok(changed.into_iter().map(changed_since_applied).collect())
     }
 
     fn layers(&self, stacks: Stacks) -> Result<Layers> {
@@ -259,6 +310,12 @@ impl<'a> Shelf<'a> {
         let key_sets = sets.into_iter().map(|set| Ok((set.to_owned(), self.package(set, PackageType::KeySet)?))).collect::<Result<BTreeMap<_, _>>>()?;
         Ok(Layers { files, stacks, key_sets })
     }
+}
+
+fn was_applied(theme: Theme, id: &QualifiedId, path: &str, value: &serde_json::Value) -> bool {
+    let StartingParts { background, effect, widgets, .. } = StartingParts::of(theme);
+    let widgets = widgets.into_iter().map(|widget| (widget.package, widget.options));
+    background.into_iter().chain(effect).chain(widgets).any(|(package, options)| package == id.as_str() && options.get(path) == Some(value))
 }
 
 fn own_size(kind: &Kind<SourceCanvas>) -> Result<WidgetSize> {

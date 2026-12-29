@@ -30,6 +30,7 @@ use keys::KeySheet;
 use log::Log;
 use presses::{KeyChange, Press, changes};
 use request::Package;
+pub use setup::{changed_since_applied, left_out, not_shown};
 use setup::Setup;
 use stack::Sheet;
 use widget::Widget;
