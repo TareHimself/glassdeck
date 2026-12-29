@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{KeyboardPictureRequest, PictureRequest};
+use crate::{ControllerTest, KeyboardPictureRequest, PictureRequest, RunRequest};
 
 /// One tool with its arguments.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,6 +34,8 @@ pub enum Call {
     Keyboard {},
     Picture(PictureRequest),
     KeyboardPicture(KeyboardPictureRequest),
+    Run(RunRequest),
+    TestController(ControllerTest),
 }
 
 impl Call {
@@ -164,6 +166,8 @@ pub fn tools() -> Vec<Tool> {
         keyboard(),
         picture(),
         keyboard_picture(),
+        run(),
+        test_controller(),
     ]
 }
 
@@ -186,12 +190,12 @@ fn picture() -> Tool {
                       any error that stopped one. Use it to judge looks; `read` gives the facts. Works on a package in a project folder before it's imported. Nothing is playing, it gets no secrets, and its scripts may use the internet.",
         arguments: arguments(
             &json!({
-                "target": { "type": "string", "description": "A library id, such as widget.local.user.clock, or the full path of one package's folder" },
-                "width": { "type": "integer", "description": "Only for a widget: a size it allows, in keyboard pixels. Left out, its own" },
+                "target": package_argument("widget.local.user.clock"),
+                "width": width_argument(),
                 "height": { "type": "integer", "description": "As width" },
                 "options": options_argument(),
-                "keys": keys_argument("For a key set, a key's id in that set, such as play. Left out, a key effect gets J held"),
-                "seconds": seconds_argument()
+                "keys": keys_argument(PACKAGE_KEYS),
+                "seconds": seconds_argument("How long it runs, in real time, before the picture is taken. Left out, 0.2")
             }),
             &["target"],
         ),
@@ -234,7 +238,7 @@ fn keyboard_picture() -> Tool {
                 "fn_layers": layer_ids("The same for while Fn is held"),
                 "controlled_on": layer_ids("The user's Controlled layers to turn on, by layer id. They are off otherwise"),
                 "keys": keys_argument("Holding Fn or a Shift changes the keys as on the keyboard"),
-                "seconds": seconds_argument(),
+                "seconds": seconds_argument("How long it runs, in real time, before the picture is taken. Left out, 0.2"),
                 "area": {
                     "type": "object",
                     "description": "Only this part, in keyboard pixels, to see it in full detail",
@@ -250,12 +254,75 @@ fn keyboard_picture() -> Tool {
     }
 }
 
+fn run() -> Tool {
+    Tool {
+        name: "run",
+        description: "Run a widget, key effect, canvas or key set for a moment and read what its scripts printed, and the error that stopped one, with its file and line. Gives text only: use \
+                      `picture` for how it looks. Works on a package in a project folder before it's imported. Nothing is playing, it gets no secrets, and the internet is off unless you ask for it.",
+        arguments: arguments(
+            &json!({
+                "target": package_argument("widget.local.user.clock"),
+                "width": width_argument(),
+                "height": { "type": "integer", "description": "As width" },
+                "options": options_argument(),
+                "keys": keys_argument(PACKAGE_KEYS),
+                "seconds": seconds_argument("How long it runs, in real time. Left out, 1"),
+                "internet": { "type": "boolean", "description": "Whether its scripts can use the internet. Left out, every request fails and says that the internet is off" }
+            }),
+            &["target"],
+        ),
+        writes: Writes::Nothing,
+        internet: true,
+    }
+}
+
+fn test_controller() -> Tool {
+    let message = json!({
+        "type": "object",
+        "properties": {
+            "message": { "type": "string", "description": "Its name in bridge.luau, such as focus" },
+            "value": { "description": "What it carries, as bridge.luau says. null for an optional value that isn't there, \"#ff8800\" for a Color, [1, 2, 3] for a vector" },
+            "at": { "type": "number", "minimum": 0, "maximum": 10, "description": "In seconds from the start. Left out, right after the message before it" }
+        },
+        "required": ["message", "value"],
+        "additionalProperties": false
+    });
+    Tool {
+        name: "test_controller",
+        description: "Test which Controlled key layers a controller turns on: runs its keyboard.luau, sends it the messages you give in place of its host.luau, and says which layers are on at the start, \
+                      after each message, and when a timer changes them. Also gives what it printed and the error that stopped it. Works in a project folder. Nothing on the keyboard changes.",
+        arguments: arguments(
+            &json!({
+                "target": package_argument("controller.local.user.my-keys"),
+                "layers": { "type": "array", "items": { "type": "string" }, "description": "The names of the Controlled layers it can switch, such as Music. Left out, those of the setup the user last applied" },
+                "messages": { "type": "array", "items": message, "description": "In the order it hears them" },
+                "seconds": seconds_argument("How long it runs, in real time. Left out, until right after the last message"),
+                "host": { "type": "boolean", "description": "Runs its real host.luau too, which sees the app that is in front on the user's PC" },
+                "internet": { "type": "boolean", "description": "Only with host: whether host.luau can use the internet. Left out, every request fails and says that the internet is off" }
+            }),
+            &["target"],
+        ),
+        writes: Writes::Nothing,
+        internet: true,
+    }
+}
+
+const PACKAGE_KEYS: &str = "For a key set, a key's id in that set, such as play. Left out, a key effect gets J held";
+
+fn package_argument(example: &str) -> Value {
+    json!({ "type": "string", "description": format!("A library id, such as {example}, or the full path of one package's folder") })
+}
+
+fn width_argument() -> Value {
+    json!({ "type": "integer", "description": "Only for a widget: a size it allows, in keyboard pixels. Left out, its own" })
+}
+
 fn options_argument() -> Value {
     json!({ "type": "object", "description": "Option values by name, as in the package's config.luau, such as {\"color\": \"#ff0000ff\"}. The rest have their defaults" })
 }
 
-fn seconds_argument() -> Value {
-    json!({ "type": "number", "minimum": 0, "maximum": 10, "description": "How long it runs, in real time, before the picture is taken. Left out, 0.2" })
+fn seconds_argument(description: &str) -> Value {
+    json!({ "type": "number", "minimum": 0, "maximum": 10, "description": description })
 }
 
 fn keys_argument(more: &str) -> Value {
@@ -300,7 +367,9 @@ mod tests {
     }
 
     fn example_of(schema: &Value) -> Value {
-        match (schema["type"].as_str().unwrap(), &schema["enum"]) {
+        let Some(kind) = schema["type"].as_str() else { return json!("anything") };
+        match (kind, &schema["enum"]) {
+            ("boolean", _) => json!(true),
             ("string", Value::Null) => json!("anything"),
             ("string", values) => values[0].clone(),
             ("integer" | "number", _) => json!(1),

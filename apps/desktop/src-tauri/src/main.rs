@@ -6,6 +6,7 @@ mod canvas_preview;
 mod check;
 mod commands;
 mod controllers;
+mod controller_test;
 mod copies;
 mod effect_preview;
 mod effects;

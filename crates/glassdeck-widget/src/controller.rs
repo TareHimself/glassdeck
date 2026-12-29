@@ -10,7 +10,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, start_keyboard};
 use glassdeck_luau::messages::{ScriptMessages, Sending};
-use glassdeck_luau::{LuaResultExt, PackageResources, Vm};
+use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm};
 use glassdeck_package::ResourceKind;
 use mlua::{Lua, MetaMethod, UserData, UserDataFields, UserDataMethods};
 
@@ -60,8 +60,9 @@ struct Live {
 
 impl Controller {
     /// Never fails: a controller whose script can't start turns nothing on and logs why.
-    pub fn start(installed: Installed, names: BTreeSet<String>) -> Self {
-        let run = ScriptRun::start(label(&installed), || Live::start(&installed, names));
+    /// `print` takes what the script prints, instead of the process's own output.
+    pub fn start(installed: Installed, names: BTreeSet<String>, print: Option<Print>) -> Self {
+        let run = ScriptRun::start(label(&installed), || Live::start(&installed, names, print));
         Self { installed, run, taken: BTreeSet::new() }
     }
 
@@ -105,12 +106,12 @@ fn label(installed: &Installed) -> String {
 }
 
 impl Live {
-    fn start(installed: &Installed, names: BTreeSet<String>) -> Result<Self> {
+    fn start(installed: &Installed, names: BTreeSet<String>, print: Option<Print>) -> Result<Self> {
         let package = &installed.package;
         let source = package.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", package.id()))?;
         let bridge = package.bridge_script()?;
         let switches: Shared = Rc::new(RefCell::new(Switches { names, ..Switches::default() }));
-        let start = KeyboardStart { source: &source, bridge: bridge.as_deref(), sending: Sending::Nothing, print: None, live: false };
+        let start = KeyboardStart { source: &source, bridge: bridge.as_deref(), sending: Sending::Nothing, print, live: false };
         let KeyboardVm { messages, vm, .. } = start_keyboard(start, &[], |vm, api| {
             let lua = vm.lua();
             lua.globals().set("layers", layers_api(lua, &switches)?).lua_context("installing layers")?;
@@ -209,7 +210,7 @@ mod tests {
             end)
         "#;
         let bridge = "export type focus = KeyboardState<string>";
-        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music", "Game"]));
+        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music", "Game"]), None);
         assert_eq!(controller.error(), None);
         assert_eq!(controller.take_on(), None, "nothing is on before the host says");
 
@@ -224,7 +225,7 @@ mod tests {
     #[test]
     fn a_name_the_theme_lacks_stops_the_controller_and_says_which_it_has() {
         let folder = std::env::temp_dir().join(format!("glassdeck-controller-missing-{}", std::process::id()));
-        let controller = Controller::start(installed(&folder, "layers.controlled.Games:set_active(true)", ""), names(&["Music"]));
+        let controller = Controller::start(installed(&folder, "layers.controlled.Games:set_active(true)", ""), names(&["Music"]), None);
         let error = controller.error().unwrap();
         assert!(error.contains(r#"no Controlled layer called "Games"; it has Music"#), "{error}");
         fs::remove_dir_all(&folder).unwrap();
@@ -238,7 +239,7 @@ mod tests {
             bridge.on_focus(function(app) error("broke") end)
         "#;
         let bridge = "export type focus = KeyboardState<string>";
-        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music"]));
+        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music"]), None);
         assert_eq!(controller.take_on(), Some(names(&["Music"])));
         assert_eq!(controller.take_on(), None);
 

@@ -8,7 +8,7 @@ use super::writing::with_ai;
 use super::*;
 
 /// Two clocks that look different, layers on both stacks, and a controller.
-fn full_room(name: &str) -> Room {
+pub(super) fn full_room(name: &str) -> Room {
     let room = Room::new(name);
     add_sample(&room.library(), "widgets/clock");
     changed_sample(&room.library(), "effects/hue-clock", &[("config.luau", "option(\"linger\", \"Linger\", field.range(1, 0, 5))\n")]);

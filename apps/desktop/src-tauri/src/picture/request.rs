@@ -1,14 +1,16 @@
 //! Checks what an AI asks for, and says what is allowed when it can't be done.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_key_layers::Options;
 use glassdeck_layout::key_id::KeyId;
 use glassdeck_luau::options::{Kind as OptionKind, OptionItem, OptionValue, OptionsScript, Panel};
 use glassdeck_mcp::{OptionValues, PressedKey};
-use glassdeck_package::{CONFIG_SCRIPT, DeckManifest, Kind, MANIFEST, QualifiedId, Resize, SourceCanvas, WidgetSize, read_script};
+use glassdeck_package::{BoardPictures, CONFIG_SCRIPT, Deck, DeckManifest, Kind, MANIFEST, NothingToCompile, QualifiedId, Resize, SourceCanvas, WidgetSize, pack_folder, read_script};
+use glassdeck_widget::Installed;
 
 use super::presses::Press;
 use crate::check::Target;
@@ -18,7 +20,7 @@ use crate::projects::ItemId;
 
 const LONGEST: f64 = 10.0;
 
-/// A package to draw, with a manifest that reads.
+/// A package to run, with a manifest that reads.
 pub struct Package {
     pub id: QualifiedId,
     pub folder: PathBuf,
@@ -29,7 +31,7 @@ impl Package {
     /// `target` is a library id, or one package's folder.
     pub fn find(target: &str, library: &Path) -> Result<Self> {
         match Target::parse(target)? {
-            Target::Item(ItemId::Layer { id, .. }) => bail!("{id} would be a layer's id. A picture can be of a widget, a background, a key effect or a key set, such as widget.local.user.clock"),
+            Target::Item(ItemId::Layer { id, .. }) => bail!("{id} would be a layer's id, and only a package can run, such as widget.local.user.clock. `keyboard_picture` shows layers"),
             Target::Item(item) => Self::open(item.find_in_library(library)?),
             Target::Folder(folder) => {
                 ensure!(folder.is_dir(), "there is no folder {}", folder.display());
@@ -58,6 +60,17 @@ impl Package {
         Ok(options.iter().filter(|(path, value)| !taken(path, value)).map(|(path, _)| path.clone()).collect())
     }
 
+    /// Built in `scratch`.
+    pub fn deck(&self, scratch: &Path) -> Result<Deck> {
+        pack_folder(&self.folder, &scratch.join(format!("{}.deck", self.id))).map_err(|e| self.unbuildable(&e))
+    }
+
+    /// `deck` as the keyboard gets it, for a package with nothing to compile.
+    pub fn installed(&self, deck: &Deck, scratch: &Path) -> Result<Installed> {
+        let board = deck.write_board(&scratch.join(format!("{}.board", self.id)), NothingToCompile, BoardPictures::AsTheyAre);
+        Ok(Installed { package: Rc::new(board.map_err(|e| self.unbuildable(&e))?), modified: SystemTime::now() })
+    }
+
     fn panel(&self) -> Result<Panel> {
         match self.config()? {
             Some(source) => OptionsScript::new(&source).first_pass().map_err(|e| self.unbuildable(&e)),
@@ -75,11 +88,11 @@ impl Package {
 }
 
 fn unbuildable(what: &str, why: &anyhow::Error) -> anyhow::Error {
-    anyhow!("there is no picture, because {what} can't be built: {why:#}\nRun `check` on it to find every mistake")
+    anyhow!("{what} can't be built: {why:#}\nRun `check` on it to find every mistake")
 }
 
 pub fn run_for(seconds: f64) -> Result<Duration> {
-    ensure!((0.0..=LONGEST).contains(&seconds), "a picture can be of 0 to {LONGEST} seconds after the start, not {seconds}");
+    ensure!((0.0..=LONGEST).contains(&seconds), "scripts can run for 0 to {LONGEST} seconds, not {seconds}");
     Ok(Duration::from_secs_f64(seconds))
 }
 
@@ -102,7 +115,7 @@ pub fn presses(asked: &[PressedKey], run_for: Duration, key_of: impl Fn(&str) ->
     for PressedKey { key, down_at, up_at } in asked {
         let time = |seconds: f64| Duration::try_from_secs_f64(seconds).map_err(|_| anyhow!("{seconds} isn't a time for {key}: times are seconds from the start"));
         let press = Press { key: key_of(key)?, down_at: time(*down_at)?, up_at: up_at.map(time).transpose()? };
-        ensure!(press.down_at <= run_for, "{key} goes down at {down_at} seconds, but the picture is taken at {}", run_for.as_secs_f64());
+        ensure!(press.down_at <= run_for, "{key} goes down at {down_at} seconds, but the run ends at {}", run_for.as_secs_f64());
         ensure!(press.up_at.is_none_or(|up| up > press.down_at), "{key} has to come up after it goes down at {down_at} seconds");
         ensure!(!presses.iter().any(|other| other.overlaps(&press)), "{key} goes down while it's already down. Give its first press an earlier up_at");
         presses.push(press);
@@ -119,7 +132,7 @@ pub fn keyboard_key(id: &str) -> Result<usize> {
 /// Fails unless one of `panels` has each option, and every one that does takes its value.
 pub fn check_options(asked: &OptionValues, panels: &[&Panel]) -> Result<()> {
     for (path, value) in asked {
-        ensure!(!panels.iter().any(|panel| panel.is_secret(path)), "{path} is a secret, and a script in a picture gets none");
+        ensure!(!panels.iter().any(|panel| panel.is_secret(path)), "{path} is a secret, and a script gets none here");
         let options: Vec<&OptionItem> = panels.iter().flat_map(|panel| panel.options()).filter(|option| option.path.as_str() == path).collect();
         ensure!(!options.is_empty(), "there is no option {path}: {}", known(panels));
         if let Some(refusing) = options.iter().find(|option| !takes(&option.kind, value)) {

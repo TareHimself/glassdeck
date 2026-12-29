@@ -59,15 +59,25 @@ impl KeyboardHalf for CanvasState {
     }
 }
 
-/// Runs the host half's timers and answers, and gives `keyboard` what it sent. The host half stops on its
-/// own errors, which go to `log`; the keyboard half's come back.
-pub fn step_host(running: &mut Option<HostSide>, keyboard: &dyn KeyboardHalf, log: &dyn Fn(String)) -> Result<()> {
-    let Some(host) = running else { return Ok(()) };
-    if let Err(e) = host.run_timers(Instant::now()).and_then(|()| host.run_answers()) {
+/// Runs the host half's timers and answers. It stops on its own errors, which go to `log`.
+pub fn run_host(running: &mut Option<HostSide>, log: &dyn Fn(String)) {
+    host_does(running, log, |host| host.run_timers(Instant::now()).and_then(|()| host.run_answers()));
+}
+
+/// Does `act` with the host half, if it's still running.
+pub fn host_does(running: &mut Option<HostSide>, log: &dyn Fn(String), act: impl FnOnce(&HostSide) -> Result<()>) {
+    if let Some(host) = running
+        && let Err(e) = act(host)
+    {
         log(format!("{e:#}; host.luau stopped"));
         *running = None;
-        return Ok(());
     }
+}
+
+/// Runs the host half, and gives `keyboard` what it sent. The keyboard half's errors come back.
+pub fn step_host(running: &mut Option<HostSide>, keyboard: &dyn KeyboardHalf, log: &dyn Fn(String)) -> Result<()> {
+    run_host(running, log);
+    let Some(host) = running else { return Ok(()) };
     if let Some(payload) = host.take_options() {
         keyboard.deliver_options(&payload)?;
     }

@@ -31,6 +31,11 @@ pub mod secrets;
 #[allow(dead_code, reason = "each OS uses its own parsers, but all are built everywhere so their tests run on any machine")]
 mod parse;
 
+/// The name of the app in front on your PC, or `None` when there is none.
+pub fn focused_app() -> Result<Option<String>> {
+    os::focused_app()
+}
+
 /// Calls `on_change` with the app's name each time a different app comes to the front of your PC.
 pub fn watch_focused_app(on_change: Box<dyn Fn(Option<String>) + Send>) -> Result<()> {
     os::watch_focused_app(on_change)

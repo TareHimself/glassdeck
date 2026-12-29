@@ -47,7 +47,7 @@ impl Effect {
         let print = log.printer(&id);
         let effect = open(Some(&board), &canvas, Some(print.clone())).inspect_err(|e| log.error(&id, e)).ok();
         let running = effect.map(|effect| {
-            let services = Services::silent();
+            let services = Services::silent(studio.internet);
             let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: None, options };
             let host = host_half(&board.with_extension("deck"), start).unwrap_or_else(|e| {
                 log.error(&id, &e.context("host.luau didn't start"));

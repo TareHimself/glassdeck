@@ -19,7 +19,8 @@ use tauri_specta::Event;
 use crate::check::{Folders, check};
 use crate::glassdeckd::{Glassdeckd, GlassdeckdError};
 use crate::native::native_libraries;
-use crate::picture::{keyboard_picture, picture};
+use crate::controller_test::test_controller;
+use crate::picture::{keyboard_picture, picture, run};
 use crate::projects::{self, AppliedSetup, ItemId, RunningApp};
 use crate::stills::Stills;
 use crate::videos::Conversions;
@@ -60,7 +61,7 @@ fn not_known(why: &GlassdeckdError) -> anyhow::Error {
         GlassdeckdError::NotRunning => "glassdeckd isn't running".to_owned(),
         other => format!("glassdeckd didn't answer as it should ({other:?})"),
     };
-    anyhow!("{why}, so what the keyboard shows isn't known. A picture can start from \"empty\" instead")
+    anyhow!("{why}, so what the keyboard shows isn't known")
 }
 
 /// Starts answering in the background. The app works without this, so a failure only goes to the log.
@@ -93,6 +94,8 @@ fn answer(call: &Call, Answers { folders, app }: &Answers) -> Result<Value> {
         Call::Keyboard {} => serde_json::to_value(keyboard::applied_keyboard(&folders.library, app.as_ref())?),
         Call::Picture(asked) => serde_json::to_value(picture(asked, folders)?),
         Call::KeyboardPicture(asked) => serde_json::to_value(keyboard_picture(asked, folders, app.as_ref())?),
+        Call::Run(asked) => serde_json::to_value(run(asked, folders)?),
+        Call::TestController(asked) => serde_json::to_value(test_controller(asked, folders, app.as_ref())?),
         Call::Import { folder, replace } => serde_json::to_value(projects::import(folder, replace, folders, app.as_ref())?),
     }?)
 }

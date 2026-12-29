@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
+use glassdeck_host::{HostSide, Internet, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::options::{Secrets, changed_secrets, read_values};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
@@ -266,12 +266,12 @@ impl Session {
 
     /// A session that reports nothing playing and has no secrets, for stills: widgets draw their placeholders.
     pub(crate) fn without_media(out: Out) -> Self {
-        Self::without_media_in(own_scratch(), out)
+        Self::without_media_in(own_scratch(), Internet::On, out)
     }
 
     /// The same, writing only in `scratch`.
-    pub(crate) fn without_media_in(scratch: PathBuf, out: Out) -> Self {
-        Self::with(scratch, out, Services::silent(), None, no_secrets())
+    pub(crate) fn without_media_in(scratch: PathBuf, internet: Internet, out: Out) -> Self {
+        Self::with(scratch, out, Services::silent(internet), None, no_secrets())
     }
 
     fn with(scratch: PathBuf, out: Out, services: Services, wake: Option<Wake>, secrets: Arc<ChosenSecrets>) -> Self {

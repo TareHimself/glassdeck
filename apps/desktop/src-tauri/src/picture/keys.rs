@@ -1,9 +1,8 @@
 //! What keys show, and their pixels.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use glassdeck_key_layers::doc::{KeyLayersDoc, Placed};
@@ -11,7 +10,6 @@ use glassdeck_key_layers::{Options, Shown, Slot, active, keyboard_label, view};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel};
 use glassdeck_mcp::{LogKind, OptionValues};
-use glassdeck_package::{BoardPictures, NothingToCompile, pack_folder};
 use glassdeck_widget::caps::{self, Cap, DrawnCap, Face, Labels};
 use glassdeck_widget::key_set::{KeySet, ShownKey, declare, placed_keys};
 use glassdeck_widget::{Installed, PackageScript, built_in_font};
@@ -103,13 +101,6 @@ impl RunningSet {
     }
 }
 
-/// The key set in `package`, built.
-fn installed(package: &Package, studio: &Studio) -> Result<Installed> {
-    let deck = studio.scratch.join(format!("{}.deck", package.id));
-    let built = pack_folder(&package.folder, &deck).and_then(|packed| packed.write_board(&deck.with_extension("board"), NothingToCompile, BoardPictures::AsTheyAre));
-    Ok(Installed { package: Rc::new(built.map_err(|e| package.unbuildable(&e))?), modified: SystemTime::now() })
-}
-
 /// The keyboard's keys, with what the layers put on them. A key set that stops gives its keys back.
 pub struct LayeredKeys {
     labels: Labels,
@@ -130,7 +121,7 @@ impl LayeredKeys {
         let mut sets = BTreeMap::new();
         let mut key_sets = BTreeMap::new();
         for (id, package) in &layers.key_sets {
-            let installed = installed(package, studio)?;
+            let installed = package.installed(&package.deck(studio.scratch)?, studio.scratch)?;
             key_sets.insert(id.clone(), declare(&installed.package).map_err(|e| package.unbuildable(&e))?);
             sets.insert(id.clone(), installed);
         }
@@ -225,7 +216,7 @@ struct PlacedKey {
 
 impl KeySheet {
     pub fn start(package: &Package, options: &OptionValues, studio: &Studio) -> Result<Self> {
-        let installed = installed(package, studio)?;
+        let installed = package.installed(&package.deck(studio.scratch)?, studio.scratch)?;
         let declared = declare(&installed.package).map_err(|e| package.unbuildable(&e))?;
         ensure!(!declared.is_empty(), "{} has no keys to draw. Its config.luau or manifest.json declares them", package.id);
         let config = key_set_config(package)?;
