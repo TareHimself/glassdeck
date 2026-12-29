@@ -21,7 +21,7 @@ fn stocked(name: &str, native: PathBuf) -> Room {
 }
 
 fn music(name: &str) -> Value {
-    json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { "KC_F7": { "set": MEDIA, "key": "play" } } })
+    json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { "F7": { "set": MEDIA, "id": "play", "type": "action" } } })
 }
 
 pub(super) fn write(file: &Path, bytes: impl AsRef<[u8]>) {
@@ -202,7 +202,7 @@ fn one_mistake_stops_the_whole_import_with_the_list_that_check_gives() {
         add_line(&room.project(), "local wrong: number = \"text\"");
         fs::remove_file(room.project().join(MEDIA).join("keyboard.luau")).unwrap();
         let mut typo = music("Typo");
-        typo["slots"]["KC_F7"]["key"] = json!("plya");
+        typo["slots"]["F7"]["id"] = json!("plya");
         add_layer(&room.project(), "typo", &typo);
         copy(&room.project().join(CLOCK), &room.project().join("same-id"));
         let before = files_of(&room.library());

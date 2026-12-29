@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import type { Listed } from "./library";
 import { importsOf, useImportCount } from "./imports";
-import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage } from "./bindings";
+import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage, type Value } from "./bindings";
 
 type Library<T> = Listed<{ items: T[]; unreadable: UnreadablePackage[] }>;
 
@@ -41,12 +41,25 @@ export function itemsOf<T>(listed: Listed<{ items: T[] }>): T[] {
   return listed.state === "ready" ? listed.items : [];
 }
 
+/** The layers `theme` uses that the library can't open. */
+export function unreadableLayers(theme: Theme, listed: Library<LayerItem>): UnreadablePackage[] {
+  const stacked = stackedLayers(theme);
+  return listed.state === "ready" ? listed.unreadable.filter((layer) => stacked.includes(layer.id)) : [];
+}
+
 /** What a placed key is, from its set's listing: null when the set or key isn't there. */
 export function keyOf(sets: KeySetSummary[], set: string, key: string): { set: KeySetSummary; key: SetKey } | null {
   const found = sets.find((s) => s.id === set);
   const declared = found?.keys.find((k) => k.id === key);
   return found && declared ? { set: found, key: declared } : null;
 }
+
+/** `key` of `set` as a layer places it: a designed key only changes the look, so it takes no options. */
+export function placedOf(set: string, key: SetKey): Placed {
+  return key.design ? { type: "visual", set, id: key.id } : { type: "action", set, id: key.id, options: {} };
+}
+
+export const optionsOf = (placed: Placed): Record<string, Value> => (placed.type === "action" ? placed.options : {});
 
 export function keysLabel(n: number): string {
   return `${n} ${n === 1 ? "key" : "keys"}`;
@@ -193,8 +206,8 @@ function placedWithOptions(sets: KeySetSummary[], layers: Layer[]): PlacedKey[] 
     Object.entries(layer.slots).flatMap(([slot, placed]) => {
       const set = sets.find((s) => s.id === placed.set && !s.problem);
       const setOptions = layer.sets[placed.set] ?? {};
-      if (!set || Object.keys(setOptions).length + Object.keys(placed.options).length === 0) return [];
-      return [{ slot: `${n}|${slot}|${placed.set}|${placed.key}`, stamp: `${stampOf(set)}|${placed.key}|${JSON.stringify([placed.options, setOptions])}`, set, setOptions, placed }];
+      if (!set || Object.keys(setOptions).length + Object.keys(optionsOf(placed)).length === 0) return [];
+      return [{ slot: `${n}|${slot}|${placed.set}|${placed.id}`, stamp: `${stampOf(set)}|${placed.id}|${JSON.stringify([optionsOf(placed), setOptions])}`, set, setOptions, placed }];
     }),
   );
 }
@@ -204,11 +217,11 @@ async function drawPlaced({ stamp, set, setOptions, placed }: PlacedKey) {
   const run = Symbol(stamp);
   drawing.set(stamp, run);
   const { w, h } = await panelKeySize();
-  const result = await commands.drawPlacedKey(set.id, placed.key, placed.options, setOptions, w, h);
+  const result = await commands.drawPlacedKey(set.id, placed.id, optionsOf(placed), setOptions, w, h);
   if (drawing.get(stamp) !== run) return;
   drawing.delete(stamp);
-  if (result.status === "error") return console.error(`drawing ${set.id}'s ${placed.key}`, result.error);
-  useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: { [placed.key]: result.data } } }));
+  if (result.status === "error") return console.error(`drawing ${set.id}'s ${placed.id}`, result.error);
+  useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: { [placed.id]: result.data } } }));
 }
 
 /** The face of the key in a slot of the `n`th layer, drawn with its options. A changed key keeps its last face until the new one is drawn. */
@@ -224,17 +237,17 @@ export function usePlacedFaces(sets: KeySetSummary[], layers: Layer[]): (n: numb
   }, [stamps]);
   useEffect(() => {
     for (const { slot, stamp, placed } of wanted) {
-      const src = drawn[stamp]?.[placed.key];
+      const src = drawn[stamp]?.[placed.id];
       if (src) last.current.set(slot, src);
     }
   }, [stamps, drawn]);
   return (n, slot) => {
     const placed = layers[n]?.slots[slot];
     if (!placed) return null;
-    const id = `${n}|${slot}|${placed.set}|${placed.key}`;
+    const id = `${n}|${slot}|${placed.set}|${placed.id}`;
     const own = wanted.find((k) => k.slot === id);
-    const src = own && (drawn[own.stamp]?.[placed.key] ?? last.current.get(id));
-    return src ? { src } : faceOf(placed.set, placed.key);
+    const src = own && (drawn[own.stamp]?.[placed.id] ?? last.current.get(id));
+    return src ? { src } : faceOf(placed.set, placed.id);
   };
 }
 

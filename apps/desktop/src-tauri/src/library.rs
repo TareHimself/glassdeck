@@ -107,12 +107,14 @@ pub enum LibraryError {
 }
 
 /// Why a library folder can't be opened as its package.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum Unopenable {
     NeedsNewerGlassdeck,
     ManifestMistake,
     FilesUnreadable,
+    /// A layer file that says something Glassdeck can't use; `reason` says what to write
+    LayerMistake { reason: String },
 }
 
 pub(crate) fn io(context: String) -> impl FnOnce(std::io::Error) -> LibraryError {
@@ -412,12 +414,11 @@ pub fn layer_files(root: &Path, ids: &[String]) -> Result<std::collections::BTre
     Ok(files)
 }
 
-/// The key set packages the layer files at `paths` use.
-pub fn layer_key_sets<'a>(paths: impl IntoIterator<Item = &'a String>) -> Result<std::collections::BTreeSet<String>, LibraryError> {
+/// The key set packages that `layers`, which are files by id, use.
+pub fn layer_key_sets(layers: &std::collections::BTreeMap<String, String>) -> Result<std::collections::BTreeSet<String>, LibraryError> {
     let mut sets = std::collections::BTreeSet::new();
-    for path in paths {
-        let text = fs::read_to_string(path).map_err(io(format!("reading {path}")))?;
-        let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).map_err(|e| failed(&format!("reading {path}"))(e.into()))?;
+    for (id, path) in layers {
+        let layer = crate::key_layers::usable_layer(Path::new(path)).map_err(|why| LibraryError::Unreadable { id: id.clone(), why })?;
         sets.extend(layer.sets.into_keys());
     }
     Ok(sets)

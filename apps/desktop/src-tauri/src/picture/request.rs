@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_key_layers::Options;
-use glassdeck_key_layers::doc::SlotName;
-use glassdeck_layout::Layout;
-use glassdeck_layout::keymap::{KeyAction, Keymap};
+use glassdeck_layout::key_id::KeyId;
 use glassdeck_luau::options::{Kind as OptionKind, OptionItem, OptionValue, OptionsScript, Panel};
 use glassdeck_mcp::{OptionValues, PressedKey};
 use glassdeck_package::{CONFIG_SCRIPT, DeckManifest, Kind, MANIFEST, QualifiedId, Resize, SourceCanvas, WidgetSize, read_script};
@@ -19,7 +17,6 @@ use crate::library::Dims;
 use crate::projects::ItemId;
 
 const LONGEST: f64 = 10.0;
-const FN: &str = "Fn";
 
 /// A package to draw, with a manifest that reads.
 pub struct Package {
@@ -50,12 +47,15 @@ impl Package {
 
     /// `asked`, when the package has those options and takes those values.
     pub fn options(&self, asked: &OptionValues) -> Result<Options> {
-        let panel = match self.config()? {
-            Some(source) => OptionsScript::new(&source).first_pass().map_err(|e| self.unbuildable(&e))?,
-            None => Panel { items: Vec::new() },
-        };
-        check_options(asked, &[&panel])?;
+        check_options(asked, &[&self.panel()?])?;
         Ok(asked.clone())
+    }
+
+    fn panel(&self) -> Result<Panel> {
+        match self.config()? {
+            Some(source) => OptionsScript::new(&source).first_pass().map_err(|e| self.unbuildable(&e)),
+            None => Ok(Panel { items: Vec::new() }),
+        }
     }
 
     pub fn config(&self) -> Result<Option<String>> {
@@ -103,18 +103,10 @@ pub fn presses(asked: &[PressedKey], run_for: Duration, key_of: impl Fn(&str) ->
     Ok(presses)
 }
 
-/// A key on the keyboard: a code, a position or `Fn`.
-pub fn keyboard_key(name: &str, keymap: &Keymap) -> Result<usize> {
-    let keys = Layout::new(LAYOUT).keys.len();
-    let found = if name == FN {
-        keymap.base().iter().position(|action| matches!(action, KeyAction::Layer { .. }))
-    } else {
-        SlotName::parse(name).ok().and_then(|slot| slot.resolve(keymap)).map(|slot| slot.index())
-    };
-    found.filter(|key| *key < keys).with_context(|| {
-        let codes = keymap.base().iter().filter_map(|action| if let KeyAction::Key { code, .. } = action { Some(code.as_str()) } else { None });
-        format!("the keyboard has no key {name}. It has {FN}, key:0 to key:{}, {}", keys - 1, codes.collect::<Vec<_>>().join(", "))
-    })
+/// Where the key with this id is on the keyboard in the picture.
+pub fn keyboard_key(id: &str) -> Result<usize> {
+    let key = KeyId::parse(id)?;
+    key.position(LAYOUT).with_context(|| format!("the keyboard in the picture has no {key}"))
 }
 
 /// Fails unless one of `panels` has each option, and every one that does takes its value.

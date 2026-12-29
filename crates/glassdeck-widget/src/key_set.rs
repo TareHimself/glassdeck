@@ -61,7 +61,7 @@ pub struct KeySend {
     pub down: bool,
 }
 
-/// The keys `package` declares: its `config.luau`'s, then its designed keys.
+/// What `package` declares: its `config.luau`'s actions, and its designed keys, which are visuals.
 pub fn declare<F: Format>(package: &Rc<Package<F>>) -> Result<DeclaredKeys> {
     Ok(Declared::read(package)?.keys())
 }
@@ -89,8 +89,8 @@ impl Declared {
     }
 
     fn keys(&self) -> DeclaredKeys {
-        let scripted = self.config.keys.iter().map(|key| (key.id.clone(), DeclaredKey { title: key.title.clone(), prevents_default: key.prevents_default }));
-        let designed = self.designed.iter().map(|(id, title)| (id.clone(), DeclaredKey { title: title.clone(), prevents_default: false }));
+        let scripted = self.config.keys.iter().map(|key| (key.id.clone(), DeclaredKey::Action { title: key.title.clone(), prevents_default: key.prevents_default }));
+        let designed = self.designed.iter().map(|(id, title)| (id.clone(), DeclaredKey::Visual { title: title.clone() }));
         scripted.chain(designed).collect()
     }
 
@@ -662,8 +662,8 @@ mod tests {
     fn config_luau_declares_the_keys() {
         let (_scratch, installed) = key_set("declares", CONFIG, PLAY);
         let declared = declare(&installed.package).unwrap();
-        assert_eq!(declared["play"], DeclaredKey { title: "Play".into(), prevents_default: true });
-        assert!(!declared["shift"].prevents_default);
+        assert_eq!(declared["play"], DeclaredKey::Action { title: "Play".into(), prevents_default: true });
+        assert!(!declared["shift"].prevents_default());
     }
 
     #[test]
@@ -737,7 +737,7 @@ mod tests {
         let designed = r##"[{ "id": "replay", "title": "Replay", "look": "icons/replay.svg", "tint": "#ff0000ff" }]"##;
         let (_scratch, installed) = designed_set("designed", None, "-- only designed keys", designed, &[("icons/replay.svg", WHITE_SQUARE)]);
         let declared = declare(&installed.package).unwrap();
-        assert_eq!(declared["replay"], DeclaredKey { title: "Replay".into(), prevents_default: false });
+        assert_eq!(declared["replay"], DeclaredKey::Visual { title: "Replay".into() });
 
         let mut set = KeySet::start(installed, None);
         set.show(vec![ShownKey { slot: 2, key: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }]);

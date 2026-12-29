@@ -894,7 +894,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
-  list_layers: () => ({ layers: state.layers.filter((l) => !state.brokenLayers.has(l.id)).map(layerItem).sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [...state.brokenLayers].map((id) => ({ id, why: "files_unreadable" as const })) }),
+  list_layers: () => ({ layers: state.layers.filter((l) => !state.brokenLayers.has(l.id)).map(layerItem).sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [...state.brokenLayers].map((id) => ({ id, why: { layer_mistake: { reason: 'on line 5: write "id" instead of "key"' } } })) }),
   create_layer: ({ layer }) => {
     const saved = layer as Layer;
     if (saved.name.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;

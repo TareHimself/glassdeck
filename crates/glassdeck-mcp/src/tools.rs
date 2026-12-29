@@ -252,7 +252,7 @@ fn keys_argument(more: &str) -> Value {
         "items": {
             "type": "object",
             "properties": {
-                "key": { "type": "string", "description": format!("A code such as KC_F7, a position such as key:84, or Fn. {more}") },
+                "key": { "type": "string", "description": format!("A key id, such as F7, Digit1, PageUp, LeftShift or LeftFn. {more}") },
                 "down_at": time("In seconds from the start. Left out, 0"),
                 "up_at": time("Left out, it's still held")
             },

@@ -118,7 +118,7 @@ pub async fn apply_theme(
     }
     let stacked: Vec<String> = theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| entry.layer.0.clone()).collect();
     let layers = in_library(move |root| library::layer_files(root, &stacked)).await.map_err(|error| ApplyError::Library { error })?;
-    used.extend(library::layer_key_sets(layers.values()).map_err(|error| ApplyError::Library { error })?);
+    used.extend(library::layer_key_sets(&layers).map_err(|error| ApplyError::Library { error })?);
     let copies = copies.inner().clone();
     let packages = in_library(move |root| {
         let failed = |e: anyhow::Error| library::failed("applying the theme")(e);
@@ -182,8 +182,8 @@ pub struct PanelLayout {
     pub keys: Vec<PanelRect>,
     /// Each key's label from the keymap's base layer, in the same order as `keys`
     pub labels: Vec<String>,
-    /// Each key's name in a layer file, or null for a key that switches layers
-    pub slots: Vec<Option<String>>,
+    /// Each key's id in a layer file, or null for an Fn key
+    pub slots: Vec<Option<&'static str>>,
     pub widget_area: PanelRect,
 }
 
@@ -197,7 +197,7 @@ pub fn panel_layout() -> PanelLayout {
     PanelLayout {
         keys: layout.keys.iter().map(rect).collect(),
         labels: (0..layout.keys.len()).map(|key| keymap.label(0, key)).collect(),
-        slots: key_layers::slot_names(&keymap),
+        slots: key_layers::placeable_ids(glassdeck_layout::Variant::Ansi),
         widget_area: rect(&layout.widget_area),
     }
 }

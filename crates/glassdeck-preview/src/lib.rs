@@ -9,7 +9,6 @@ use glow::HasContext;
 use glassdeck_draw::{Clock, InputValue, PANEL, Step, Values, render_size};
 use glassdeck_key_layers::StackEntry;
 use glassdeck_layout::Variant;
-use glassdeck_layout::keymap::Keymap;
 use glassdeck_package::{Canvas, CanvasFiles, Pass, RenderTarget, TargetFormat};
 use serde::Deserialize;
 use wasm_bindgen::JsCast;
@@ -96,12 +95,11 @@ fn js(error: anyhow::Error) -> JsError {
 }
 
 /// Which layer's key shows on each of the panel's keys, as JSON: `stack` is a theme's, and `library` has
-/// each layer's slot names by its id.
+/// the ids of the keys each layer puts something on, by the layer's id.
 #[wasm_bindgen(js_name = placedKeys)]
 pub fn placed_keys(stack: &str, library: &str) -> Result<String, JsError> {
-    let keymap = Keymap::default_for(Variant::Ansi);
     let stack: Vec<StackEntry> = serde_json::from_str(stack)?;
-    let placed = glassdeck_key_layers::preview::placed(&stack, &serde_json::from_str(library)?, &keymap);
+    let placed = glassdeck_key_layers::preview::placed(&stack, &serde_json::from_str(library)?, Variant::Ansi);
     Ok(serde_json::to_string(&placed)?)
 }
 

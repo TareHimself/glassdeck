@@ -360,16 +360,17 @@ fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
         "format": 1, "name": "Wrong",
         "sets": { &media: {}, nowhere: {} },
         "slots": {
-            "KC_F7": { "set": media, "key": "plya" },
-            "KC_F8": { "set": nowhere, "key": "a" },
-            "KC_NOPE": { "set": media, "key": "play" },
-            "F9": { "set": media, "key": "play" },
-            "KC_F10": { "set": shortcuts, "key": "mine" },
+            "F7": { "set": media, "id": "plya", "type": "action" },
+            "F8": { "set": nowhere, "id": "a", "type": "action" },
+            "KC_F9": { "set": media, "id": "play", "type": "action" },
+            "Pause": { "set": media, "id": "play", "type": "action" },
+            "F11": { "set": media, "id": "play", "type": "visual" },
+            "F10": { "set": shortcuts, "id": "mine", "type": "action" },
         }
     });
     let right = json!({
         "format": 1, "name": "Right", "sets": { &media: {}, &own: {} },
-        "slots": { "KC_F7": { "set": media, "key": "play" }, "key:3": { "set": own, "key": "mine" } }
+        "slots": { "F7": { "set": media, "id": "play", "type": "action" }, "F3": { "set": own, "id": "mine", "type": "action" } }
     });
     add_layer(&room.project(), "wrong", &wrong);
     add_layer(&room.project(), "right", &right);
@@ -380,14 +381,16 @@ fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
         let report = ai.check(room.project().to_str().unwrap()).await;
         let problems = report["problems"].as_array().unwrap();
         let found: BTreeMap<String, &Value> = problems.iter().map(|p| (format!("{} {}", p["in"].as_str().unwrap(), p["key"].as_str().unwrap_or("-")), p)).collect();
-        assert_eq!(found.keys().collect::<Vec<_>>(), ["wrong -", "wrong F9", "wrong KC_F10", "wrong KC_F7", "wrong KC_NOPE"], "{report:#}");
+        assert_eq!(found.keys().collect::<Vec<_>>(), ["wrong -", "wrong F10", "wrong F11", "wrong F7", "wrong KC_F9", "wrong Pause"], "{report:#}");
         assert!(found["wrong -"]["message"].as_str().unwrap().contains(nowhere));
-        assert!(found["wrong KC_F7"]["message"].as_str().unwrap().contains("plya"));
-        assert_eq!(found["wrong KC_NOPE"]["severity"], "warning");
+        assert!(found["wrong F7"]["message"].as_str().unwrap().contains("no action plya; it has mute"));
+        assert!(found["wrong F11"]["message"].as_str().unwrap().contains("write \"type\": \"action\""));
+        assert!(found["wrong KC_F9"]["message"].as_str().unwrap().contains("write F9"));
+        assert_eq!(found["wrong Pause"]["severity"], "warning");
 
         let library = ai.check("right").await;
         assert_eq!(library["problems"].as_array().unwrap().len(), 1, "the library's own set has no key mine: {library:#}");
-        assert_eq!(library["problems"][0]["key"], "key:3");
+        assert_eq!(library["problems"][0]["key"], "F3");
         app.abort();
     });
 }

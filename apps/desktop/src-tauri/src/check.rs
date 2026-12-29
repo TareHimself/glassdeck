@@ -2,7 +2,7 @@
 
 mod layers;
 mod package;
-mod problem;
+pub(crate) mod problem;
 pub mod project;
 
 use std::path::{Path, PathBuf};

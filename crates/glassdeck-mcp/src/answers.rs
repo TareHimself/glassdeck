@@ -114,7 +114,7 @@ pub enum Place {
         #[serde(skip_serializing_if = "Option::is_none")]
         column: Option<u32>,
     },
-    /// The keyboard key a layer puts something on, such as `KC_F7`
+    /// The id of the key a layer puts something on, such as `F7`
     Key { key: String },
     Unknown {},
 }

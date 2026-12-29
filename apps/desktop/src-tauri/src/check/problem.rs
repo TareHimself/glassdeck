@@ -84,9 +84,13 @@ pub fn details_problem(within: &str, text: &[u8], error: &anyhow::Error) -> Prob
 
 pub fn json_error(within: &str, file: &str, error: &serde_json::Error) -> Problem {
     let from_one = |at: usize| u32::try_from(at).ok().filter(|at| *at > 0);
+    error_at(within, in_file(file, from_one(error.line()), from_one(error.column())), json_message(error))
+}
+
+/// What's wrong, without the line and column that serde writes after it.
+pub fn json_message(error: &serde_json::Error) -> String {
     let text = error.to_string();
-    let message = text.split_once(" at line ").map_or(text.as_str(), |(message, _)| message);
-    error_at(within, in_file(file, from_one(error.line()), from_one(error.column())), message)
+    text.split_once(" at line ").map_or(text.clone(), |(message, _)| message.to_owned())
 }
 
 #[cfg(test)]

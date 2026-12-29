@@ -133,7 +133,7 @@ test("the Layer editor places a key dragged onto the keyboard", async ({ page })
   const media = "key_set.local.user.media";
   const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "keys")?.layer);
   expect(saved?.sets).toEqual({ [media]: {} });
-  expect(saved?.slots).toEqual({ KC_F8: { set: media, key: "play", options: {} }, KC_F9: { set: media, key: "next", options: {} } });
+  expect(saved?.slots).toEqual({ F8: { type: "action", set: media, id: "play", options: {} }, F9: { type: "action", set: media, id: "next", options: {} } });
 
   await page.getByRole("button", { name: "Remove from this layer" }).click();
   await expect(page.getByText("Nothing here in this layer. Drag a key here from below.")).toBeVisible();
@@ -208,6 +208,22 @@ test("saving a key set asks for its keys' faces again", async ({ page }) => {
   await expect.poll(drawn).toBe(before + 1);
 });
 
+test("the Layer editor saves scripted keys as actions and designed keys as visuals", async ({ page }) => {
+  const obs = "key_set.local.user.obs";
+  await page.goto("/layers/streaming");
+  await page.getByRole("button", { name: "Drag Record onto a key" }).dragTo(page.getByRole("button", { name: "1", exact: true }), { steps: 6 });
+  await page.getByRole("button", { name: "Drag Clip onto a key" }).dragTo(page.getByRole("button", { name: "PgUp", exact: true }), { steps: 6 });
+  await expect(page.getByText("Sent", { exact: true })).toBeVisible();
+  // The drag library ignores clicks for 50 ms after a drop
+  await expect(async () => {
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("button", { name: "Saved" })).toBeVisible({ timeout: 500 });
+  }).toPass();
+  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "streaming")?.layer);
+  expect(saved?.slots.Digit1).toEqual({ type: "action", set: obs, id: "record", options: {} });
+  expect(saved?.slots.PageUp).toEqual({ type: "visual", set: obs, id: "clip" });
+});
+
 test("a layer sets its key sets' options from the gear, and each placed key's on its card", async ({ page }) => {
   const obs = "key_set.local.user.obs";
   await page.goto("/layers/streaming");
@@ -231,7 +247,7 @@ test("a layer sets its key sets' options from the gear, and each placed key's on
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
   const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "streaming")?.layer);
-  expect(saved?.slots.KC_F2).toEqual({ set: obs, key: "scene", options: { number: 5 } });
+  expect(saved?.slots.F2).toEqual({ type: "action", set: obs, id: "scene", options: { number: 5 } });
 });
 
 test("a key set without options has no gear in a layer", async ({ page }) => {

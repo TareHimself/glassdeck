@@ -36,7 +36,7 @@ The first six only read. `make` and `copy` add files to the project folder and n
 
 `check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it and their key layers in `layers/`. A layer can use key sets from that folder and from your library.
 
-A layer's keys are checked against the keyboard's default keymap, so a key you've remapped yourself gives a warning.
+A layer names each key by its id, such as `F7` or `PageUp`. `api_types` lists them all. A key that only one kind of keyboard has, such as Insert on ANSI, gives a warning.
 
 ## Seeing what it made
 

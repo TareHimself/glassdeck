@@ -8,7 +8,7 @@ import { ChangedOnDisk } from "../components/ChangedOnDisk";
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
-import { itemsOf, keyOf, layerDraftOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
+import { itemsOf, keyOf, layerDraftOf, optionsOf, placedOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
 import { useLayerSource } from "../layerSource";
 import { describeLibraryError } from "../library";
 import { Button, Card, Inline, Stack, Text, Title } from "../ui";
@@ -44,7 +44,7 @@ function useLayerOptions(layer: Layer, picked: Placed | undefined): Record<strin
     void Promise.all(
       Object.entries(sets).map(async ([setId, values]) => {
         const mine = key?.set === setId ? key : null;
-        const result = await commands.keySetOptions(setId, values, mine?.key ?? null, mine?.options ?? {});
+        const result = await commands.keySetOptions(setId, values, mine?.id ?? null, mine ? optionsOf(mine) : {});
         return [setId, result.status === "ok" ? result.data : result.error] as const;
       }),
     ).then((entries) => {
@@ -135,8 +135,9 @@ export function LayerEditor() {
     const chip = event.active.data.current as ChipData;
     const target = keyUnder(event);
     const name = target === null ? null : slotNameAt(target);
-    if (target === null || !name) return;
-    change((l) => ({ ...l, slots: { ...l.slots, [name]: { set: chip.set, key: chip.key, options: {} } } }));
+    const key = keyOf(sets, chip.set, chip.key)?.key;
+    if (target === null || !name || !key) return;
+    change((l) => ({ ...l, slots: { ...l.slots, [name]: placedOf(chip.set, key) } }));
     setSlot(target);
   };
 
@@ -145,7 +146,7 @@ export function LayerEditor() {
     const name = slotNameAt(i);
     const isFn = name === null;
     return {
-      cap: name && placed ? { kind: "placed", face: placedFace(0, name), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : { kind: "plain" },
+      cap: name && placed ? { kind: "placed", face: placedFace(0, name), title: keyOf(sets, placed.set, placed.id)?.key.title ?? placed.id } : { kind: "plain" },
       background: isFn ? "var(--fn-dim)" : undefined,
       border: dragged?.over === i ? "2px dashed var(--slot-ring)" : i === slot ? "2px solid var(--slot-ring)" : placed ? "2px solid var(--accent-soft)" : undefined,
     };
@@ -165,7 +166,7 @@ export function LayerEditor() {
     .flatMap((setId) => (sets.find((s) => s.id === setId)?.keys ?? []).map((key) => ({ setId, key })));
   const placedCount = Object.keys(layer.slots).length;
   const current = slot === null ? undefined : placedAt(slot);
-  const currentKey = current ? keyOf(sets, current.set, current.key) : null;
+  const currentKey = current ? keyOf(sets, current.set, current.id) : null;
   const slotLabel = slot === null ? "" : layout.labels[slot] || "Space";
 
   const removePlaced = () => {
@@ -176,7 +177,7 @@ export function LayerEditor() {
   };
   const setOptions = (setId: string, path: string, value: Value) => change({ ...layer, sets: { ...layer.sets, [setId]: { ...layer.sets[setId], [path]: value } } });
   const keyOptions = (path: string, value: Value) => {
-    if (!pickedName || !current) return;
+    if (!pickedName || current?.type !== "action") return;
     change({ ...layer, slots: { ...layer.slots, [pickedName]: { ...current, options: { ...current.options, [path]: value } } } });
   };
   const hasSettings = (setId: string) => {
@@ -219,9 +220,9 @@ export function LayerEditor() {
               {current ? (
                 <>
                   <Inline gap="md">
-                    <KeyIcon face={pickedName ? placedFace(0, pickedName) : null} title={currentKey?.key.title ?? current.key} size="big" />
+                    <KeyIcon face={pickedName ? placedFace(0, pickedName) : null} title={currentKey?.key.title ?? current.id} size="big" />
                     <div className="flex-1 min-w-0">
-                      <Text weight="medium">{currentKey?.key.title ?? current.key}</Text>
+                      <Text weight="medium">{currentKey?.key.title ?? current.id}</Text>
                       <Text size="xs" tone="muted">
                         {setTitle(sets, current.set)}
                       </Text>
@@ -235,7 +236,7 @@ export function LayerEditor() {
                       {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
                     </Text>
                   </Inline>
-                  <Shown shown={options[current.set]} panel="key" chosen={current.options} onChange={keyOptions} />
+                  <Shown shown={options[current.set]} panel="key" chosen={optionsOf(current)} onChange={keyOptions} />
                   <Button variant="danger" size="compact" onClick={removePlaced}>
                     Remove from this layer
                   </Button>

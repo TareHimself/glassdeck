@@ -2,7 +2,8 @@
 
 use base64::Engine;
 use glassdeck_api::{AppliedLayer, AppliedPackage, AppliedTheme, LayerId};
-use glassdeck_layout::keymap::{KeyAction, Keymap};
+use glassdeck_layout::key_id::KeyId;
+use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::{Layout, Variant};
 use glassdeck_package::content_hash;
 use image::{Rgb, RgbImage};
@@ -182,7 +183,7 @@ fn an_ai_sees_every_kind_of_background_as_big_as_the_key_area() {
             assert!(seen.count([0, 0, 0]) < 1920 * 1080 / 2, "{id} is black");
             assert_eq!(seen.about["log"], json!([]), "{id}");
         }
-        let seen = picture(ai, json!({ "target": image, "keys": [{ "key": "KC_J" }] })).await.unwrap();
+        let seen = picture(ai, json!({ "target": image, "keys": [{ "key": "J" }] })).await.unwrap();
         assert!(seen.size() == PANEL && near(seen.middle(), [200, 40, 90]));
         assert!(seen.about["notes"][0].as_str().unwrap().contains("doesn't hear keys"));
     });
@@ -225,12 +226,12 @@ fn an_ai_sees_a_key_effect_on_keys_that_are_held_and_let_go() {
             };
             let usual = picture(ai, json!({ "target": effect })).await.unwrap();
             assert!(changed(&usual, 0..PANEL.0) > 100, "{effect} shows nothing on J");
-            let sides = picture(ai, json!({ "target": effect, "keys": [{ "key": "KC_ESCAPE" }, { "key": "KC_BACKSPACE" }] })).await.unwrap();
+            let sides = picture(ai, json!({ "target": effect, "keys": [{ "key": "Escape" }, { "key": "Backspace" }] })).await.unwrap();
             assert!(changed(&sides, 0..400) > 50 && changed(&sides, 1500..1920) > 50, "{effect} misses a held key");
             assert_eq!(changed(&sides, 800..1000), 0, "{effect} draws where no key is held");
-            let fading = picture(ai, json!({ "target": effect, "keys": [{ "key": "KC_J", "up_at": 0.1 }], "seconds": 0.2 })).await.unwrap();
+            let fading = picture(ai, json!({ "target": effect, "keys": [{ "key": "J", "up_at": 0.1 }], "seconds": 0.2 })).await.unwrap();
             assert!(changed(&fading, 0..PANEL.0) > 50, "{effect} is gone as soon as the key is up");
-            let gone = picture(ai, json!({ "target": effect, "keys": [{ "key": "KC_J", "up_at": 0.1 }], "seconds": 2 })).await.unwrap();
+            let gone = picture(ai, json!({ "target": effect, "keys": [{ "key": "J", "up_at": 0.1 }], "seconds": 2 })).await.unwrap();
             assert_eq!(changed(&gone, 0..PANEL.0), 0, "{effect} stays after the key is up");
         }
     });
@@ -330,12 +331,13 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
             (json!({ "target": filled, "options": { "level": 2 } }), "a number from 0 to 1"),
             (json!({ "target": filled, "options": { "fill": "red" } }), "#ff8800"),
             (json!({ "target": media, "options": { "fill": "#fff" } }), "the package has no options"),
-            (json!({ "target": media, "keys": [{ "key": "KC_J" }] }), "It has mute, next, play, prev, vol_down, vol_up"),
-            (json!({ "target": effect, "keys": [{ "key": "KC_NOPE" }] }), "KC_F7"),
-            (json!({ "target": effect, "keys": [{ "key": "key:500" }] }), "key:0 to key:"),
-            (json!({ "target": effect, "keys": [{ "key": "KC_J", "down_at": 1 }] }), "the picture is taken at 0.2"),
-            (json!({ "target": effect, "keys": [{ "key": "KC_J", "down_at": -1 }] }), "seconds from the start"),
-            (json!({ "target": effect, "keys": [{ "key": "KC_J" }, { "key": "KC_J", "down_at": 0.1 }] }), "already down"),
+            (json!({ "target": media, "keys": [{ "key": "J" }] }), "It has mute, next, play, prev, vol_down, vol_up"),
+            (json!({ "target": effect, "keys": [{ "key": "KC_J" }] }), "KC_J isn't a key id: write J"),
+            (json!({ "target": effect, "keys": [{ "key": "key:500" }] }), "such as F7"),
+            (json!({ "target": effect, "keys": [{ "key": "Pause" }] }), "has no Pause"),
+            (json!({ "target": effect, "keys": [{ "key": "J", "down_at": 1 }] }), "the picture is taken at 0.2"),
+            (json!({ "target": effect, "keys": [{ "key": "J", "down_at": -1 }] }), "seconds from the start"),
+            (json!({ "target": effect, "keys": [{ "key": "J" }, { "key": "J", "down_at": 0.1 }] }), "already down"),
             (json!({ "target": filled, "width": 100 }), "from 160 x 80 to 640 x 256"),
             (json!({ "target": media, "width": 100 }), "only a widget"),
             (json!({ "target": filled, "seconds": 10.5 }), "0 to 10 seconds"),
@@ -405,28 +407,28 @@ const PHOTO: [u8; 3] = [200, 40, 90];
 const OTHER_PHOTO: [u8; 3] = [20, 120, 140];
 const MEDIA: &str = "key_set.local.user.media";
 
-/// The key that sends `code`: its left, top, width and height.
-fn key(code: &str) -> [u32; 4] {
-    let at = Keymap::default_for(Variant::Ansi).base().iter().position(|action| matches!(action, KeyAction::Key { code: sent, .. } if sent == code)).unwrap();
+/// The left, top, width and height of the key with this id.
+fn key(id: &str) -> [u32; 4] {
+    let at = KeyId::parse(id).unwrap().position(Variant::Ansi).unwrap();
     let rect = Layout::new(Variant::Ansi).keys[at];
     [rect.x, rect.y, rect.width, rect.height].map(|side| side as u32)
 }
 
 impl Seen {
-    fn on_key(&self, code: &str) -> [u8; 3] {
-        let [x, y, w, h] = key(code);
+    fn on_key(&self, id: &str) -> [u8; 3] {
+        let [x, y, w, h] = key(id);
         self.at(x + w / 2, y + h * 3 / 4)
     }
 
-    fn key(&self, code: &str) -> RgbImage {
-        let [x, y, w, h] = key(code);
+    fn key(&self, id: &str) -> RgbImage {
+        let [x, y, w, h] = key(id);
         image::imageops::crop_imm(&self.picture, x, y, w, h).to_image()
     }
 }
 
-/// A layer called `name` with the media set's play key on `code`.
-fn play_on(code: &str, name: &str) -> Value {
-    json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { code: { "set": MEDIA, "key": "play" } } })
+/// A layer called `name` with the media set's play action on `key`.
+fn play_on(key: &str, name: &str) -> Value {
+    json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { key: { "set": MEDIA, "id": "play", "type": "action" } } })
 }
 
 /// The media keys, with a play key that is red, and green while held.
@@ -442,7 +444,7 @@ fn applied_room(name: &str, native: PathBuf) -> Room {
     add_image(&room.library(), "other", OTHER_PHOTO);
     let filled = changed_sample(&room.library(), "widgets/clock", &FILLED);
     add_pressable(&room.library());
-    add_layer(&room.library(), "music", &play_on("KC_F7", "Music"));
+    add_layer(&room.library(), "music", &play_on("F7", "Music"));
     apply(&room, json!({
         "format": 1,
         "background": { "package": photo },
@@ -471,7 +473,7 @@ fn an_ai_is_told_when_the_library_changed_since_the_user_applied_it() {
     let mut manifest: Value = serde_json::from_str(&fs::read_to_string(&clock).unwrap()).unwrap();
     manifest["details"]["min"] = json!({ "w": 200, "h": 100 });
     write(&clock, manifest.to_string());
-    add_layer(&room.library(), "music", &play_on("KC_F8", "Music"));
+    add_layer(&room.library(), "music", &play_on("F8", "Music"));
     with_ai(&room, async |ai| {
         let seen = key_area(ai, json!({})).await.unwrap();
         assert_eq!(seen.about["notes"], json!([
@@ -492,12 +494,12 @@ fn an_ai_sees_the_effect_over_the_background_and_widgets_and_keys_over_both() {
     let Some(native) = native_for_tests() else { return };
     let room = applied_room("area-stack", native);
     let filled = "widget.local.user.clock";
-    let [x, y, ..] = key("KC_G");
+    let [x, y, ..] = key("G");
     let widget = json!({ "package": filled, "x": x, "y": y, "w": 200, "h": 100, "options": { "fill": "#0000ff" } });
-    add_layer(&room.library(), "on-widget", &play_on("KC_H", "On the widget"));
+    add_layer(&room.library(), "on-widget", &play_on("H", "On the widget"));
     with_ai(&room, async |ai| {
         let ask = |effect: bool, widgets: Value, layers: Value| {
-            let mut asked = json!({ "widgets": widgets, "layers": layers, "keys": [{ "key": "KC_G" }] });
+            let mut asked = json!({ "widgets": widgets, "layers": layers, "keys": [{ "key": "G" }] });
             if effect {
                 asked["effect"] = json!({ "package": "effect.core.glassdeck.ring" });
             }
@@ -506,13 +508,13 @@ fn an_ai_sees_the_effect_over_the_background_and_widgets_and_keys_over_both() {
         let plain = key_area(ai, ask(false, json!([]), json!([]))).await.unwrap();
         assert_eq!(plain.size(), PANEL);
         let ring = key_area(ai, ask(true, json!([]), json!([]))).await.unwrap();
-        assert!(differing(&plain.key("KC_G"), &ring.key("KC_G")) > 200, "no effect over the background");
-        assert_eq!(differing(&plain.key("KC_ESCAPE"), &ring.key("KC_ESCAPE")), 0);
+        assert!(differing(&plain.key("G"), &ring.key("G")) > 200, "no effect over the background");
+        assert_eq!(differing(&plain.key("Escape"), &ring.key("Escape")), 0);
         let under = key_area(ai, ask(false, json!([widget]), json!(["on-widget"]))).await.unwrap();
         let over = key_area(ai, ask(true, json!([widget]), json!(["on-widget"]))).await.unwrap();
         let [red, green, blue] = over.at(x + 4, y + 90);
         assert!(red < 40 && green < 40 && blue > 150, "the widget isn't there, darkened by the key over it: {:?}", (red, green, blue));
-        assert!(near(over.on_key("KC_H"), RED), "the key is under the widget: {:?}", over.on_key("KC_H"));
+        assert!(near(over.on_key("H"), RED), "the key is under the widget: {:?}", over.on_key("H"));
         let widget_on_g = |seen: &Seen| image::imageops::crop_imm(&seen.picture, x + 8, y + 8, 80, 80).to_image();
         assert!(differing(&widget_on_g(&plain), &widget_on_g(&ring)) > 200, "the effect isn't where the widget goes");
         assert_eq!(differing(&widget_on_g(&under), &widget_on_g(&over)), 0, "the effect is over the widget");
@@ -524,9 +526,9 @@ fn an_ai_starts_from_what_the_user_applied_and_replaces_only_what_it_names() {
     let Some(native) = native_for_tests() else { return };
     let room = applied_room("area-applied", native);
     add_sample(&room.library(), "effects/ripple");
-    add_layer(&room.library(), "more", &play_on("KC_J", "More"));
-    let mut cover = play_on("KC_F7", "Cover");
-    cover["slots"]["KC_F7"]["key"] = json!("mute");
+    add_layer(&room.library(), "more", &play_on("J", "More"));
+    let mut cover = play_on("F7", "Cover");
+    cover["slots"]["F7"]["id"] = json!("mute");
     add_layer(&room.library(), "cover", &cover);
     apply(&room, json!({
         "format": 1,
@@ -542,13 +544,13 @@ fn an_ai_starts_from_what_the_user_applied_and_replaces_only_what_it_names() {
                 holding["keys"] = json!([{ "key": key }]);
                 holding
             };
-            let (g, with_fn) = (key_area(ai, holding("KC_G")).await.unwrap(), key_area(ai, holding("Fn")).await.unwrap());
+            let (g, with_fn) = (key_area(ai, holding("G")).await.unwrap(), key_area(ai, holding("LeftFn")).await.unwrap());
             assert_eq!(g.about["notes"], json!([]));
             let (behind, corner) = (g.at(BEHIND_KEYS.0, BEHIND_KEYS.1), g.at(4, 40));
             assert!(near(behind, background) && near(corner, widget), "{asked}: {behind:?} {corner:?}");
-            assert_eq!((near(g.on_key("KC_F7"), RED), near(with_fn.on_key("KC_J"), RED)), (f7, fn_j), "{asked}");
-            assert!(differing(&g.key("KC_G"), &with_fn.key("KC_G")) > 200, "{asked}: no effect");
-            g.key("KC_G")
+            assert_eq!((near(g.on_key("F7"), RED), near(with_fn.on_key("J"), RED)), (f7, fn_j), "{asked}");
+            assert!(differing(&g.key("G"), &with_fn.key("G")) > 200, "{asked}: no effect");
+            g.key("G")
         };
         let ring = check(json!({}), PHOTO, BLUE, true, true).await;
         let ripple = check(json!({ "effect": { "package": "effect.local.user.ripple" } }), PHOTO, BLUE, true, true).await;
@@ -577,7 +579,7 @@ fn an_ai_starts_from_empty_without_glassdeckd() {
     with_ai(&room, async |ai| {
         let empty = key_area(ai, json!({ "start_from": "empty" })).await.unwrap();
         assert!(empty.size() == PANEL && near(empty.at(BEHIND_KEYS.0, BEHIND_KEYS.1), DARK));
-        assert!(empty.key("KC_J").pixels().any(|pixel| pixel.0.iter().all(|c| *c > 150)), "J has no label");
+        assert!(empty.key("J").pixels().any(|pixel| pixel.0.iter().all(|c| *c > 150)), "J has no label");
         let refused = key_area(ai, json!({})).await.map(|_| ()).unwrap_err();
         assert!(refused.contains("glassdeckd isn't running") && refused.contains("\"empty\""), "{refused}");
     });
@@ -588,12 +590,12 @@ fn an_ai_sees_its_projects_packages_and_layers_before_the_librarys() {
     let Some(native) = native_for_tests() else { return };
     let room = applied_room("area-project", native);
     changed_sample(&room.project(), "widgets/clock", &[("config.luau", &FILLED[0].1.replace("#ff0000", "#0000ff")), FILLED[1]]);
-    add_layer(&room.project(), "music", &play_on("KC_F2", "Music"));
+    add_layer(&room.project(), "music", &play_on("F2", "Music"));
     with_ai(&room, async |ai| {
         let library = key_area(ai, json!({})).await.unwrap();
-        assert!(near(library.at(4, 40), RED) && near(library.on_key("KC_F7"), RED) && !near(library.on_key("KC_F2"), RED));
+        assert!(near(library.at(4, 40), RED) && near(library.on_key("F7"), RED) && !near(library.on_key("F2"), RED));
         let project = key_area(ai, json!({ "folder": room.project() })).await.unwrap();
-        assert!(near(project.at(4, 40), BLUE) && near(project.on_key("KC_F2"), RED) && !near(project.on_key("KC_F7"), RED));
+        assert!(near(project.at(4, 40), BLUE) && near(project.on_key("F2"), RED) && !near(project.on_key("F7"), RED));
     });
 }
 
@@ -601,31 +603,31 @@ fn an_ai_sees_its_projects_packages_and_layers_before_the_librarys() {
 fn an_ai_sees_other_keys_while_fn_or_shift_is_held() {
     let room = Room::new("area-modifiers");
     add_pressable(&room.library());
-    add_layer(&room.library(), "music", &play_on("KC_F7", "Music"));
-    add_layer(&room.library(), "more", &play_on("KC_J", "More"));
+    add_layer(&room.library(), "music", &play_on("F7", "Music"));
+    add_layer(&room.library(), "more", &play_on("J", "More"));
     with_ai(&room, async |ai| {
         let mut held = async |keys: Value| key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "fn_layers": ["more"], "keys": keys })).await.unwrap();
         let plain = held(json!([])).await;
-        assert!(near(plain.on_key("KC_F7"), RED) && !near(plain.on_key("KC_J"), RED));
-        let with_fn = held(json!([{ "key": "Fn" }])).await;
-        assert!(!near(with_fn.on_key("KC_F7"), RED) && near(with_fn.on_key("KC_J"), RED));
+        assert!(near(plain.on_key("F7"), RED) && !near(plain.on_key("J"), RED));
+        let with_fn = held(json!([{ "key": "LeftFn" }])).await;
+        assert!(!near(with_fn.on_key("F7"), RED) && near(with_fn.on_key("J"), RED));
         let keymap = Keymap::default_for(Variant::Ansi);
-        let same = |layer: usize, shift: bool, code: &str| {
-            let at = keymap.base().iter().position(|action| matches!(action, KeyAction::Key { code: sent, .. } if sent == code)).unwrap();
+        let same = |layer: usize, shift: bool, id: &str| {
+            let at = KeyId::parse(id).unwrap().position(Variant::Ansi).unwrap();
             keymap.label(0, at) == if shift { keymap.shifted_label(layer, at) } else { keymap.label(layer, at) }
         };
-        for code in ["KC_F1", "KC_1", "KC_COMMA", "KC_K"] {
-            assert_eq!(differing(&plain.key(code), &with_fn.key(code)) < 20, same(1, false, code), "{code} with Fn");
+        for id in ["F1", "Digit1", "Comma", "K"] {
+            assert_eq!(differing(&plain.key(id), &with_fn.key(id)) < 20, same(1, false, id), "{id} with Fn");
         }
-        let shifted = held(json!([{ "key": "KC_LEFT_SHIFT" }])).await;
-        for code in ["KC_F1", "KC_1", "KC_COMMA", "KC_K"] {
-            assert_eq!(differing(&plain.key(code), &shifted.key(code)) < 20, same(0, true, code), "{code} with Shift");
+        let shifted = held(json!([{ "key": "LeftShift" }])).await;
+        for id in ["F1", "Digit1", "Comma", "K"] {
+            assert_eq!(differing(&plain.key(id), &shifted.key(id)) < 20, same(0, true, id), "{id} with Shift");
         }
-        let let_go = held(json!([{ "key": "Fn", "up_at": 0.1 }, { "key": "KC_F7", "down_at": 0.15 }])).await;
-        assert!(near(let_go.on_key("KC_F7"), GREEN) && !near(let_go.on_key("KC_J"), RED));
-        let held_across_fn = json!([{ "key": "KC_F7", "up_at": 0.1 }, { "key": "Fn", "down_at": 0.05, "up_at": 0.15 }]);
+        let let_go = held(json!([{ "key": "LeftFn", "up_at": 0.1 }, { "key": "F7", "down_at": 0.15 }])).await;
+        assert!(near(let_go.on_key("F7"), GREEN) && !near(let_go.on_key("J"), RED));
+        let held_across_fn = json!([{ "key": "F7", "up_at": 0.1 }, { "key": "LeftFn", "down_at": 0.05, "up_at": 0.15 }]);
         let started_again = key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "keys": held_across_fn })).await.unwrap();
-        assert!(near(started_again.on_key("KC_F7"), RED), "the keyboard starts the set again, and it knows of no key: {:?}", started_again.on_key("KC_F7"));
+        assert!(near(started_again.on_key("F7"), RED), "the keyboard starts the set again, and it knows of no key: {:?}", started_again.on_key("F7"));
     });
 }
 
@@ -634,9 +636,9 @@ fn an_ai_reads_the_error_of_a_key_set_that_fn_hides_at_once() {
     let room = Room::new("area-hidden-error");
     for script in ["script.keys.play.on_pressed(function() error(\"no more\") end)", "error(\"no more\")"] {
         changed_sample(&room.library(), "key-sets/media", &[("keyboard.luau", script)]);
-        add_layer(&room.library(), "music", &play_on("KC_F7", "Music"));
+        add_layer(&room.library(), "music", &play_on("F7", "Music"));
         with_ai(&room, async |ai| {
-            let seen = key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "keys": [{ "key": "KC_F7" }, { "key": "Fn" }] })).await.unwrap();
+            let seen = key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "keys": [{ "key": "F7" }, { "key": "LeftFn" }] })).await.unwrap();
             assert!(seen.logged(MEDIA, "error", "no more"), "{script}: {:#}", seen.about);
         });
     }
@@ -646,7 +648,7 @@ fn an_ai_reads_the_error_of_a_key_set_that_fn_hides_at_once() {
 fn an_ai_sees_a_controlled_layer_only_when_it_turns_it_on() {
     let Some(native) = native_for_tests() else { return };
     let room = applied_room("area-controlled", native);
-    add_layer(&room.library(), "game", &play_on("KC_F3", "Game"));
+    add_layer(&room.library(), "game", &play_on("F3", "Game"));
     apply(&room, json!({
         "format": 1,
         "background": { "package": "background.local.user.photo" },
@@ -654,9 +656,9 @@ fn an_ai_sees_a_controlled_layer_only_when_it_turns_it_on() {
     }));
     with_ai(&room, async |ai| {
         let off = key_area(ai, json!({})).await.unwrap();
-        assert!(!near(off.on_key("KC_F3"), RED) && near(off.on_key("KC_F7"), RED));
+        assert!(!near(off.on_key("F3"), RED) && near(off.on_key("F7"), RED));
         let on = key_area(ai, json!({ "controlled_on": ["game"] })).await.unwrap();
-        assert!(near(on.on_key("KC_F3"), RED) && near(on.on_key("KC_F7"), RED));
+        assert!(near(on.on_key("F3"), RED) && near(on.on_key("F7"), RED));
         let refused = key_area(ai, json!({ "controlled_on": ["music"] })).await.map(|_| ()).unwrap_err();
         assert!(refused.contains("they are game"), "{refused}");
     });
