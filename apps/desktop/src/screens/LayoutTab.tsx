@@ -22,8 +22,9 @@ import { placedOnPanel } from "../components/KeyPreview";
 import { overviewClass } from "../components/OverviewParts";
 import { gripsFor, SelectionFrame } from "../components/SelectionFrame";
 import { BackgroundThumb, thumbClass } from "../components/Thumbs";
-import { setDraft } from "../draft";
+import { setDraft, useDraft } from "../draft";
 import { RING_TITLE, useEffectStill } from "../effects";
+import { canRunOnHost } from "../library";
 import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
 import { pngUrl } from "../previews";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
@@ -355,11 +356,19 @@ function WidgetFrame({ index, widget, ghost, title, summary, panelWidth, onDrag,
   );
 }
 
+/** The place of the selected widget in the draft's list, until another list takes its place. */
+function useSelectedWidget(added: number | null) {
+  const list = useDraft((s) => s.widgetLists);
+  const [selected, setSelected] = useState({ at: added, list });
+  const select = useCallback((at: number | null) => setSelected({ at, list: useDraft.getState().widgetLists }), []);
+  return [selected.list === list ? selected.at : null, select] as const;
+}
+
 /** The Overview's Layout tab: the widgets placed on the keyboard, and what's behind them. */
 export function useLayoutTab(draft: Theme, picture: Picture, shown: boolean): OverviewTab {
   const { layout, library, background, known } = picture;
   const added = addedWidget(useLocation().state);
-  const [selected, setSelected] = useState<number | null>(added);
+  const [selected, setSelected] = useSelectedWidget(added);
   const panel = useRef<HTMLDivElement>(null);
   const [measurePanel, panelWidth] = useWidth();
   const panelRef = useCallback(
@@ -379,7 +388,6 @@ export function useLayoutTab(draft: Theme, picture: Picture, shown: boolean): Ov
   const [optionsOpen, setOptionsOpen] = useState(false);
   useEffect(() => setOptionsOpen(false), [background.id]);
 
-  const canRunOnHost = known?.kind === "canvas" && known.id !== BUILT_IN_BACKGROUND;
   const effectId = draft.effect?.package ?? null;
   const savedEffect = effectId ? library.effects.find((e) => e.id === effectId) : undefined;
   const effectTitle = effectId === null ? NO_EFFECT : effectId === BUILT_IN_EFFECT ? RING_TITLE : (savedEffect?.title ?? (library.read.effects ? MISSING_EFFECT : effectId));
@@ -434,7 +442,7 @@ export function useLayoutTab(draft: Theme, picture: Picture, shown: boolean): Ov
             editable={!!known && background.id !== BUILT_IN_BACKGROUND}
             hasOptions={!!optionsSource}
             onOptions={() => setOptionsOpen(true)}
-            runsOn={canRunOnHost ? (draft.background.runs_on ?? "keyboard") : null}
+            runsOn={known && canRunOnHost(known) ? (draft.background.runs_on ?? "keyboard") : null}
             onRunsOn={(runs_on) => setDraft((d) => ({ ...d, background: { ...d.background, runs_on } }))}
           />
           <EffectCard id={effectId} title={effectTitle} saved={savedEffect} />

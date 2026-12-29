@@ -122,54 +122,58 @@ export function applyState(at: ApplyAt): ApplyState {
   return at.applying ? "applying" : "ready";
 }
 
-/**
- * Sends a theme to the keyboard, as the Overview's Apply does; what went wrong, worded for the user.
- */
+/** Sends a theme to the keyboard. Why that failed, worded for the user, or null if it's applied. */
+export async function sendTheme(theme: Theme): Promise<string | null> {
+  const result = await commands.applyTheme(theme);
+  void refreshWaitingSecrets();
+  if (result.status === "ok") return null;
+  const { connection } = useGlassdeckd.getState();
+  const keyboard = connection.state === "connected" ? keyboardProblem(connection.status.link.connection) : null;
+  const error = result.error;
+  switch (error.kind) {
+    case "glassdeckd":
+      return keyboard ?? describeError(error.error);
+    case "secrets":
+      return "Your secrets couldn't be kept. The app log has the details.";
+    case "library":
+      return describeLibraryError(error.error);
+  }
+}
+
+/** Applies a theme as the Overview's Apply does, and keeps what went wrong. */
 export function useApplyTheme() {
-  const connection = useGlassdeckd((s) => s.connection);
   const [applying, setApplying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   const apply = async (theme: Theme): Promise<boolean> => {
     setApplying(true);
-    const result = await commands.applyTheme(theme);
+    const why = await sendTheme(theme);
     setApplying(false);
-    void refreshWaitingSecrets();
-    if (result.status === "ok") {
-      setProblem(null);
-      return true;
-    }
-    const error = result.error;
-    const keyboard = connection.state === "connected" ? keyboardProblem(connection.status.link.connection) : null;
-    switch (error.kind) {
-      case "glassdeckd":
-        setProblem(keyboard ?? describeError(error.error));
-        break;
-      case "secrets":
-        setProblem("Your secrets couldn't be kept. The app log has the details.");
-        break;
-      case "library":
-        setProblem(describeLibraryError(error.error));
-    }
-    return false;
+    setProblem(why);
+    return why === null;
   };
 
   return { apply, applying, problem };
 }
 
-/** Where an editor's Apply to keyboard puts its package in the theme. */
-export type ThemePlace = "background" | "effect";
+/** What an editor's Apply to keyboard puts in the theme. A picture or video is a "picture". */
+export type ThemePlace = "canvas" | "picture" | "effect";
 
 /** The package the theme has in `place`, if any. */
 export function packageIn(theme: Theme, place: ThemePlace): string | null {
-  return place === "background" ? theme.background.package : (theme.effect?.package ?? null);
+  return place === "effect" ? (theme.effect?.package ?? null) : theme.background.package;
+}
+
+/** The theme with another background. A canvas stays where the one before ran, and the rest only runs on the keyboard. */
+export function withBackground(theme: Theme, id: string, canRunOnHost: boolean): Theme {
+  if (theme.background.package === id) return theme;
+  return { ...theme, background: { package: id, options: {}, runs_on: canRunOnHost ? theme.background.runs_on : "keyboard" } };
 }
 
 /** The draft with `id` in `place`, keeping that package's chosen options if it was already there. */
 export function withPackage(theme: Theme, place: ThemePlace, id: string): Theme {
-  if (packageIn(theme, place) === id) return theme;
-  const chosen = { package: id, options: {} };
-  return place === "background" ? { ...theme, background: chosen } : { ...theme, effect: chosen };
+  if (place !== "effect") return withBackground(theme, id, place === "canvas");
+  return packageIn(theme, place) === id ? theme : { ...theme, effect: { package: id, options: {} } };
 }
 
 /** Puts `id` in `place` in the draft and applies the draft. */

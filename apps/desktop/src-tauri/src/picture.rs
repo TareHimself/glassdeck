@@ -29,8 +29,10 @@ use area::KeyArea;
 use log::Log;
 use package::{Asked, run_package};
 use presses::{KeyChange, Press, changes};
-use request::Package;
-pub use setup::{changed_since_applied, left_out, not_shown};
+pub use keys::check_layers;
+pub use request::Package;
+pub use setup::{Chosen, Layers, changed_since_applied, left_out, not_shown};
+pub(crate) use setup::Shelf;
 use setup::Setup;
 
 pub const STEP: Duration = Duration::from_millis(16);

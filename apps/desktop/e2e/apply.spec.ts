@@ -20,9 +20,12 @@ test("Apply puts its package in the draft's background or key effect, keeping th
     background: { package: "background.local.user.aurora", options: { speed: 2 } },
     effect: { package: "effect.local.user.sparkle", options: { size: 3 } },
   };
-  expect(withPackage(theme, "background", "background.local.user.aurora")).toBe(theme);
+  expect(withPackage(theme, "canvas", "background.local.user.aurora")).toBe(theme);
   expect(withPackage(theme, "effect", "effect.local.user.sparkle")).toBe(theme);
-  expect(withPackage(theme, "background", "background.local.user.rain")).toEqual({ ...theme, background: { package: "background.local.user.rain", options: {} } });
+  const onThisDevice: Theme = { ...theme, background: { ...theme.background, runs_on: "host" } };
+  const rain = (runs_on: "host" | "keyboard") => ({ package: "background.local.user.rain", options: {}, runs_on });
+  expect(withPackage(onThisDevice, "canvas", "background.local.user.rain").background).toEqual(rain("host"));
+  expect(withPackage(onThisDevice, "picture", "background.local.user.rain").background).toEqual(rain("keyboard"));
   expect(withPackage(theme, "effect", "effect.local.user.glow")).toEqual({ ...theme, effect: { package: "effect.local.user.glow", options: {} } });
   expect(withPackage({ ...theme, effect: null }, "effect", "effect.local.user.glow").effect).toEqual({ package: "effect.local.user.glow", options: {} });
 });

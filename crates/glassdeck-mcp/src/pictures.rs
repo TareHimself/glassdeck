@@ -49,7 +49,7 @@ pub struct KeyboardPictureRequest {
     #[serde(default)]
     pub folder: Option<String>,
     #[serde(default)]
-    pub background: Option<ChosenPackage>,
+    pub background: Option<ChosenBackground>,
     #[serde(default)]
     pub effect: Option<ChosenPackage>,
     #[serde(default)]
@@ -83,6 +83,24 @@ pub struct ChosenPackage {
     pub package: String,
     #[serde(default)]
     pub options: OptionValues,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChosenBackground {
+    pub package: String,
+    #[serde(default)]
+    pub options: OptionValues,
+    /// `keyboard` always gives it. An AI may leave it out
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<RunsOn>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunsOn {
+    Keyboard,
+    Pc,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

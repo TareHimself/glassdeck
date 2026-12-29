@@ -167,6 +167,16 @@
       ],
       "instead": "Services::silent() in crates/glassdeck-host/src/lib.rs, where nothing plays and a script can't change the volume",
       "why": "the picture tools say that nothing is playing and that they only read, so a script must not hear the PC or change its sound"
+    },
+    {
+      "name": "log of a board",
+      "pattern": "script_log\\.of\\((?!BUILT_IN_BACKGROUND)",
+      "in": [
+        "crates/glassdeck-receiver/src/director.rs",
+        "crates/glassdeck-receiver/src/key_effect.rs"
+      ],
+      "instead": "ScriptLog::of_board in crates/glassdeck-receiver/src/script_log.rs",
+      "why": "A background or key effect can have no keyboard.luau. Its problems would be told to an AI as errors of a script that is not there"
     }
   ]
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{ControllerTest, KeyboardPictureRequest, PictureRequest, RunRequest};
+use crate::{ApplyRequest, ControllerTest, KeyboardPictureRequest, PictureRequest, RunRequest};
 
 /// One tool with its arguments.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +37,7 @@ pub enum Call {
     Run(RunRequest),
     TestController(ControllerTest),
     ScriptLog {},
+    AskToApply(ApplyRequest),
 }
 
 impl Call {
@@ -73,7 +74,7 @@ pub struct Tool {
     pub internet: bool,
 }
 
-/// What a tool does to files, in a project folder or the library.
+/// What a tool does to files, in a project folder or the library, or to the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Writes {
     Nothing,
@@ -148,7 +149,7 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "import",
             description: "Put a project folder's packages and layers in the user's library, all or none. The folder is one package, or has packages in it and their layers in layers/. \
-                          The keyboard only changes once the user presses Apply in Glassdeck. If `check` finds mistakes, nothing is imported and you get them. If the user changed or \
+                          The keyboard only changes once the user applies it, which `ask_to_apply` asks for. If `check` finds mistakes, nothing is imported and you get them. If the user changed or \
                           deleted something since this folder last had it, nothing is imported and you get what differs: put it in your files, then import again with `replace`.",
             arguments: arguments(
                 &json!({
@@ -170,13 +171,14 @@ pub fn tools() -> Vec<Tool> {
         run(),
         test_controller(),
         script_log(),
+        ask_to_apply(),
     ]
 }
 
 fn keyboard() -> Tool {
     Tool {
         name: "keyboard",
-        description: "Read the setup the user last applied to the keyboard, as text: the background, the key effect, each widget with its place, the options chosen for them, and the ids of the \
+        description: "Read the setup the user last applied to the keyboard, as text: the background, the key effect, each widget with its place, the options chosen for them, whether the background runs on the keyboard or the pc, and the ids of the \
                       key layers, topmost first. `read` a layer to see what it puts on each key. Runs no scripts. Use this for facts, and a picture only for how it looks. \
                       `keyboard_picture` takes the background, the effect and the widgets as they are here, and the layers by their ids.",
         arguments: arguments(&json!({}), &[]),
@@ -207,10 +209,6 @@ fn picture() -> Tool {
 }
 
 fn keyboard_picture() -> Tool {
-    let with_options = |description: &str| {
-        let package = json!({ "type": "string", "description": "A package's id" });
-        json!({ "type": "object", "properties": { "package": package, "options": options_argument() }, "required": ["package"], "additionalProperties": false, "description": description })
-    };
     let layer_ids = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
     Tool {
         name: "keyboard_picture",
@@ -220,22 +218,9 @@ fn keyboard_picture() -> Tool {
             &json!({
                 "start_from": { "type": "string", "enum": ["keyboard", "empty"], "description": "keyboard: what the user last applied. empty: a dark background and the plain keys. Left out, keyboard" },
                 "folder": { "type": "string", "description": "A project folder's full path. Its packages and layers are used before the library's" },
-                "background": with_options("Instead of the background"),
-                "effect": with_options("Instead of the key effect"),
-                "widgets": {
-                    "type": "array",
-                    "description": "Instead of all the widgets, the topmost last. Places and sizes are in keyboard pixels",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "package": { "type": "string" },
-                            "x": { "type": "integer" }, "y": { "type": "integer" }, "w": { "type": "integer" }, "h": { "type": "integer" },
-                            "options": options_argument()
-                        },
-                        "required": ["package", "x", "y", "w", "h"],
-                        "additionalProperties": false
-                    }
-                },
+                "background": chosen_background("Instead of the background", "Where it would run. The picture is the same either way"),
+                "effect": chosen_package("Instead of the key effect"),
+                "widgets": chosen_widgets("Instead of all the widgets, the topmost last. Places and sizes are in keyboard pixels"),
                 "layers": layer_ids("Layer ids, top first, all on, instead of the user's stack"),
                 "fn_layers": layer_ids("The same for while Fn is held"),
                 "controlled_on": layer_ids("The user's Controlled layers to turn on, by layer id. They are off otherwise"),
@@ -321,6 +306,67 @@ fn script_log() -> Tool {
     }
 }
 
+fn ask_to_apply() -> Tool {
+    let stack = |description: &str| {
+        let layer = json!({
+            "type": "object",
+            "properties": { "id": { "type": "string", "description": "A layer's id" }, "controlled": { "type": "boolean", "description": "Whether the controller turns it on and off. If not, it's always on" } },
+            "required": ["id", "controlled"],
+            "additionalProperties": false
+        });
+        json!({ "type": "array", "items": layer, "description": description })
+    };
+    Tool {
+        name: "ask_to_apply",
+        description: "Ask the user to put a setup on the keyboard: Glassdeck shows them what would change, and nothing is applied unless they accept. Takes the parts in the form `keyboard` gives them, \
+                      and what you leave out stays as the user last applied it. With no arguments it asks to apply the new versions of what is on the keyboard, such as after an `import`. Takes only what is \
+                      in the library, so `import` first. Waits up to 50 seconds for the answer; if there is none yet, ask the same again to keep waiting. If the answer is `saved`, the user accepted, but it isn't on the keyboard yet.",
+        arguments: arguments(
+            &json!({
+                "layers": stack("The whole stack of key layers, topmost first. [] for none"),
+                "fn_layers": stack("The same for while Fn is held"),
+                "controller": { "type": ["string", "null"], "description": "A controller's id, or null for none" },
+                "background": chosen_background("Instead of the background", "Where it runs. Left out, a canvas stays where the user's background runs now, and a picture or video goes on the keyboard. Only a canvas from the library can run on the pc"),
+                "effect": or_null(chosen_package("Instead of the key effect, or null for none")),
+                "widgets": chosen_widgets("Instead of all the widgets. Places and sizes are in keyboard pixels, and widgets can't overlap. [] for none")
+            }),
+            &[],
+        ),
+        writes: Writes::Replaces,
+        internet: false,
+    }
+}
+
+fn chosen_package(description: &str) -> Value {
+    let package = json!({ "type": "string", "description": "A package's id" });
+    json!({ "type": "object", "properties": { "package": package, "options": options_argument() }, "required": ["package"], "additionalProperties": false, "description": description })
+}
+
+fn chosen_background(description: &str, runs_on: &str) -> Value {
+    let mut schema = chosen_package(description);
+    schema["properties"]["runs_on"] = json!({ "type": "string", "enum": ["keyboard", "pc"], "description": runs_on });
+    schema
+}
+
+fn chosen_widgets(description: &str) -> Value {
+    let widget = json!({
+        "type": "object",
+        "properties": {
+            "package": { "type": "string" },
+            "x": { "type": "integer" }, "y": { "type": "integer" }, "w": { "type": "integer" }, "h": { "type": "integer" },
+            "options": options_argument()
+        },
+        "required": ["package", "x", "y", "w", "h"],
+        "additionalProperties": false
+    });
+    json!({ "type": "array", "items": widget, "description": description })
+}
+
+fn or_null(mut schema: Value) -> Value {
+    schema["type"] = json!([schema["type"], "null"]);
+    schema
+}
+
 const PACKAGE_KEYS: &str = "For a key set, a key's id in that set, such as play. Left out, a key effect gets J held";
 
 fn package_argument(example: &str) -> Value {
@@ -381,7 +427,7 @@ mod tests {
     }
 
     fn example_of(schema: &Value) -> Value {
-        let Some(kind) = schema["type"].as_str() else { return json!("anything") };
+        let Some(kind) = schema["type"].as_str().or(schema["type"][0].as_str()) else { return json!("anything") };
         match (kind, &schema["enum"]) {
             ("boolean", _) => json!(true),
             ("string", Value::Null) => json!("anything"),

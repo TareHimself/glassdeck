@@ -8,6 +8,9 @@ export type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: Li
 /** The built-in gradient, offered beside the library's backgrounds; it has no folder, so no summary of its own. */
 export const BUILT_IN: BackgroundSummary = { id: BUILT_IN_BACKGROUND, title: "Gradient", version: "", kind: "canvas", preview: null, older_api: null };
 
+/** Whether the PC can draw it for the keyboard: only the user's own canvases. */
+export const canRunOnHost = ({ id, kind }: BackgroundSummary) => kind === "canvas" && id !== BUILT_IN_BACKGROUND;
+
 /** The built-in gradient, with its still once it's drawn. */
 export function useBuiltInBackground(): BackgroundSummary {
   const [builtIn, setBuiltIn] = useState<BackgroundSummary>(BUILT_IN);

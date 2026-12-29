@@ -13,9 +13,10 @@ import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
 import { setDraft, useSeededDraft } from "../draft";
+import { withBackground } from "../applying";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
-import { describeLibraryError, useBuiltInBackground, useListed } from "../library";
+import { canRunOnHost, describeLibraryError, useBuiltInBackground, useListed } from "../library";
 import { useConverting } from "../conversions";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
@@ -125,7 +126,7 @@ export function ChooseBackground() {
   const current = draft?.background.package;
 
   const pick = (background: BackgroundSummary) => {
-    if (background.id !== current) setDraft((d) => ({ ...d, background: { package: background.id, options: {}, runs_on: "keyboard" } }));
+    setDraft((d) => withBackground(d, background.id, canRunOnHost(background)));
     void navigate("/");
   };
 

@@ -2,12 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChosenPackage, ChosenWidget};
+use crate::{ChosenBackground, ChosenPackage, ChosenWidget};
 
 /// The setup the user last applied.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppliedKeyboard {
-    pub background: ChosenPackage,
+    pub background: ChosenBackground,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ChosenPackage>,
     /// The topmost last

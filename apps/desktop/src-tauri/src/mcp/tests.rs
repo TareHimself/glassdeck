@@ -1,5 +1,6 @@
 //! An AI program's side: the real `glassdeck mcp` against the app's real server, over a library of the samples.
 
+mod asking;
 mod keyboard;
 mod pictures;
 mod running;
@@ -19,8 +20,12 @@ use tauri::async_runtime::{JoinHandle, block_on, spawn};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};
 
 use super::{Answers, server};
+use crate::apply_request::{ApplyQuestion, OpenQuestion};
 use crate::check::Folders;
+use glassdeck_api::KeyboardLink;
+
 use crate::glassdeckd::GlassdeckdError;
+use crate::boards::{Workshop, build_ahead};
 use crate::native::native_for_tests;
 use crate::projects::{AppliedSetup, ItemId, RunningApp};
 
@@ -47,6 +52,24 @@ struct App {
     applied: Arc<Mutex<Option<AppliedSetup>>>,
     /// The same
     script_log: Arc<Mutex<Option<glassdeck_api::ScriptLog>>>,
+    question: Arc<OpenQuestion>,
+    /// Every question the user was shown
+    shown: Arc<Mutex<Vec<ApplyQuestion>>>,
+    /// Why the keyboard can't be asked for anything, if it can't
+    keyboard_problem: Arc<Mutex<Option<&'static str>>>,
+    /// None while glassdeckd isn't running
+    link: Arc<Mutex<Option<KeyboardLink>>>,
+    /// How long building for the keyboard takes, before what `builds_in` does
+    build_takes: Duration,
+    /// None in a test that builds nothing for the keyboard
+    builds_in: Option<BuildsIn>,
+}
+
+#[derive(Clone)]
+struct BuildsIn {
+    library: PathBuf,
+    outbox: PathBuf,
+    native: PathBuf,
 }
 
 impl RunningApp for App {
@@ -64,6 +87,29 @@ impl RunningApp for App {
 
     fn script_log(&self) -> anyhow::Result<glassdeck_api::ScriptLog> {
         self.script_log.lock().unwrap().clone().ok_or_else(|| super::not_known("what the applied scripts printed", &GlassdeckdError::NotRunning))
+    }
+
+    fn check_can_apply(&self) -> anyhow::Result<()> {
+        self.keyboard_problem.lock().unwrap().map_or(Ok(()), |why| Err(anyhow::anyhow!(why)))
+    }
+
+    fn keyboard_link(&self) -> anyhow::Result<KeyboardLink> {
+        self.link.lock().unwrap().clone().ok_or_else(|| super::not_known("whether the keyboard is connected", &GlassdeckdError::NotRunning))
+    }
+
+    fn build(&self, theme: &glassdeck_api::Theme, packages: &std::collections::BTreeSet<String>) -> anyhow::Result<()> {
+        std::thread::sleep(self.build_takes);
+        let Some(BuildsIn { library, outbox, native }) = &self.builds_in else { return Ok(()) };
+        let workshop = Workshop::open(library, outbox.clone(), native.clone(), Default::default());
+        build_ahead(theme, packages, workshop.map_err(|e| anyhow::anyhow!("{e:?}"))?)
+    }
+
+    fn open_question(&self) -> &OpenQuestion {
+        &self.question
+    }
+
+    fn show_question(&self, question: &ApplyQuestion) {
+        self.shown.lock().unwrap().push(question.clone());
     }
 }
 
@@ -217,7 +263,7 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
         let mut ai = Ai::start(room.connection_file()).await;
         let tools = ai.ask("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "keyboard", "picture", "keyboard_picture", "run", "test_controller", "script_log"]);
+        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "keyboard", "picture", "keyboard_picture", "run", "test_controller", "script_log", "ask_to_apply"]);
 
         let listed = ai.call("list", json!({})).await.unwrap();
         let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();

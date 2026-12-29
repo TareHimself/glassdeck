@@ -4,7 +4,7 @@ sidebar:
   order: 7
 ---
 
-An AI program that speaks MCP, like Claude Code, can make packages and key layers for you, check them for mistakes, see what they look like, and put them in your library. Nothing reaches your keyboard until you press Apply in Glassdeck.
+An AI program that speaks MCP, like Claude Code, can make packages and key layers for you, check them for mistakes, see what they look like, and put them in your library. Nothing reaches your keyboard until you press Apply to keyboard in Glassdeck.
 
 ## Adding it
 
@@ -35,8 +35,9 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | `make` | A new package or layer in its project folder, the same one the app's New button starts you with |
 | `copy` | A copy of packages and layers from your library in its project folder, pictures and all |
 | `import` | Everything in its project folder put into your library, or the reason it wasn't |
+| `ask_to_apply` | Your answer to a question in Glassdeck: whether to put its setup on your keyboard |
 
-`make`, `copy` and `import` write files, and the rest only read. The first two add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
+`make`, `copy` and `import` write files, `ask_to_apply` asks you to change the keyboard, and the rest only read. The first two add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it. The same goes for `ask_to_apply`.
 
 `check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it and their key layers in `layers/`. A layer can use key sets from that folder and from your library.
 
@@ -67,6 +68,22 @@ If a script stops with an error, the picture shows what the keyboard would show,
 In both, the internet is off unless the AI asks for it, and a request fails and says so. Scripts never get your secrets, and nothing is playing.
 
 `script_log` is for what you already applied. It gives the AI the last 200 lines that those scripts printed or stopped with, from your PC and from the keyboard, each with its time and package. A line from the keyboard can take a second to arrive. If a script prints a secret, the AI sees `***` in its place. The AI only gets lines from since glassdeckd started. When you apply a new version of a package or take it off, its older lines go. If a background or key effect without a script fails on the keyboard, the reason is there too.
+
+## Putting it on your keyboard
+
+With `ask_to_apply`, the AI asks you to apply what it made. Glassdeck comes to the front with a list of what would change: layers, widgets and other parts that are added, moved or removed, and those that have a new version.
+
+- **Apply to keyboard** applies it, like the button in the Overview.
+- **Show in Overview** puts it in the Overview without applying it, so you can look at it and change it first.
+- **Not now** changes nothing. So does closing the window or pressing Escape.
+
+A new background runs where yours runs now, on this device or on the keyboard, unless you want the AI to change that. The list says when it moves. Pictures and videos always go on the keyboard.
+
+The AI is told which one you chose. If no keyboard is connected, it's told that the setup is saved and goes on the keyboard once that connects. If you take longer than 50 seconds, it's told that you haven't answered yet. The question stays open, and your answer still counts.
+
+What the AI didn't ask to change stays as you last applied it. If you have changes in the Overview that you haven't applied, they stay there and aren't applied either. If the AI changes the same part, that part becomes the AI's.
+
+The AI can only ask for what is in your library. Glassdeck refuses what the Overview couldn't apply, such as widgets that overlap, without asking you.
 
 ## Your changes are safe
 

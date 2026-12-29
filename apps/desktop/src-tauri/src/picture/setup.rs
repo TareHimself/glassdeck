@@ -8,7 +8,7 @@ use glassdeck_api::{AppliedTheme, Theme, ThemeBackground, ThemeEffect, ThemeStac
 use glassdeck_key_layers::doc::LayerFile;
 use glassdeck_key_layers::{LayerId, LayerPriority, Options, StackEntry, Stacks};
 use glassdeck_luau::placement::Placement;
-use glassdeck_mcp::{Area, ChosenPackage, ChosenWidget, KeyboardPictureRequest, StartFrom};
+use glassdeck_mcp::{Area, ChosenWidget, KeyboardPictureRequest, StartFrom};
 use glassdeck_package::{Kind, PackageType, QualifiedId, SourceCanvas, WidgetSize, content_hash, json_hash};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT};
 
@@ -59,12 +59,12 @@ impl Setup {
         };
         let mut setup = Self {
             background: match (&asked.background, start.background) {
-                (Some(chosen), _) => Some(shelf.chosen(chosen, PackageType::Background, BUILT_IN_BACKGROUND)?),
+                (Some(chosen), _) => Some(shelf.chosen(&chosen.package, &chosen.options, PackageType::Background, BUILT_IN_BACKGROUND)?),
                 (None, Some((package, options))) => Some(shelf.applied(package, options, PackageType::Background, BUILT_IN_BACKGROUND)?),
                 (None, None) => None,
             },
             effect: match (&asked.effect, start.effect) {
-                (Some(chosen), _) => Some(shelf.chosen(chosen, PackageType::Effect, BUILT_IN_EFFECT)?),
+                (Some(chosen), _) => Some(shelf.chosen(&chosen.package, &chosen.options, PackageType::Effect, BUILT_IN_EFFECT)?),
                 (None, Some((package, options))) => Some(shelf.applied(package, options, PackageType::Effect, BUILT_IN_EFFECT)?),
                 (None, None) => None,
             },
@@ -192,14 +192,14 @@ pub fn changed_since_applied(id: &str) -> String {
 }
 
 /// Finds packages and layers in the project folder first, then in the library.
-struct Shelf<'a> {
+pub(crate) struct Shelf<'a> {
     project: Option<Project>,
     library: &'a Path,
     app: &'a dyn RunningApp,
 }
 
 impl<'a> Shelf<'a> {
-    fn open(folder: Option<&str>, library: &'a Path, app: &'a dyn RunningApp) -> Result<Self> {
+    pub(crate) fn open(folder: Option<&str>, library: &'a Path, app: &'a dyn RunningApp) -> Result<Self> {
         let project = folder.map(|folder| {
             ensure!(Path::new(folder).is_absolute(), "{folder:?} isn't a full path, such as C:\\projects\\my-keys");
             Project::folder(Path::new(folder))
@@ -207,7 +207,7 @@ impl<'a> Shelf<'a> {
         Ok(Self { project: project.transpose()?, library, app })
     }
 
-    fn package(&self, id: &str, wanted: PackageType) -> Result<Package> {
+    pub(crate) fn package(&self, id: &str, wanted: PackageType) -> Result<Package> {
         let parsed = QualifiedId::parse(id).ok().filter(|id| id.package_type() == wanted);
         let parsed = parsed.with_context(|| format!("{id} isn't the id of a {wanted}, such as {wanted}.local.user.name"))?;
         let in_project = self.project.as_ref().and_then(|project| project.package(id)).map(|package| package.path.clone());
@@ -217,7 +217,7 @@ impl<'a> Shelf<'a> {
     fn layer(&self, id: &str) -> Result<LayerFile> {
         let in_project = self.project.as_ref().and_then(|project| project.layers.iter().find(|layer| layer.id == id)).map(|layer| layer.path.clone());
         let item = ItemId::parse(id).ok().filter(|item| matches!(item, ItemId::Layer { .. })).with_context(|| format!("{id:?} isn't a layer's id"))?;
-        FoundLayer::at(self.place(in_project, &item)?).read().map_err(|e| anyhow!("there is no picture, because the layer {id} can't be read: {e:#}\nRun `check` on it to find every mistake"))
+        FoundLayer::at(self.place(in_project, &item)?).read().map_err(|e| anyhow!("the layer {id} can't be read: {e:#}\nRun `check` on it to find every mistake"))
     }
 
     fn place(&self, in_project: Option<PathBuf>, item: &ItemId) -> Result<PathBuf> {
@@ -229,19 +229,19 @@ impl<'a> Shelf<'a> {
     }
 
     /// What the AI names, with the options it gives.
-    fn chosen(&self, asked: &ChosenPackage, wanted: PackageType, built_in: &str) -> Result<Chosen> {
-        if asked.package == built_in {
-            ensure!(asked.options.is_empty(), "{built_in} has no options");
+    pub(crate) fn chosen(&self, id: &str, options: &Options, wanted: PackageType, built_in: &str) -> Result<Chosen> {
+        if id == built_in {
+            ensure!(options.is_empty(), "{built_in} has no options");
             return Ok(Chosen::BuiltIn);
         }
-        let package = self.package(&asked.package, wanted)?;
-        let options = self.options(&package, &asked.options)?;
+        let package = self.package(id, wanted)?;
+        let options = self.options(&package, options)?;
         Ok(Chosen::Package(package, options))
     }
 
     /// The options an AI gives. `keyboard` may have given it one that the package no longer takes, and that's
     /// left at its default, as on the keyboard.
-    fn options(&self, package: &Package, asked: &Options) -> Result<Options> {
+    pub(crate) fn options(&self, package: &Package, asked: &Options) -> Result<Options> {
         let ignored = package.ignored(asked)?;
         if !ignored.is_empty() && self.app.applied().is_ok_and(|AppliedSetup { theme, .. }| ignored.iter().all(|path| was_applied(theme.clone(), &package.id, path, &asked[path]))) {
             return Ok(asked.clone());
@@ -261,7 +261,7 @@ impl<'a> Shelf<'a> {
         self.package(id, wanted).with_context(|| format!("the keyboard's setup uses {id}. Name another {wanted} in its place, or start from \"empty\""))
     }
 
-    fn chosen_widgets(&self, asked: &[ChosenWidget]) -> Result<Vec<PlacedWidget>> {
+    pub(crate) fn chosen_widgets(&self, asked: &[ChosenWidget]) -> Result<Vec<PlacedWidget>> {
         let widget = |asked: &ChosenWidget| {
             let package = self.package(&asked.package, PackageType::Widget)?;
             let size = widget_size(&package.id, own_size(&package.kind)?, Some(asked.w), Some(asked.h))?;
@@ -303,7 +303,7 @@ impl<'a> Shelf<'a> {
         Ok(changed.into_iter().map(changed_since_applied).collect())
     }
 
-    fn layers(&self, stacks: Stacks) -> Result<Layers> {
+    pub(crate) fn layers(&self, stacks: Stacks) -> Result<Layers> {
         let ids: BTreeSet<&str> = stacks.base.iter().chain(&stacks.fn_).map(|entry| entry.layer.0.as_str()).collect();
         let files = ids.into_iter().map(|id| Ok((id.to_owned(), self.layer(id)?))).collect::<Result<BTreeMap<_, _>>>()?;
         let sets: BTreeSet<&str> = files.values().flat_map(|layer| layer.sets.keys()).map(String::as_str).collect();

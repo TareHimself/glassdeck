@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { MockLibrary } from "../src/mock/backend";
+import { BACKGROUNDS } from "../src/mock/fixtures";
 
 const backgroundCard = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: "Background", exact: true }) });
 const widgetsCard = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: "Widgets", exact: true }) });
@@ -25,6 +27,40 @@ test("Change opens the backgrounds in select mode, and a pick goes into the draf
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(backgroundCard(page).getByText("Aurora")).toBeVisible();
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
+});
+
+test("another canvas runs where the one before did and a picture runs on the keyboard", async ({ page }) => {
+  const library: MockLibrary = {
+    backgrounds: [...BACKGROUNDS, { ...BACKGROUNDS[0]!, id: "background.local.user.ink", title: "Ink" }],
+    theme: { background: { package: BACKGROUNDS[0]!.id, options: {}, runs_on: "host" } },
+  };
+  await page.addInitScript((library) => localStorage.setItem("glassdeck.mock.library", library), JSON.stringify(library));
+  await page.reload();
+  const thisDevice = backgroundCard(page).getByRole("radio", { name: "This device" });
+  await expect(thisDevice).toBeChecked();
+  const choose = async (name: string) => {
+    await backgroundCard(page).getByRole("link", { name: "Change" }).click();
+    await page.getByRole("button", { name: new RegExp(name) }).click();
+  };
+  const applied = async () => {
+    await page.getByRole("button", { name: "Apply to keyboard" }).click();
+    await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible();
+    return page.evaluate(() => window.glassdeckMock!.appliedTheme().background);
+  };
+
+  await choose("Ink");
+  await expect(thisDevice).toBeChecked();
+  expect(await applied()).toEqual({ package: "background.local.user.ink", options: {}, runs_on: "host" });
+
+  await page.getByRole("link", { name: "Backgrounds", exact: true }).click();
+  await page.getByRole("link", { name: new RegExp(BACKGROUNDS[0]!.title) }).click();
+  expect(await applied()).toEqual({ package: BACKGROUNDS[0]!.id, options: {}, runs_on: "host" });
+  await page.getByRole("link", { name: "← Backgrounds" }).click();
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+
+  await choose("Mountain dawn");
+  await expect(thisDevice).toHaveCount(0);
+  expect(await applied()).toEqual({ package: "background.local.user.mountain-dawn", options: {}, runs_on: "keyboard" });
 });
 
 test("going back from select mode changes nothing", async ({ page }) => {

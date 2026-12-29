@@ -3,6 +3,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 import { BareLayout, Layout } from "./Layout";
+import { followApplyRequests } from "./applyRequest";
+import { ApplyRequestDialog } from "./components/ApplyRequestDialog";
 import { QuitDialog } from "./components/QuitDialog";
 import { followGlassdeckd } from "./glassdeckd";
 import { followImports } from "./imports";
@@ -114,6 +116,10 @@ followQuitting().catch((error: unknown) => {
   console.error("following what quitting waits for", error);
 });
 
+followApplyRequests().catch((error: unknown) => {
+  console.error("following what an AI asks to apply", error);
+});
+
 const root = document.getElementById("root");
 if (!root) {
   throw new Error("index.html has no #root");
@@ -122,6 +128,7 @@ if (!root) {
 createRoot(root).render(
   <StrictMode>
       <RouterProvider router={router} />
+      <ApplyRequestDialog toOverview={() => void router.navigate("/")} />
       <QuitDialog />
   </StrictMode>,
 );

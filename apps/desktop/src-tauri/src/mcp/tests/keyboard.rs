@@ -34,6 +34,12 @@ fn aurora() -> Value {
     json!({ "package": "background.local.user.aurora", "options": { "speed": 0.5 } })
 }
 
+fn aurora_on(runs_on: &str) -> Value {
+    let mut aurora = aurora();
+    aurora["runs_on"] = json!(runs_on);
+    aurora
+}
+
 fn hue_clock() -> Value {
     json!({ "package": "effect.local.user.hue-clock", "options": { "linger": 3 } })
 }
@@ -54,7 +60,7 @@ fn an_ai_reads_the_applied_setup_without_a_picture() {
         let content = answer["result"]["content"].as_array().unwrap();
         assert_eq!((content.len(), &content[0]["type"]), (1, &json!("text")));
         assert_eq!(keyboard(ai).await, json!({
-            "background": aurora(),
+            "background": aurora_on("keyboard"),
             "effect": hue_clock(),
             "widgets": [clock(0, &json!({})), clock(700, &json!({ "seconds": true }))],
             "layers": [{ "id": "star-citizen", "controlled": true }, { "id": "typing", "controlled": false }, { "id": "music", "controlled": false }],
@@ -68,7 +74,7 @@ fn an_ai_reads_the_applied_setup_without_a_picture() {
     apply(&room, theme);
     with_ai(&room, async |ai| {
         assert_eq!(keyboard(ai).await, json!({
-            "background": { "package": BUILT_IN_BACKGROUND, "options": {} },
+            "background": { "package": BUILT_IN_BACKGROUND, "options": {}, "runs_on": "keyboard" },
             "effect": { "package": BUILT_IN_EFFECT, "options": {} },
             "widgets": [],
             "layers": [],
@@ -96,8 +102,11 @@ fn an_ai_puts_the_applied_parts_in_a_picture_as_they_are() {
         assert_eq!([&asked["background"]["options"], &asked["effect"]["options"], &asked["widgets"][1]["options"]], [&json!({ "speed": 0.5 }), &json!({ "linger": 3 }), &json!({ "seconds": true })]);
         asked.as_object_mut().unwrap().retain(|part, _| ["background", "effect", "widgets"].contains(&part.as_str()));
         asked["start_from"] = json!("empty");
-        let seen = key_area(ai, asked.clone()).await.unwrap();
-        assert_eq!(seen.about["notes"], json!([]));
+        for runs_on in ["pc", "keyboard"] {
+            asked["background"]["runs_on"] = json!(runs_on);
+            let seen = key_area(ai, asked.clone()).await.unwrap();
+            assert_eq!(seen.about["notes"], json!([]));
+        }
 
         let seconds = room.library().join("widget.local.user.clock/config.luau");
         fs::write(seconds, "").unwrap();

@@ -8,8 +8,10 @@ mod server;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
+
 use anyhow::{Result, anyhow};
-use glassdeck_api::ScriptLog;
+use glassdeck_api::{KeyboardLink, ScriptLog, Theme};
 use glassdeck_mcp::Call;
 use glassdeck_paths::DataFolder;
 use serde::Serialize;
@@ -18,14 +20,21 @@ use specta::Type;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
+use crate::apply_request::{ApplyQuestion, OpenQuestion, ask_to_apply};
 use crate::check::{Folders, check};
 use crate::glassdeckd::{Glassdeckd, GlassdeckdError};
+use crate::keyboard::{Keyboard, KeyboardError, Running, look};
 use crate::native::native_libraries;
+use crate::boards::{Workshop, build_ahead};
+use crate::commands::theme::outbox;
 use crate::controller_test::test_controller;
+use crate::copies::LibraryCopies;
+use crate::library::{LibraryError, data};
 use crate::picture::{keyboard_picture, picture, run};
 use crate::projects::{self, AppliedSetup, ItemId, RunningApp};
 use script_log::applied_log;
 use crate::stills::Stills;
+use crate::tray;
 use crate::videos::Conversions;
 
 /// An import put these packages and layers in the library.
@@ -52,6 +61,34 @@ impl RunningApp for AppHandle {
         tauri::async_runtime::block_on(self.state::<Glassdeckd>().script_log()).map_err(|e| not_known("what the applied scripts printed", &e))
     }
 
+    fn check_can_apply(&self) -> Result<()> {
+        let status = tauri::async_runtime::block_on(self.state::<Glassdeckd>().status()).ok();
+        why_not_apply(&look(&self.state::<Running>(), status.as_ref())).map_or(Ok(()), |why| Err(anyhow!(why)))
+    }
+
+    fn keyboard_link(&self) -> Result<KeyboardLink> {
+        let status = tauri::async_runtime::block_on(self.state::<Glassdeckd>().status());
+        status.map(|status| status.link.connection).map_err(|e| not_known("whether the keyboard is connected", &e))
+    }
+
+    fn build(&self, theme: &Theme, packages: &BTreeSet<String>) -> Result<()> {
+        let folders = data().and_then(|data| Ok((data.library(), outbox()?, native_libraries()?)));
+        let (library, outbox, native) = folders.map_err(|e| anyhow!("the app's folders couldn't be opened ({e:?})"))?;
+        let workshop = Workshop::open(&library, outbox, native, self.state::<LibraryCopies>().inner().clone());
+        build_ahead(theme, packages, workshop.map_err(|e| anyhow!("what builds for the keyboard couldn't start ({e:?})"))?)
+    }
+
+    fn open_question(&self) -> &OpenQuestion {
+        self.state::<OpenQuestion>().inner()
+    }
+
+    fn show_question(&self, question: &ApplyQuestion) {
+        if let Err(e) = question.emit(self) {
+            eprintln!("emitting what an AI asks to apply: {e}");
+        }
+        tray::show(self);
+    }
+
     fn library_changed(&self, ids: &[ItemId]) {
         for id in ids.iter().filter(|id| matches!(id, ItemId::Package(_))) {
             self.state::<Stills>().request(id.as_str().to_owned());
@@ -59,6 +96,15 @@ impl RunningApp for AppHandle {
         if let Err(e) = (LibraryChanged { ids: ids.iter().map(|id| id.as_str().to_owned()).collect() }).emit(self) {
             eprintln!("emitting what an import changed: {e}");
         }
+    }
+}
+
+/// A keyboard that isn't there, or that a look couldn't read, may still take it, so only the user's click tells.
+fn why_not_apply(keyboard: &Result<Keyboard, KeyboardError>) -> Option<&'static str> {
+    match keyboard {
+        Ok(Keyboard::Flux { .. }) => Some("Glassdeck isn't set up on the keyboard yet. The user does that on the Keyboard page of the app"),
+        Err(KeyboardError::Busy | KeyboardError::InUse) => Some("the keyboard is being updated or backed up. Ask again when that's done"),
+        _ => None,
     }
 }
 
@@ -71,11 +117,15 @@ fn not_known(what: &str, why: &GlassdeckdError) -> anyhow::Error {
     anyhow!("{why}, so {what} isn't known")
 }
 
+/// What the tools read and build in.
+pub fn folders(data: &DataFolder) -> Result<Folders, LibraryError> {
+    Ok(Folders { library: data.library(), native: native_libraries()?, scratch: std::env::temp_dir().join(format!("glassdeck-mcp-{}", std::process::id())) })
+}
+
 /// Starts answering in the background. The app works without this, so a failure only goes to the log.
 pub fn start(app: AppHandle, data: &DataFolder) {
     // `native_libraries` logs why it fails.
-    let Ok(native) = native_libraries() else { return };
-    let folders = Folders { library: data.library(), native, scratch: std::env::temp_dir().join(format!("glassdeck-mcp-{}", std::process::id())) };
+    let Ok(folders) = folders(data) else { return };
     let file = data.mcp();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = server::serve(Answers { folders, app: Box::new(app) }, &file).await {
@@ -104,6 +154,7 @@ fn answer(call: &Call, Answers { folders, app }: &Answers) -> Result<Value> {
         Call::Run(asked) => serde_json::to_value(run(asked, folders)?),
         Call::TestController(asked) => serde_json::to_value(test_controller(asked, folders, app.as_ref())?),
         Call::ScriptLog {} => serde_json::to_value(applied_log(app.as_ref())?),
+        Call::AskToApply(asked) => serde_json::to_value(ask_to_apply(asked, folders, app.as_ref())?),
         Call::Import { folder, replace } => serde_json::to_value(projects::import(folder, replace, folders, app.as_ref())?),
     }?)
 }

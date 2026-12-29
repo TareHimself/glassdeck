@@ -12,6 +12,13 @@ export const commands = {
 	quitState: (options?: InvokeOptions) => __TAURI_INVOKE<QuitState>("quit_state", undefined, options),
 	quitApp: (options?: InvokeOptions) => __TAURI_INVOKE<void>("quit_app", undefined, options),
 	keepOpen: (options?: InvokeOptions) => __TAURI_INVOKE<void>("keep_open", undefined, options),
+	/**
+	 *  What an AI asks the user to apply, if anything, for a page that has just loaded. A new one arrives as an
+	 *  `ApplyQuestion`.
+	 */
+	openApplyQuestion: (options?: InvokeOptions) => __TAURI_INVOKE<ApplyQuestion | null>("open_apply_question", undefined, options),
+	/**  What the user pressed in the dialog of the question `id`, for the AI that waits. */
+	pressInApplyQuestion: (id: number, pressed: Pressed, options?: InvokeOptions) => __TAURI_INVOKE<PressAnswer>("press_in_apply_question", { id, pressed }, options),
 	status: (options?: InvokeOptions) => typedError<Status, GlassdeckdError>(__TAURI_INVOKE("status", undefined, options)),
 	theme: (options?: InvokeOptions) => typedError<Theme, GlassdeckdError>(__TAURI_INVOKE("theme", undefined, options)),
 	streams: (options?: InvokeOptions) => typedError<Streams, GlassdeckdError>(__TAURI_INVOKE("streams", undefined, options)),
@@ -238,6 +245,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	applyQuestion: makeEvent<ApplyQuestion, ApplyQuestion>("apply-question"),
 	canvasUpdate: makeEvent<CanvasUpdate, CanvasUpdate>("canvas-update"),
 	effectPreviewUpdate: makeEvent<EffectPreviewUpdate, EffectPreviewUpdate>("effect-preview-update"),
 	glassdeckdUpdate: makeEvent<GlassdeckdUpdate, GlassdeckdUpdate>("glassdeckd-update"),
@@ -324,6 +332,13 @@ export type ApplyError =
  *  Secrets couldn't be kept in Windows' credential store; the log says why
  */
 { kind: "secrets" } | { kind: "glassdeckd"; error: GlassdeckdError };
+
+/**  What the dialog asks. Another change to ask about is another question, with a higher id. */
+export type ApplyQuestion = {
+	id: number,
+	change: SetupChange,
+	stage: Stage,
+};
 
 export type BackgroundKind = "canvas" | "video" | "image";
 
@@ -420,6 +435,19 @@ export type CanvasUpdate = {
 	change: CanvasChange,
 };
 
+export type ChangeRow = {
+	name: string,
+	controlled: boolean,
+	differences: Difference[],
+};
+
+/**  The rows the dialog has for one part. */
+export type ChangeSection = {
+	/**  None for the key sets, which only change with a new version */
+	part: ThemePart | null,
+	rows: ChangeRow[],
+};
+
 /**  What the stock bridge on the keyboard's computer reports. */
 export type Computer = {
 	bridge: string,
@@ -481,6 +509,14 @@ export type DesignedKeyEdit = {
 	title: string,
 	design: KeyDesign,
 };
+
+export type Difference = "added" | "removed" | "moved" | "resized" | "new_options" | "now_controlled" | "now_always_on" | 
+/**  The background, from the keyboard to the PC */
+"now_on_pc" | "now_on_keyboard" | 
+/**  The library has another version than the keyboard */
+"new_version" | 
+/**  It's in the setup, but the keyboard has no copy that it can use */
+"not_on_keyboard";
 
 export type Dims = {
 	w: number,
@@ -1024,6 +1060,21 @@ export type PlacedSource = {
 	values: { [key in string]: Value },
 };
 
+/**  What became of a button the user pressed. */
+export type PressAnswer = {
+	/**  False if that button couldn't be pressed now, or the dialog has to show something else first */
+	taken: boolean,
+	/**  The question as the dialog shows it from now on. None closes it. */
+	open: ApplyQuestion | null,
+};
+
+/**  What the user did in the dialog. */
+export type Pressed = { pressed: "apply" } | 
+/**  Applying is done */
+{ pressed: "applied" } | { pressed: "apply_failed"; why: string } | 
+/**  Not now, Escape or the X */
+{ pressed: "close" } | { pressed: "show_in_overview" };
+
 export type PreviewChange = { state: "frame"; width: number; height: number; png: string } | 
 /**  Nothing to show: the widget didn't start, or stopped on an error */
 { state: "cleared" } | { state: "log"; source: LogSource; level: LogLevel; text: string } | 
@@ -1171,6 +1222,16 @@ export type SetKey = {
 /**  Why they couldn't be read or saved. */
 export type SettingsError = { kind: "unreadable" } | { kind: "not_saved" };
 
+/**
+ *  What accepting changes. The page puts `parts` of `wanted` in the setup that is applied then, so
+ *  everything else stays.
+ */
+export type SetupChange = {
+	wanted: Theme,
+	parts: ThemePart[],
+	sections: ChangeSection[],
+};
+
 /**  Setup's steps as the frontend names them. */
 export type SetupStep = "scanner_found" | "scanner_driver" | "scanner_backup" | "bridge_found" | "probe" | "linux_backup";
 
@@ -1233,6 +1294,11 @@ export type StackEntry = {
 	/**  Off until the theme's controller turns it on; otherwise on whenever the theme is */
 	controlled?: boolean,
 };
+
+/**  How far the user is with it. */
+export type Stage = 
+/**  `changed`: the library changed since the AI asked, so the change isn't the one that was shown first. */
+{ state: "asking"; changed: boolean } | { state: "applying" } | { state: "failed"; why: string };
 
 export type Status = {
 	/**  The running glassdeckd's */
@@ -1325,6 +1391,8 @@ export type ThemeEffect = {
 	package: string,
 	options?: { [key in string]: Value },
 };
+
+export type ThemePart = "key_layers" | "fn_layers" | "controller" | "background" | "key_effect" | "widgets";
 
 /**  Each firmware layer's library layers, top first. Keyboard is under both and isn't listed. */
 export type ThemeStacks = {

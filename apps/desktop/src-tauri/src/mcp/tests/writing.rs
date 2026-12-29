@@ -390,11 +390,12 @@ fn an_ai_program_is_told_which_tools_change_files() {
     with_ai(&room, async |ai| {
         let tools = ai.ask("tools/list", json!({})).await;
         for tool in tools["result"]["tools"].as_array().unwrap() {
-            let writes = matches!(tool["name"].as_str().unwrap(), "make" | "copy" | "import");
+            let writes = matches!(tool["name"].as_str().unwrap(), "make" | "copy" | "import" | "ask_to_apply");
             assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{tool:#}");
             let runs_scripts = matches!(tool["name"].as_str().unwrap(), "picture" | "keyboard_picture" | "run" | "test_controller");
             assert_eq!(tool["annotations"]["openWorldHint"], runs_scripts, "{tool:#}");
-            assert_eq!(tool["annotations"]["destructiveHint"], tool["name"] == "import", "only an import replaces what is there: {tool:#}");
+            let replaces = matches!(tool["name"].as_str().unwrap(), "import" | "ask_to_apply");
+            assert_eq!(tool["annotations"]["destructiveHint"], replaces, "only these replace what is there: {tool:#}");
         }
     });
 }
@@ -467,6 +468,26 @@ impl<F: Fn() + Send + Sync> RunningApp for ChangedInBetween<F> {
 
     fn script_log(&self) -> anyhow::Result<glassdeck_api::ScriptLog> {
         unreachable!("an import doesn't read the log")
+    }
+
+    fn check_can_apply(&self) -> anyhow::Result<()> {
+        unreachable!("an import applies nothing")
+    }
+
+    fn keyboard_link(&self) -> anyhow::Result<glassdeck_api::KeyboardLink> {
+        unreachable!("an import applies nothing")
+    }
+
+    fn build(&self, _: &glassdeck_api::Theme, _: &std::collections::BTreeSet<String>) -> anyhow::Result<()> {
+        unreachable!("an import builds nothing for the keyboard")
+    }
+
+    fn open_question(&self) -> &OpenQuestion {
+        unreachable!("an import asks the user nothing")
+    }
+
+    fn show_question(&self, _: &ApplyQuestion) {
+        unreachable!("an import asks the user nothing")
     }
 }
 
