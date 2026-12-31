@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BackgroundSummary, EffectSummary, KeySetSummary, OptionKind, PanelItem, SetKey, Theme, Value, WidgetSummary } from "../../src/bindings";
+import type { BackgroundSummary, EffectSummary, KeySetSummary, OptionKind, PanelItem, Placed, SetKey, SubLayer, Theme, Value, WidgetSummary } from "../../src/bindings";
 import { BUILT_IN_BACKGROUND } from "../../src/bindings";
 import type { MockLibrary } from "../../src/mock/backend";
 import { OBS_RESOURCES, PANEL_LAYOUT, plainLayer, type StoredLayer } from "../../src/mock/fixtures";
+import { LABELS, starCitizenLayer, starCitizenLibrary } from "../starCitizen";
 
 const set = (name: string, title: string, keys: [string, string, boolean?][]): KeySetSummary => ({
   id: `key_set.local.user.${name}`,
@@ -87,6 +88,19 @@ export const BOARD_LIBRARY: MockLibrary = {
     [ids("mic")]: { set: [choice("device", "Microphone", [["default", "Default"], ["usb", "USB mic"]], "Default")], keys: {} },
   },
 };
+
+const label = (text: string): Placed => ({ type: "action", set: LABELS, id: "text", options: { text } });
+const fixed = (name: string, slots: Record<number, string>): SubLayer => ({ name, on_by_default: false, keys: { type: "fixed", slots: Object.fromEntries(Object.entries(slots).map(([slot, text]) => [PANEL_LAYOUT.slots[Number(slot)]!, label(text)])) } });
+const [, FLIGHT, , BINDS] = starCitizenLayer().sub_layers as [SubLayer, SubLayer, SubLayer, SubLayer];
+const COMBAT = fixed("combat", { 1: "Shields front", 2: "Shields back", 17: "Guns", 18: "Missiles", 36: "Pin target", 51: "Gimbal", 52: "Decoy" });
+const FOOT = fixed("foot", { 35: "Reload", 36: "Torch", 50: "Interact", 62: "Prone" });
+const MORE = ["mining", "salvage", "cargo", "turret", "eva", "map"].map((name, n) => fixed(name, Object.fromEntries(Array.from({ length: n + 2 }, (_, i) => [32 + i, "Key"]))));
+const starCitizen = (more: SubLayer[]): MockLibrary => ({
+  ...starCitizenLibrary({ ...starCitizenLayer(), sub_layers: [COMBAT, FLIGHT, ...more, FOOT, BINDS], keyboard_script: "sublayers.combat:set_active(true)\n" }),
+  keyLabels: BOARD_LIBRARY.keyLabels,
+});
+export const SUB_LAYERS_LIBRARY = starCitizen([]);
+export const TEN_SUB_LAYERS_LIBRARY = starCitizen(MORE);
 
 /** A 1 × 1 picture: the boards' own pictures aren't compared, only where they sit. */
 const DOT = [...Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")];

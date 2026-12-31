@@ -270,7 +270,7 @@ mod tests {
         assert!(effect.deliver_message(9, &[]).is_err(), "there's no message 9");
         let sending = "export type level = KeyboardState<{ value: number }>\nexport type tapped = HostEvent<{ key: number }>\n";
         let error = EffectScript::start(script, Some(sending), resources(), Variant::Ansi, None).err().expect("refused");
-        assert!(format!("{error:#}").contains("stay on the keyboard"), "{error:#}");
+        assert!(format!("{error:#}").contains("can't send any"), "{error:#}");
     }
 
     #[test]

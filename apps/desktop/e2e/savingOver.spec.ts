@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { STAR_CITIZEN, starCitizenLayer, starCitizenLibrary } from "./starCitizen";
 
 const CLOCK = "widget.local.user.clock";
 const AURORA = "background.local.user.aurora";
@@ -82,6 +83,27 @@ test("the layer editor asks when its layer changed or was deleted since it opene
   await button(page, "Save mine").click();
   await expect(button(page, "Saved")).toBeVisible();
   expect((await layers())?.[0]?.layer.title).toBe("Still mine");
+});
+
+test("a changed sub-layer cannot be put back once the version on disk is used", async ({ page }) => {
+  await page.addInitScript((library) => localStorage.setItem("glassdeck.mock.library", library), JSON.stringify(starCitizenLibrary(starCitizenLayer())));
+  for (const step of ["Rename", "Delete"]) {
+    await page.goto("/layers");
+    await page.goto(`/layers/${STAR_CITIZEN}`);
+    await page.getByRole("group", { name: "flight", exact: true }).click();
+    await button(page, "More for flight").click();
+    await page.getByRole("menuitem", { name: step }).click();
+    if (step === "Rename") {
+      await page.getByRole("dialog").getByLabel("Name").fill("cruise");
+      await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();
+    }
+    await expect(button(page, "Undo")).toBeVisible();
+    await page.evaluate((id) => window.glassdeckMock?.replaceLayer(id, "Theirs"), STAR_CITIZEN);
+    await button(page, "Save").click();
+    await button(page, "Use the version on disk").click();
+    await expect(page.getByRole("textbox", { name: "Layer name" })).toHaveValue("Theirs");
+    await expect(button(page, "Undo")).toHaveCount(0);
+  }
 });
 
 test("a layer that changed while its key set was picked still asks", async ({ page }) => {

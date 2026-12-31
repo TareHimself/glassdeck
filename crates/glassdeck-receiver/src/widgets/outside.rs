@@ -12,12 +12,13 @@ use glassdeck_luau::placement::PlacedWidget;
 use glassdeck_package::{Board, Unpromised};
 use glassdeck_proto::ScriptTarget;
 use glassdeck_scanner_proto::serial::{SendKey, SentKey};
-use glassdeck_widget::key_set::{KeySend, ShownKey};
+use glassdeck_widget::keys::{KeySend, ShownKey};
 use resvg::tiny_skia::Pixmap;
 
 use super::{Change, Changes, write_layout};
 use crate::blocked::BlockedPackages;
-use crate::key_caps::KeyCaps;
+use crate::key_caps::{KeyCaps, LayersNow};
+use crate::layers_running::LayersRunning;
 use crate::scanner_out::ScannerOut;
 use crate::script_log::{PackageLog, ScriptLog};
 use crate::upstream::Upstream;
@@ -33,12 +34,14 @@ pub trait Outside {
     fn blocked_error(&self, package: &Board) -> Option<String>;
     /// Blocks a package that crashed. Returns whether it wasn't blocked already.
     fn crashed(&self, package: &Unpromised, error: &str) -> bool;
-    /// What a key set's key drew, for its cap.
-    fn key_drawn(&self, set: &str, key: &ShownKey, picture: Pixmap);
+    /// What a key drew, for its cap. `package` is whose script drew it.
+    fn key_drawn(&self, package: &str, key: &ShownKey, picture: Pixmap);
     /// The Controlled layers the controller has on.
     fn controlled(&self, on: BTreeSet<String>);
     /// The shown key sets whose script isn't running.
     fn key_sets_stopped(&self, sets: BTreeSet<SetId>);
+    /// How the layers' own scripts are doing.
+    fn layers_now(&self, now: LayersNow);
     /// A key a script asked the PC to get.
     fn send_key(&self, send: KeySend);
     /// The host's new widget layout, to run again after a restart.
@@ -53,6 +56,7 @@ pub struct ReceiverSide {
     pub caps: Arc<Mutex<KeyCaps>>,
     pub scanner: Arc<ScannerOut>,
     pub script_log: Arc<ScriptLog>,
+    pub layers: Arc<LayersRunning>,
     pub state: PathBuf,
 }
 
@@ -77,8 +81,8 @@ impl Outside for ReceiverSide {
         self.blocked.crashed(package, error)
     }
 
-    fn key_drawn(&self, set: &str, key: &ShownKey, picture: Pixmap) {
-        self.caps.lock().expect("key caps poisoned").scripted_drawn(set, key, picture);
+    fn key_drawn(&self, package: &str, key: &ShownKey, picture: Pixmap) {
+        self.caps.lock().expect("key caps poisoned").scripted_drawn(package, key, picture);
     }
 
     fn controlled(&self, on: BTreeSet<String>) {
@@ -87,6 +91,11 @@ impl Outside for ReceiverSide {
 
     fn key_sets_stopped(&self, sets: BTreeSet<SetId>) {
         self.caps.lock().expect("key caps poisoned").set_stopped(sets);
+    }
+
+    fn layers_now(&self, now: LayersNow) {
+        self.layers.tell(&now.stopped);
+        self.caps.lock().expect("key caps poisoned").set_layers_now(now);
     }
 
     fn send_key(&self, KeySend { usage, down }: KeySend) {
@@ -112,6 +121,7 @@ impl ReceiverSide {
     pub fn for_tests(changes: Arc<Changes>, caps: Arc<Mutex<KeyCaps>>, scanner: Arc<ScannerOut>, folder: &std::path::Path) -> Self {
         let upstream: Arc<Upstream> = Arc::default();
         let blocked = Arc::new(BlockedPackages::open(folder, Arc::clone(&upstream)));
-        Self { changes, upstream, blocked, caps, scanner, script_log: Arc::default(), state: folder.to_owned() }
+        let layers = Arc::new(LayersRunning::new(Arc::clone(&upstream)));
+        Self { changes, upstream, layers, blocked, caps, scanner, script_log: Arc::default(), state: folder.to_owned() }
     }
 }

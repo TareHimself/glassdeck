@@ -7,6 +7,7 @@ mod host_time;
 mod locale;
 pub mod json;
 pub mod keyboard;
+pub mod located;
 pub mod messages;
 pub mod options;
 pub mod placement;

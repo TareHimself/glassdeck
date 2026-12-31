@@ -8,13 +8,14 @@ use std::sync::mpsc::Sender;
 
 use anyhow::{Context, Result};
 use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc, Placed};
-use glassdeck_key_layers::{FwLayer, SetId, Shown, Slot};
+use glassdeck_key_layers::sub_layers::SubLayersNow;
+use glassdeck_key_layers::{FwLayer, LayerId, SetId, Shown, Slot};
 use glassdeck_layout::keymap::Keymap;
-use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH};
+use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_package::{Board, QualifiedId};
 use glassdeck_scanner_proto::serial::KeyMask;
 use glassdeck_widget::caps::{Cap, Face, Labels, cap_size};
-use glassdeck_widget::key_set::{ShownKey, placed_keys};
+use glassdeck_widget::keys::{ShownKey, placed_keys};
 use resvg::tiny_skia::Pixmap;
 
 use crate::overlay::Overlay;
@@ -31,7 +32,7 @@ pub struct KeyCaps {
     inputs: Inputs,
     /// What the panel, the key scanner and the widget thread were last told
     told: Told,
-    /// Keys down now that a key set answered, by slot, with that key set
+    /// Keys down now that a package's script answered, by slot, with that package
     pressed: BTreeMap<usize, String>,
     changes: Arc<Changes>,
     scanner: Arc<ScannerOut>,
@@ -52,6 +53,8 @@ struct Inputs {
     controlled: BTreeSet<String>,
     /// Key sets whose script isn't running, whose keys are Keyboard's own again
     stopped: BTreeSet<SetId>,
+    /// What the layers' own scripts last said
+    layers: LayersNow,
 }
 
 /// What follows from the inputs.
@@ -60,6 +63,7 @@ struct Told {
     scripted: ShownScripts,
     mask: KeyMask,
     controller: ControllerWanted,
+    layers: LayersWanted,
 }
 
 /// The theme's controller, by qualified id, and the names of the Controlled layers it switches.
@@ -69,19 +73,40 @@ pub struct ControllerWanted {
     pub names: BTreeSet<String>,
 }
 
-/// Shown keys from key set packages, by key set.
+/// Which layers' own scripts should run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayersWanted {
+    /// Goes up with each change, so an answer to an older one can be told apart
+    pub turn: u64,
+    pub keyboard: Variant,
+    /// Every applied layer that has a script, and whether it's on in the Base or the Fn stack
+    pub on: BTreeMap<LayerId, bool>,
+}
+
+/// How the layers' own scripts are doing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayersNow {
+    /// The `LayersWanted` it's about
+    pub turn: u64,
+    pub running: BTreeMap<LayerId, SubLayersNow>,
+    /// Why each layer that failed is off
+    pub stopped: BTreeMap<LayerId, String>,
+}
+
+/// Shown keys whose script draws them, by its package: a key set, or a layer for its own keys.
 pub type ShownScripts = BTreeMap<String, Vec<ShownKey>>;
 
 impl Inputs {
     fn new(keymap: Keymap) -> Self {
-        Self { keymap, doc: CheckedDoc::default(), placed: Placed::default(), layer: FwLayer::Base, shift: false, controlled: BTreeSet::new(), stopped: BTreeSet::new() }
+        Self { keymap, doc: CheckedDoc::default(), placed: Placed::default(), layer: FwLayer::Base, shift: false, controlled: BTreeSet::new(), stopped: BTreeSet::new(), layers: LayersNow::default() }
     }
 
     /// `cap_size` is how big a slot's cap is drawn, for the slots that are.
     fn told(&self, cap_size: impl Fn(usize) -> Option<(u32, u32)>) -> Told {
         let Placed { library, stacks, .. } = &self.placed;
         let on = glassdeck_key_layers::controlled_on(stacks, library, &self.controlled);
-        let active = |layer| glassdeck_key_layers::active(stacks.on(layer), library, &on).expect("a checked doc's stacks only name layers it has");
+        let working = stacks.without(&self.layers.stopped.keys().cloned().collect());
+        let active = |layer| glassdeck_key_layers::active(working.on(layer), library, &on).expect("a checked doc's stacks only name layers it has");
         let mut caps = glassdeck_key_layers::view(&active(self.layer), &self.keymap, self.layer, self.shift);
         let label = |slot| glassdeck_key_layers::keyboard_label(&self.keymap, self.layer, slot, self.shift);
         let scripted = placed_keys(&caps, self.keymap.variant(), label, cap_size);
@@ -93,7 +118,9 @@ impl Inputs {
         }
         let mask = |layer| glassdeck_key_layers::mask(&active(layer), &self.stopped).0;
         let controller = ControllerWanted { package: self.doc.controller().map(str::to_owned), names: glassdeck_key_layers::controlled_names(stacks, library) };
-        Told { caps, scripted, mask: KeyMask { layers: [mask(FwLayer::Base), mask(FwLayer::Fn)] }, controller }
+        let either_stack: BTreeSet<&LayerId> = [FwLayer::Base, FwLayer::Fn].iter().flat_map(|layer| glassdeck_key_layers::on_top_first(stacks.on(*layer), &on)).map(|entry| &entry.layer).collect();
+        let layers = LayersWanted { turn: 0, keyboard: self.keymap.variant(), on: self.doc.scripted().map(|id| (id.clone(), either_stack.contains(id))).collect() };
+        Told { caps, scripted, mask: KeyMask { layers: [mask(FwLayer::Base), mask(FwLayer::Fn)] }, controller, layers }
     }
 
     /// `slot`'s own label, which a placed key's cap has small in its corner.
@@ -143,26 +170,37 @@ impl KeyCaps {
         }
     }
 
-    /// A key went down or up: the key set whose key is shown there hears it, and its release goes to
-    /// the same key set even if what's shown changed.
+    /// The layers' own scripts switched or filled sub-layers, or stopped. The layers of those that stopped are
+    /// off. What answers an older `LayersWanted` is left: the answer to the latest is on its way.
+    pub fn set_layers_now(&mut self, now: LayersNow) {
+        if now.turn != self.told.layers.turn || now == self.inputs.layers {
+            return;
+        }
+        self.inputs.layers = now;
+        self.place();
+        self.tell();
+    }
+
+    /// A key went down or up: the package whose key is shown there hears it, and its release goes to
+    /// the same one even if what's shown changed.
     pub fn press(&mut self, slot: usize, down: bool) {
-        let set = if down { self.placed_set(slot) } else { self.pressed.remove(&slot) };
-        let Some(set) = set else { return };
-        self.tell_scripts(Input::KeyPress { set: set.clone(), slot, down });
+        let package = if down { self.placed_by(slot) } else { self.pressed.remove(&slot) };
+        let Some(package) = package else { return };
+        self.tell_scripts(Input::KeyPress { package: package.clone(), slot, down });
         if down {
-            self.pressed.insert(slot, set);
+            self.pressed.insert(slot, package);
         }
     }
 
-    /// The key set whose key is shown on `slot`, if a layer placed one there.
-    fn placed_set(&self, slot: usize) -> Option<String> {
+    /// The package whose key is shown on `slot`, if a layer placed one there.
+    fn placed_by(&self, slot: usize) -> Option<String> {
         let Some(Shown::Placed(placement)) = self.told.caps.get(slot) else { return None };
         Some(placement.set.0.clone())
     }
 
-    /// A key set's key drew `picture`; it goes on the cap if the key is still shown there.
-    pub fn scripted_drawn(&mut self, set: &str, key: &ShownKey, picture: Pixmap) {
-        let still_shown = matches!(self.told.caps.get(key.slot), Some(Shown::Placed(p)) if p.set.0 == set && p.key.0 == key.id && p.options == key.options && p.set_options == key.set_options);
+    /// A key of `package` drew `picture`; it goes on the cap if the key is still shown there.
+    pub fn scripted_drawn(&mut self, package: &str, key: &ShownKey, picture: Pixmap) {
+        let still_shown = matches!(self.told.caps.get(key.slot), Some(Shown::Placed(p)) if p.set.0 == package && p.key.0 == key.id && p.options == key.options && p.set_options == key.set_options);
         if still_shown {
             self.draw(&[(key.slot, Cap::Placed { name: self.inputs.name(key.slot), face: Face::Picture(Arc::new(picture)) })]);
         }
@@ -189,15 +227,20 @@ impl KeyCaps {
 
     /// A new controller starts with every Controlled layer off.
     fn use_doc(&mut self, doc: CheckedDoc) {
-        let placed = doc.place(self.inputs.keymap.variant());
-        if !placed.unplaced.is_empty() {
-            println!("Key layers: this keyboard has no {}, so nothing shows there", placed.unplaced.join(", "));
-        }
         if doc.controller() != self.inputs.doc.controller() {
             self.inputs.controlled.clear();
         }
-        (self.inputs.placed, self.inputs.doc) = (placed, doc);
+        self.inputs.doc = doc;
+        self.place();
+        let unplaced = &self.inputs.placed.unplaced;
+        if !unplaced.is_empty() {
+            println!("Key layers: this keyboard has no {}, so nothing shows there", unplaced.join(", "));
+        }
         self.tell();
+    }
+
+    fn place(&mut self) {
+        self.inputs.placed = self.inputs.doc.place(self.inputs.keymap.variant(), &self.inputs.layers.running);
     }
 
     /// The keys whose shown placement prevents the default action, on each firmware layer.
@@ -206,9 +249,20 @@ impl KeyCaps {
         self.told.mask
     }
 
+    /// The placed key that shows on `slot`, as its package and id.
+    #[cfg(test)]
+    pub fn placed_key(&self, slot: usize) -> Option<(&str, &str)> {
+        match &self.told.caps[slot] {
+            Shown::Placed(placement) => Some((&placement.set.0, &placement.key.0)),
+            Shown::Keyboard(_) => None,
+        }
+    }
+
     /// Tells the panel, the key scanner and the widget thread what changed for each.
     fn tell(&mut self) {
-        let next = self.inputs.told(|slot| cap_size(self.labels.as_ref()?.variant, slot, PANEL_WIDTH as usize, PANEL_HEIGHT as usize));
+        let mut next = self.inputs.told(|slot| cap_size(self.labels.as_ref()?.variant, slot, PANEL_WIDTH as usize, PANEL_HEIGHT as usize));
+        let layers_changed = next.layers.on != self.told.layers.on || next.layers.keyboard != self.told.layers.keyboard;
+        next.layers.turn = self.told.layers.turn + u64::from(layers_changed);
         let before = std::mem::replace(&mut self.told, next);
         let redrawn = glassdeck_key_layers::changed(&before.caps, &self.told.caps);
         self.draw(&redrawn.into_iter().map(|slot| (slot.index(), self.cap(slot.index()))).collect::<Vec<_>>());
@@ -218,9 +272,20 @@ impl KeyCaps {
         if before.controller != self.told.controller {
             self.tell_scripts(Input::Controller(self.told.controller.clone()));
         }
+        if layers_changed {
+            self.forget_layers_off();
+            self.tell_scripts(Input::Layers(self.told.layers.clone()));
+        }
         if let Err(e) = self.scanner.set_mask(self.told.mask) {
             eprintln!("error: {e:#}");
         }
+    }
+
+    /// A layer that comes on again starts from its defaults, not from what its script had made before.
+    fn forget_layers_off(&mut self) {
+        let on = &self.told.layers.on;
+        self.inputs.layers.running.retain(|layer, _| on.get(layer) == Some(&true));
+        self.place();
     }
 
     /// The widget thread only goes away as the receiver stops.
@@ -235,7 +300,7 @@ impl KeyCaps {
         }
     }
 
-    /// A placed key's cap is empty until its key set draws it.
+    /// A placed key's cap is empty until its script draws it.
     fn cap(&self, slot: usize) -> Cap {
         match &self.told.caps[slot] {
             Shown::Keyboard(label) => Cap::Label(label.clone()),
@@ -266,7 +331,6 @@ fn checked(bytes: &[u8]) -> Result<CheckedDoc> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use glassdeck_layout::Variant;
     use glassdeck_layout::key_id::KeyId;
 
     const DOC: &str = r#"{
@@ -361,10 +425,7 @@ pub(crate) mod tests {
     }
 
     fn placed_key(caps: &KeyCaps, slot: usize) -> Option<&str> {
-        match &caps.told.caps[slot] {
-            Shown::Placed(p) => Some(&p.key.0),
-            Shown::Keyboard(_) => None,
-        }
+        caps.placed_key(slot).map(|(_, id)| id)
     }
 
     #[test]

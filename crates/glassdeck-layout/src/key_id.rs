@@ -193,6 +193,15 @@ impl KeyId {
     }
 }
 
+/// The keys of a number pad, which the keyboard doesn't have. Other programs name them this way.
+const NUMBER_PAD: &str = "Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7 Numpad8 Numpad9 \
+    NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadComma NumpadEnter NumpadEqual";
+
+/// Whether `name` is a key of other keyboards that this one never has.
+pub fn is_on_other_keyboards(name: &str) -> bool {
+    NUMBER_PAD.split_whitespace().any(|key| key == name)
+}
+
 impl fmt::Display for KeyId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())

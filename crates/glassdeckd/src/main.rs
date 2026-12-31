@@ -37,7 +37,7 @@ use glassdeck_package::Blocked;
 use active::ActivePackages;
 use api::Api;
 use config::{KeyboardAddress, Paths};
-use link::Uplink;
+use link::{Heard, Uplink};
 use module_host::HostCommand;
 use glassdeck_api::{Event, KeyboardLink};
 use runner::{Runner, RunnerEvent, StatusBoard};
@@ -159,29 +159,34 @@ fn new_uplink(
     module_host: mpsc::Sender<HostCommand>,
     canvas_frames: Arc<CanvasFrames>,
 ) -> Uplink {
-    let (heard, blocked, logged) = (module_host.clone(), module_host.clone(), module_host.clone());
-    Uplink::new(
-        move |connection| {
-            if connection == KeyboardLink::Connected {
-                let _ = runner.send(RunnerEvent::LinkUp);
+    Uplink::new(move |heard| {
+        // Whoever listens only goes away as glassdeckd stops.
+        match heard {
+            Heard::Link(connection) => {
+                if connection == KeyboardLink::Connected {
+                    let _ = runner.send(RunnerEvent::LinkUp);
+                }
+                let _ = module_host.send(HostCommand::Keyboard(module_host::keyboard_is_there(&connection)));
+                let _ = clients.send(Event::Link { connection });
             }
-            let _ = module_host.send(HostCommand::Keyboard(module_host::keyboard_is_there(&connection)));
-            let _ = clients.send(Event::Link { connection });
-        },
-        move || {
-            let _ = sync.send(());
-        },
-        move |from, sent| {
-            let _ = heard.send(HostCommand::Message(from, sent));
-        },
-        move |packages| {
-            let _ = blocked.send(HostCommand::Blocked(packages));
-        },
-        move |frame| canvas_frames.deliver(frame),
-        move |log| {
-            let _ = logged.send(HostCommand::ScriptLog(log));
-        },
-    )
+            Heard::Inventory => {
+                let _ = sync.send(());
+            }
+            Heard::ScriptMessage(from, sent) => {
+                let _ = module_host.send(HostCommand::Message(from, sent));
+            }
+            Heard::Blocked(packages) => {
+                let _ = module_host.send(HostCommand::Blocked(packages));
+            }
+            Heard::CanvasFrame(frame) => canvas_frames.deliver(frame),
+            Heard::ScriptLog(log) => {
+                let _ = module_host.send(HostCommand::ScriptLog(log));
+            }
+            Heard::Layers(stopped) => {
+                let _ = clients.send(Event::StoppedLayers { layers: stopped.into_iter().map(api::stopped_layer).collect() });
+            }
+        }
+    })
 }
 
 /// Hands on the PC's regional settings and time, now and whenever they change.

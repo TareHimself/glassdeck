@@ -56,6 +56,7 @@ const KO: &str = "keyboard-options.d.luau";
 const KY: &str = "key-set.d.luau";
 const KC: &str = "key-set-config.d.luau";
 const KN: &str = "key-names.d.luau";
+const LA: &str = "layer.d.luau";
 const CT: &str = "controller.d.luau";
 
 /// One reference page.
@@ -83,6 +84,7 @@ pub const PAGES: &[Spec] = &[
     Spec { part_of: Some("script"), ..page(&KEYBOARD, "keys", "Keys", &[(KS, "Keys"), (KS, "Key")]) },
     Spec { label: Some("Widget script"), ..page(&KEYBOARD, "script", "script", &[(WI, "script"), (WI, "Widget")]) },
     Spec { label: Some("Key set script"), ..page(&KEYBOARD, "key-set", "script", &[(KY, "KeySet"), (KY, "Key"), (KC, "action"), (KC, "ActionFlags")]) },
+    Spec { label: Some("Layer script"), ..page(&KEYBOARD, "layer", "script", &[(LA, "Layer"), (LA, "SubLayer"), (LA, "DynamicSubLayer"), (LA, "LayerKey")]) },
     Spec { covers: &[(KN, "keyboard")], ..page(&KEYBOARD, "keyboard-global", "keyboard", &[(KY, "keyboard")]) },
     Spec { label: Some("Controller script"), ..page(&KEYBOARD, "controller", "layers", &[(CT, "layers"), (CT, "ControlledLayer"), (CT, "script"), (CT, "ControllerScript")]) },
     page(
@@ -167,13 +169,14 @@ fn chip(script: ScriptApi) -> &'static str {
     match script {
         ScriptApi::Widget => "widget",
         ScriptApi::KeySet => "key set",
+        ScriptApi::Layer => "layer",
         ScriptApi::Controller => "controller",
         ScriptApi::ScriptEffect => "effect",
         ScriptApi::ShaderEffect => "shader effect",
         ScriptApi::Canvas => "canvas",
         ScriptApi::Host => "host.luau",
         ScriptApi::Options => "config.luau",
-        ScriptApi::KeySetOptions => "key set config.luau",
+        ScriptApi::KeySetOptions => "key set or layer config.luau",
         ScriptApi::Bridge => "bridge.luau",
     }
 }
@@ -1162,7 +1165,7 @@ end
     fn a_global_table_is_a_page_of_its_fields() {
         let pages = built(&[]).unwrap();
         let system = page_text(&pages, "reference/everywhere/system.md");
-        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"widget\",\"key set\",\"controller\",\"effect\",\"shader effect\",\"canvas\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
+        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"widget\",\"key set\",\"layer\",\"controller\",\"effect\",\"shader effect\",\"canvas\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
         assert!(system.contains("## system.uptime()\n\nseconds since it started\n\n```luau\nsystem.uptime(): number\n```\n"), "{system}");
     }
 

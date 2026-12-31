@@ -75,6 +75,16 @@ test("dragging a sub-layer changes the order by mouse and by keyboard", async ({
   expect((await saved(page, STAR_CITIZEN))?.layer.sub_layers.map((s) => s.name)).toEqual(["combat", "foot", "flight", "binds"]);
 });
 
+test("adding a key set comes back to the sub-layer that was picked", async ({ page }) => {
+  await openLayer(page);
+  for (const leave of [page.getByRole("article", { name: "OBS" }).getByRole("button", { name: /^Add/ }), button(page, "← Star Citizen")]) {
+    await pick(page, "foot");
+    await button(page, "Add key set").click();
+    await leave.click();
+    await expect(row(page, "foot").getByRole("button", { name: /^foot / })).toHaveAttribute("aria-pressed", "true");
+  }
+});
+
 test("a deleted sub-layer comes back with Undo and the last one stays", async ({ page }) => {
   await openLayer(page);
   await pick(page, "foot");

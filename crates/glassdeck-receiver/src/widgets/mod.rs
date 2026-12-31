@@ -5,6 +5,7 @@ mod controller;
 pub mod flat;
 mod installed;
 mod key_sets;
+mod layers;
 mod outside;
 
 use std::collections::HashMap;
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
-use glassdeck_package::{Board, QualifiedId};
+use glassdeck_package::{Board, PackageType, QualifiedId};
 use serde::{Deserialize, Serialize};
 
 use glassdeck_gpu::widgets::rect::Rect;
@@ -29,7 +30,8 @@ use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache, PackageSc
 use glassdeck_proto::ScriptTarget;
 
 use crate::blocked::BlockedPackages;
-use crate::key_caps::{ControllerWanted, KeyCaps, ShownScripts};
+use crate::key_caps::{ControllerWanted, KeyCaps, LayersWanted, ShownScripts};
+use crate::layers_running::LayersRunning;
 use crate::scanner_out::ScannerOut;
 use crate::script_log::ScriptLog;
 use crate::unfinished_start::Start;
@@ -40,6 +42,7 @@ use controller::Controllers;
 use outside::{Outside, ReceiverSide};
 use glassdeck_proto::ScriptKind;
 use key_sets::KeySets;
+use layers::Layers;
 
 /// How often the profile and module folder are checked for changes.
 const RESCAN: Duration = Duration::from_secs(1);
@@ -192,14 +195,16 @@ pub enum Input {
     SetWidgets(Vec<PlacedWidget>),
     /// More packages are blocked
     BlockedChanged,
-    /// The key sets' keys the layers show now
+    /// The keys the layers show now whose script draws them
     ShownKeys(ShownScripts),
-    /// A shown key of `set` went down or up
+    /// A shown key of `package`, a key set or a layer, went down or up
     KeyPress {
-        set: String,
+        package: String,
         slot: usize,
         down: bool,
     },
+    /// Which layers are on, for their own scripts
+    Layers(LayersWanted),
     /// The theme's controller, and the Controlled layers' names it switches
     Controller(ControllerWanted),
     /// A message from the controller's host half, for its `bridge.on_<message>`
@@ -224,6 +229,7 @@ pub struct Config {
     /// Where key sets' keys send keys to the PC
     pub scanner: Arc<ScannerOut>,
     pub script_log: Arc<ScriptLog>,
+    pub layers: Arc<LayersRunning>,
 }
 
 /// What the scripts' thread needs to run them.
@@ -243,7 +249,7 @@ pub fn start(config: Config, inputs: Receiver<Input>, changes: Arc<Changes>, ups
 
 /// What the scripts need, the layout they start with, and the rest of the receiver as they reach it.
 fn split(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> (Scripts, Vec<PlacedWidget>, ReceiverSide) {
-    let Config { packages, state, start, font, drawing, blocked, caps, scanner, script_log } = config;
+    let Config { packages, state, start, font, drawing, blocked, caps, scanner, script_log, layers } = config;
     let layout = match start {
         Start::Remembered => read_layout(&state).unwrap_or_else(|e| {
             eprintln!("error: forgetting the saved widget layout: {e:#}");
@@ -251,7 +257,7 @@ fn split(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> (Scr
         }),
         Start::Bare => Vec::new(),
     };
-    (Scripts { packages, font, drawing }, layout, ReceiverSide { changes, upstream, blocked, caps, scanner, script_log, state })
+    (Scripts { packages, font, drawing }, layout, ReceiverSide { changes, upstream, blocked, caps, scanner, script_log, layers, state })
 }
 
 struct Host {
@@ -273,6 +279,7 @@ struct Host {
     /// Each instance's latest options, by its number in the layout, given again when it restarts
     options: HashMap<u16, Vec<u8>>,
     key_sets: KeySets,
+    layers: Layers,
     controllers: Controllers,
 }
 
@@ -292,6 +299,7 @@ impl Host {
             live: HashMap::new(),
             options: HashMap::new(),
             key_sets,
+            layers: Layers::default(),
             controllers,
         }
     }
@@ -334,7 +342,7 @@ impl Host {
     /// Blocks packages that crashed on an API that doesn't promise to run them.
     fn block_crashed(&mut self) {
         let mut added = false;
-        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.controllers) {
+        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.layers, &mut self.controllers) {
             let board = &script.installed().package;
             if let Some(error) = script.crash()
                 && let Some(package) = board.unpromised()
@@ -349,7 +357,7 @@ impl Host {
     }
 
     fn log_stops(&mut self) {
-        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.controllers) {
+        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.layers, &mut self.controllers) {
             if let Some(error) = script.take_stop() {
                 self.outside.script_log(script.installed().package.id().as_str()).error(error);
             }
@@ -358,7 +366,7 @@ impl Host {
 
     /// Stops every script whose package is blocked, such as another copy of a widget that crashed.
     fn stop_blocked(&mut self) {
-        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.controllers) {
+        for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.layers, &mut self.controllers) {
             if script.error().is_none()
                 && let Some(error) = self.outside.blocked_error(&script.installed().package)
             {
@@ -403,22 +411,28 @@ impl Host {
             Input::Resource { instance, name, data } => self.store_live(instance, &name, data),
             Input::SetWidgets(layout) => self.set_layout(layout),
             Input::BlockedChanged => self.stop_blocked(),
-            Input::ShownKeys(shown) => self.key_sets.show(shown, &self.config.packages, &*self.outside),
-            Input::KeyPress { set, slot, down } => self.key_sets.press(&set, slot, down),
+            Input::ShownKeys(shown) => {
+                let (layers, key_sets): (ShownScripts, ShownScripts) = shown.into_iter().partition(|(package, _)| is_layer(package));
+                self.key_sets.show(key_sets, &self.config.packages, &*self.outside);
+                self.layers.show(&layers);
+            }
+            Input::KeyPress { package, slot, down } if is_layer(&package) => self.layers.press(&package, slot, down),
+            Input::KeyPress { package, slot, down } => self.key_sets.press(&package, slot, down),
+            Input::Layers(wanted) => self.layers.want(wanted, &self.config.packages, &*self.outside),
             Input::Controller(wanted) => self.controllers.want(wanted, &self.config.packages, &*self.outside),
             Input::ControllerMessage { kind, message, payload } => self.controllers.message(kind, message, payload),
         }
     }
 
     fn next_wake(&self) -> Option<Instant> {
-        let timers = self.instances.iter().filter_map(Instance::next_timer).chain(self.key_sets.next_timer()).chain(self.controllers.next_timer()).min();
+        let timers = self.instances.iter().filter_map(Instance::next_timer).chain(self.key_sets.next_timer()).chain(self.layers.next_timer()).chain(self.controllers.next_timer()).min();
         let frame = self.wants_frame().then(|| self.last_frame.map_or_else(Instant::now, |at| at + FRAME));
         let held_draw = self.draw_due.then(|| self.last_publish.map_or_else(Instant::now, |at| at + FRAME));
         timers.into_iter().chain(frame).chain(held_draw).min()
     }
 
     fn wants_frame(&self) -> bool {
-        self.instances.iter().any(Instance::wants_frame) || self.key_sets.wants_frame()
+        self.instances.iter().any(Instance::wants_frame) || self.key_sets.wants_frame() || self.layers.wants_frame()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -439,6 +453,7 @@ impl Host {
             instance.tick(now, frame_dt);
         }
         self.key_sets.tick(now, frame_dt);
+        self.layers.tick(now, frame_dt);
         self.controllers.tick(now);
     }
 
@@ -452,6 +467,7 @@ impl Host {
             }
         }
         self.key_sets.publish(self.config.font, &*self.outside);
+        self.layers.publish(self.config.font, &*self.outside);
         self.controllers.publish(&*self.outside);
     }
 
@@ -494,6 +510,7 @@ impl Host {
         }
         self.seen = Some(snapshot);
         self.key_sets.reload(&self.config.packages, &*self.outside);
+        self.layers.reload(&self.config.packages, &*self.outside);
         self.controllers.reload(&self.config.packages, &*self.outside);
         match self.load() {
             Ok(packages) => self.apply(self.layout.clone(), packages),
@@ -592,8 +609,17 @@ impl Host {
 }
 
 /// Every package script there is.
-fn scripts<'a>(instances: &'a mut [Instance], key_sets: &'a mut KeySets, controllers: &'a mut Controllers) -> impl Iterator<Item = &'a mut dyn PackageScript> {
-    instances.iter_mut().map(|instance| instance as &mut dyn PackageScript).chain(key_sets.scripts()).chain(controllers.script())
+fn scripts<'a>(
+    instances: &'a mut [Instance],
+    key_sets: &'a mut KeySets,
+    layers: &'a mut Layers,
+    controllers: &'a mut Controllers,
+) -> impl Iterator<Item = &'a mut dyn PackageScript> {
+    instances.iter_mut().map(|instance| instance as &mut dyn PackageScript).chain(key_sets.scripts()).chain(layers.scripts()).chain(controllers.script())
+}
+
+fn is_layer(package: &str) -> bool {
+    QualifiedId::parse(package).is_ok_and(|id| id.package_type() == PackageType::Layer)
 }
 
 /// Widgets later in the layout go on top.
@@ -689,6 +715,7 @@ mod tests {
             caps: Arc::new(Mutex::new(caps)),
             scanner,
             script_log: Arc::default(),
+            layers: Arc::new(LayersRunning::new(Arc::default())),
         };
         let (scripts, layout, outside) = split(config, changes, Arc::default());
         (blocked, Host::new(scripts, layout, Box::new(outside)))

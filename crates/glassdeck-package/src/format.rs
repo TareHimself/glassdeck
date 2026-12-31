@@ -190,8 +190,7 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
 pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &EntryName) -> bool {
     match name.kind() {
         EntryKind::Manifest => false,
-        EntryKind::Script(_) if matches!(kind, Kind::Layer(_)) => false,
-        EntryKind::Script(script) => F::SCRIPTS.contains(script) || (matches!(kind, Kind::KeySet(_)) && *script == ScriptFile::Options),
+        EntryKind::Script(script) => F::SCRIPTS.contains(script) || (matches!(kind, Kind::KeySet(_) | Kind::Layer(_)) && *script == ScriptFile::Options),
         EntryKind::Resource(resource) => holds_resources(kind) && F::RESOURCES.contains(&resource.kind),
         EntryKind::ShaderSource | EntryKind::Other => {
             F::EXTRAS.contains(&name.as_str())
@@ -205,7 +204,7 @@ pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &EntryName) -> b
 }
 
 fn holds_resources<C>(kind: &Kind<C>) -> bool {
-    matches!(kind, Kind::Widget(_) | Kind::KeySet(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }))
+    matches!(kind, Kind::Widget(_) | Kind::KeySet(_) | Kind::Layer(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }))
 }
 
 /// Checks that a package holds everything it needs, and nothing else it can't, and that it isn't made

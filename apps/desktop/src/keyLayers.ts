@@ -109,7 +109,7 @@ export function layerKeySets(layers: Layer[]): string[] {
  * Router state that carries a layer being edited to the key set picker and back, so unsaved edits come back too.
  * `opened` is what the edits started from, null for a new layer.
  */
-export type LayerDraft = { layer: Layer; editor: string; picked: string | null; opened: OpenedLayer | null };
+export type LayerDraft = { layer: Layer; editor: string; subLayer: string | null; picked: string | null; opened: OpenedLayer | null };
 
 /** A layer as it was last read or saved, by the revision a save has to find on disk still. */
 export type OpenedLayer = { title: string; text: string; revision: string };
@@ -126,9 +126,10 @@ export function layerDraftOf(state: unknown): LayerDraft | null {
   const draft: unknown = state.layerDraft;
   if (typeof draft !== "object" || draft === null || !("layer" in draft) || !("editor" in draft) || typeof draft.editor !== "string") return null;
   const layer: unknown = draft.layer;
-  if (typeof layer !== "object" || layer === null || !("title" in layer) || typeof layer.title !== "string" || !("sets" in layer) || !("sub_layers" in layer)) return null;
+  if (typeof layer !== "object" || layer === null || !("title" in layer) || typeof layer.title !== "string" || !("sets" in layer) || !("sub_layers" in layer) || !("keyboard_script" in layer)) return null;
   const picked = "picked" in draft && typeof draft.picked === "string" ? draft.picked : null;
-  return { layer: layer as Layer, editor: draft.editor, picked, opened: openedLayerOf(draft) };
+  const subLayer = "subLayer" in draft && typeof draft.subLayer === "string" ? draft.subLayer : null;
+  return { layer: layer as Layer, editor: draft.editor, subLayer, picked, opened: openedLayerOf(draft) };
 }
 
 export function withLayerDraft(state: unknown, draft: LayerDraft): Record<string, unknown> {

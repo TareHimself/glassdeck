@@ -1,6 +1,30 @@
 //! Which of a layer's keys show, from the sub-layers that are on.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use glassdeck_layout::key_id::KeyId;
+
+use crate::Options;
+use crate::details::SubLayerName;
+
+/// A layer's sub-layers as its script has them now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubLayersNow {
+    pub on: BTreeSet<SubLayerName>,
+    /// What the script put in the dynamic ones
+    pub filled: BTreeMap<SubLayerName, OwnKeys>,
+}
+
+pub type OwnKeys = BTreeMap<KeyId, OwnKey>;
+
+/// An action that the layer's own `config.luau` declares, on a key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnKey {
+    pub id: String,
+    pub options: Arc<Options>,
+    pub prevents_default: bool,
+}
 
 /// `sub_layers` are topmost first, each with whether it's on. The topmost one that is on and has something
 /// on a key wins it.

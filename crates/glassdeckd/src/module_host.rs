@@ -649,7 +649,7 @@ mod tests {
             controller: None,
             key_layers: Default::default(),
         };
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {});
         let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});
         let secrets = Arc::new(glassdeck_platform::secrets::MemorySecrets::default());
         (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Services::new(Media::nothing(), Stores::in_memory()), secrets, Arc::new(|| {})), folder)
@@ -1023,7 +1023,7 @@ mod tests {
 
     #[test]
     fn selecting_another_key_effect_forgets_what_the_old_ones_host_half_sent() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {});
         let state = || Sent { message: 3, kind: glassdeck_proto::ScriptKind::KeyboardState, payload: vec![2] };
         uplink.select_effect(Some("effect.local.user.a".into()));
         uplink.put_selected_data(Selected::Effect, vec![1]);

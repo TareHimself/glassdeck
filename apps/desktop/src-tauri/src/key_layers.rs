@@ -22,13 +22,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
 
-use glassdeck_widget::key_set::{KeySet, NamedKey, ShownKey};
+use glassdeck_widget::key_set::KeySet;
+use glassdeck_widget::keys::{NamedKey, ShownKey};
 
 use crate::effect_preview::{LAYOUT, still_key};
 use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage};
 use crate::revision::{self, Saved};
 
-pub use layer::{CreatedLayer, Layer, LayerItem, LayerList, Placed, SubLayer, SubLayerKeys, create_layer, import_layer, key_sets_of, list_layers, open_layer, save_layer, sub_layer_name_problem, write_layer};
+pub use layer::{Layer, LayerItem, LayerList, LayerScripts, Placed, SubLayer, SubLayerKeys, create_layer, import_layer, key_sets_of, list_layers, open_layer, read_layer_scripts, save_layer, save_layer_scripts, sub_layer_name_problem, write_layer};
 
 /// One key a set offers, as the screens list it.
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]

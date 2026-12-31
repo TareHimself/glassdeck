@@ -10,6 +10,7 @@ mod indicator;
 mod key_effect;
 mod kept_locale;
 mod key_caps;
+mod layers_running;
 mod scanner_out;
 mod key_presses;
 mod keymap_file;
@@ -92,6 +93,7 @@ use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use script_log::ScriptLog;
 use sessions::Listener;
+use layers_running::LayersRunning;
 use upstream::Upstream;
 use widgets::{Changes, Input};
 
@@ -190,6 +192,7 @@ fn run() -> Result<()> {
     let upstream = Upstream::start().context("starting to send to the host")?;
     let script_log = ScriptLog::start(Arc::clone(&upstream)).context("starting to send what scripts print")?;
     let blocked = Arc::new(BlockedPackages::open(&cli.state, Arc::clone(&upstream)));
+    let layers = Arc::new(LayersRunning::new(Arc::clone(&upstream)));
     let last_starts = unfinished_start::begin(&cli.state);
     if last_starts == unfinished_start::LastStarts::KeptStopping {
         block_remembered(&cli.state, &cli.packages, &blocked);
@@ -241,17 +244,11 @@ fn run() -> Result<()> {
         caps: Arc::clone(&caps),
         scanner: Arc::clone(&scanner),
         script_log: Arc::clone(&script_log),
+        layers: Arc::clone(&layers),
     };
     widgets::start(config, widget_inputs, Arc::clone(&changes), Arc::clone(&upstream))?;
     let over_usb = cli.usb_function.is_some();
-    let listener: Box<dyn Listener> = match &cli.usb_function {
-        Some(function) => Box::new(platform::start_usb_link(function)?),
-        None => {
-            let listener = TcpListener::bind(cli.listen).with_context(|| format!("listening on {}", cli.listen))?;
-            println!("Waiting for the host on {}", cli.listen);
-            Box::new(listener)
-        }
-    };
+    let listener = open_listener(&cli)?;
 
     let mailboxes = Arc::new(Mailboxes::new(compositor.doorbell()));
     let uploads = Arc::new(UploadProgress::new(compositor.doorbell()));
@@ -271,10 +268,20 @@ fn run() -> Result<()> {
         screen_owners,
         start,
     )?;
-    let receiver = Receiver { mailboxes: Arc::clone(&mailboxes), director, widgets, folders, upstream, script_log, blocked, effects, locale, caps };
+    let receiver = Receiver { mailboxes: Arc::clone(&mailboxes), director, widgets, folders, upstream, script_log, blocked, layers, effects, locale, caps };
     let progress = Arc::clone(&uploads);
     thread::Builder::new().name("receive".into()).spawn(move || accept_loop(&*listener, over_usb, &progress, &receiver))?;
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
+}
+
+/// Where the host connects: over USB if there's a USB function for it, else over TCP.
+fn open_listener(cli: &Cli) -> Result<Box<dyn Listener>> {
+    if let Some(function) = &cli.usb_function {
+        return Ok(Box::new(platform::start_usb_link(function)?));
+    }
+    let listener = TcpListener::bind(cli.listen).with_context(|| format!("listening on {}", cli.listen))?;
+    println!("Waiting for the host on {}", cli.listen);
+    Ok(Box::new(listener))
 }
 
 /// Follows the key scanner: relabels the keys while Shift or Fn is held, and sends key presses to the
@@ -390,6 +397,7 @@ struct Receiver {
     upstream: Arc<Upstream>,
     script_log: Arc<ScriptLog>,
     blocked: Arc<BlockedPackages>,
+    layers: Arc<LayersRunning>,
     effects: Arc<KeyEffectSlot>,
     locale: kept_locale::KeptLocale,
     caps: Arc<Mutex<KeyCaps>>,
@@ -397,7 +405,7 @@ struct Receiver {
 
 /// The receiver is a server: one sender at a time, and a broken connection is reported, not fatal.
 fn accept_loop(listener: &dyn Listener, over_usb: bool, uploads: &UploadProgress, receiver: &Receiver) {
-    let Receiver { director, folders, upstream, script_log, blocked, .. } = receiver;
+    let Receiver { director, folders, upstream, script_log, blocked, layers, .. } = receiver;
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
         platform::exit_now(1);
@@ -420,6 +428,7 @@ fn accept_loop(listener: &dyn Listener, over_usb: bool, uploads: &UploadProgress
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
+                upstream.send(&layers.message()).context("telling the host which layers stopped")?;
                 script_log.set_host_listens(true);
                 let served = serve(&*session, &pieces, receiver);
                 drop(pieces);

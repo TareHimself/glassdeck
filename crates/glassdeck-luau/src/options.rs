@@ -172,6 +172,36 @@ impl Kind {
     }
 }
 
+impl Kind {
+    /// The value a script gave the option at `path`.
+    fn read(&self, path: &str, value: Value) -> Result<OptionValue, String> {
+        let given = type_name(&value);
+        Ok(match (self, value) {
+            (Self::Color { .. }, value) => {
+                let color = crate::color::colour(&format!("the option {path}"), value)?;
+                OptionValue::Color([color.x(), color.y(), color.z(), color.w()])
+            }
+            (Self::Range { .. } | Self::Number { .. }, Value::Number(n)) => OptionValue::Number(n),
+            (Self::Range { .. } | Self::Number { .. }, Value::Integer(n)) => OptionValue::Number(n as f64),
+            (Self::Toggle { .. }, Value::Boolean(on)) => OptionValue::Bool(on),
+            (Self::Text { .. } | Self::Choice { .. }, Value::String(text)) => OptionValue::Text(text.to_str().map_err(|_| format!("the option {path} isn't UTF-8 text"))?.to_owned()),
+            (kind, _) => return Err(format!("the option {path} can't hold a {given}: it's a {} option", kind.name())),
+        })
+    }
+}
+
+impl Item {
+    /// Its key in the options table; a heading has none.
+    fn key(&self) -> Option<&str> {
+        match self {
+            Self::Option(option) => Some(option.path.key()),
+            Self::Secret(secret) => Some(secret.path.key()),
+            Self::Section { path, .. } => Some(path.key()),
+            Self::Heading(_) => None,
+        }
+    }
+}
+
 impl Panel {
     /// Every option and secret, in order, sections flattened.
     fn leaves(&self) -> Vec<Leaf<'_>> {
@@ -338,8 +368,8 @@ fn lua_type(kind: &Kind) -> String {
 
 impl KeySetConfig {
     /// `key-set-actions.d.luau`: a `<Id>Key` for each action, which is the key it's on with its typed
-    /// `options`, the handlers `script.actions.<id>` has, and `script` with them.
-    pub fn action_definitions(&self) -> String {
+    /// `options`, the handlers `script.actions.<id>` has, and `script` with them, which is a `script_type`.
+    pub fn action_definitions(&self, script_type: &str) -> String {
         let actions: Vec<(&str, String)> = self.actions.iter().map(|action| (action.id.as_str(), action.panel.current_type())).collect();
         let mut out = String::new();
         for (id, options) in &actions {
@@ -356,7 +386,7 @@ impl KeySetConfig {
         for (id, _) in &actions {
             out.push_str(&format!("    {id}: {}Handlers\n", key_type_name(id)));
         }
-        out.push_str("end\n\ndeclare extern type KeySetScript extends OldKeySet with\n    -- Each action config.luau declares.\n    actions: KeySetActions\nend\n\n-- This script, with its actions and its files.\ndeclare script: KeySetScript\n");
+        out.push_str(&format!("end\n\ndeclare extern type KeySetScript extends {script_type} with\n    -- Each action config.luau declares.\n    actions: KeySetActions\nend\n\n-- This script, with its actions and its files.\ndeclare script: KeySetScript\n"));
         out
     }
 }
@@ -499,6 +529,48 @@ pub fn options_table(lua: &Lua, panel: &Panel, values: &Values, secrets: &Secret
             None => Ok(Value::Nil),
         },
     })
+}
+
+/// A value's type as Luau calls it, whose numbers are all one type.
+pub fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Integer(_) => "number",
+        value => value.type_name(),
+    }
+}
+
+/// The values a script wrote for `panel`'s options, in a table shaped as `options_table` makes one. Those it
+/// left out aren't in the result.
+pub fn values_of_table(panel: &Panel, table: &Table) -> Result<Values, String> {
+    let mut values = Values::new();
+    read_table(&panel.items, table, "", &mut values)?;
+    Ok(values)
+}
+
+fn read_table(items: &[Item], table: &Table, within: &str, values: &mut Values) -> Result<(), String> {
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|e| e.to_string())?;
+        let name = key.to_string().map_err(|e| e.to_string())?;
+        let path = format!("{within}{name}");
+        let declared = items.iter().find(|item| item.key() == Some(name.as_str()));
+        match (declared, value) {
+            (Some(Item::Option(option)), value) => {
+                let read = option.kind.read(&path, value)?;
+                if let Some(why) = option.kind.refuses(&read) {
+                    return Err(format!("the option {path}: {why}"));
+                }
+                values.insert(path, read);
+            }
+            (Some(Item::Section { items, .. }), Value::Table(section)) => read_table(items, &section, &format!("{path}."), values)?,
+            (Some(Item::Section { .. }), value) => return Err(format!("the options {path} need a table, not a {}", type_name(&value))),
+            _ => {
+                let known: Vec<&str> = items.iter().filter_map(Item::key).collect();
+                let known = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
+                return Err(format!("no option {path} (it has: {known})"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The secrets `panel` declares that `store` holds for `package`, a qualified id.
@@ -877,6 +949,14 @@ impl KeySetConfig {
     pub fn action(&self, id: &str) -> Option<&ConfigAction> {
         self.actions.iter().find(|action| action.id == id)
     }
+
+    /// A layer's: nothing sets options of the layer itself.
+    pub fn check_for_layer(&self) -> Result<()> {
+        if let Some(option) = self.panel.options().first() {
+            bail!("the option {} is outside an action: a layer has no options of its own, so put it in an action or write the value in keyboard.luau", option.path);
+        }
+        Ok(())
+    }
 }
 
 /// A key set's `config.luau`: options at the top are the set's, and `action(id, title, { prevents_default }, body)`
@@ -912,7 +992,7 @@ impl KeySetScript {
         let (panel, actions) = run_config(&self.source, values, Some(actions))?;
         let secret = panel.secrets().first().map(|s| s.path.to_string()).or_else(|| actions.iter().find_map(|k| k.panel.secrets().first().map(|s| format!("{}.{}", k.id, s.path))));
         if let Some(secret) = secret {
-            bail!("secret {secret}: a key set can't have secrets, as it runs on the keyboard");
+            bail!("secret {secret}: a package with actions can't have secrets, as its actions run on the keyboard");
         }
         Ok(KeySetConfig { panel, actions })
     }

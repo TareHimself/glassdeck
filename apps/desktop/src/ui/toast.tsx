@@ -4,7 +4,7 @@ import { PlainButton } from "./button";
 const TOAST_MS = 6000;
 
 /** What was just done, and how to take it back. */
-type UndoToast = { text: string; undo: () => void | Promise<void> };
+export type UndoToast = { text: string; undo: () => void | Promise<void> };
 
 /** The last thing that was done, for as long as its toast shows. */
 export function useUndoToast() {

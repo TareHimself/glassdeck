@@ -146,9 +146,9 @@ pub mod definitions {
     pub const KEY_NAMES: &str = include_str!("../../glassdeck-luau/types/key-names.d.luau");
     /// A widget's `keyboard.luau`: its `script` table and the host half's messages
     pub const WIDGET: &str = include_str!("../../glassdeck-luau/types/widget.d.luau");
-    /// A key set's `keyboard.luau`: `Key`, its `keyboard`, and its `script` before its actions
+    /// A key set's or layer's `keyboard.luau`: `Key`, its `keyboard`, and its `script` before its actions
     pub const KEY_SET: &str = include_str!("../../glassdeck-luau/types/key-set.d.luau");
-    /// A key set's `config.luau`: `action`
+    /// A key set's or layer's `config.luau`: `action`
     pub const KEY_SET_CONFIG: &str = include_str!("../../glassdeck-luau/types/key-set-config.d.luau");
     /// A key set's `config.luau` reads the set's values or an action's in `current`, so it isn't typed
     pub const ANY_CURRENT: &str = "declare current: any\n";
@@ -162,6 +162,8 @@ pub mod definitions {
     pub const OLD_KEY_SET_CONFIG: &str = "declare key: \"key(...) is now action(...)\"\n";
     /// A controller's `keyboard.luau`: `layers.controlled`
     pub const CONTROLLER: &str = include_str!("../../glassdeck-luau/types/controller.d.luau");
+    /// A layer's `keyboard.luau`: its sub-layers' types, and its `script` before its actions
+    pub const LAYER: &str = include_str!("../../glassdeck-luau/types/layer.d.luau");
     /// A script key effect's `keyboard.luau`: its `script` table and `Press`
     pub const SCRIPT_EFFECT: &str = include_str!("../../glassdeck-luau/types/script-effect.d.luau");
     /// `config.luau`'s `current`, typed by the options' own types without their secrets
@@ -174,11 +176,12 @@ pub mod definitions {
         text.split_inclusive('\n').map(|line| if line.trim_start().starts_with("--") { line.to_owned() } else { line.replace("read ", "") }).collect()
     }
 
-    /// Each script's API: the four kinds of `keyboard.luau`, then `host.luau`, `config.luau` and `bridge.luau`.
+    /// Each script's API: the kinds of `keyboard.luau`, then `host.luau`, `config.luau` and `bridge.luau`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum ScriptApi {
         Widget,
         KeySet,
+        Layer,
         Controller,
         ScriptEffect,
         ShaderEffect,
@@ -220,8 +223,10 @@ pub mod definitions {
         Inputs,
         /// Every key's id
         KeyIds,
-        /// A key set's actions, typed from its `config.luau`, and `script` with them
+        /// A key set's or layer's actions, typed from its `config.luau`, and `script` with them
         KeySetActions,
+        /// A layer's sub-layers by name, as `sublayers`
+        SubLayers,
     }
 
     const fn api(name: &'static str, text: &'static str) -> TypeFile {
@@ -245,9 +250,10 @@ pub mod definitions {
     ];
 
     impl ScriptApi {
-        pub const ALL: [ScriptApi; 10] = [
+        pub const ALL: [ScriptApi; 11] = [
             ScriptApi::Widget,
             ScriptApi::KeySet,
+            ScriptApi::Layer,
             ScriptApi::Controller,
             ScriptApi::ScriptEffect,
             ScriptApi::ShaderEffect,
@@ -271,6 +277,14 @@ pub mod definitions {
                     api("key-set.d.luau", KEY_SET),
                     TypeFile { name: "old-key-set.d.luau", source: TypeSource::Plain(OLD_KEY_SET) },
                     made("key-set-actions.d.luau", Made::KeySetActions),
+                ]),
+                ScriptApi::Layer => key_set(&[
+                    made("resources.d.luau", Made::Resources),
+                    api("drawing.d.luau", DRAWING),
+                    api("key-set.d.luau", KEY_SET),
+                    api("layer.d.luau", LAYER),
+                    made("sub-layers.d.luau", Made::SubLayers),
+                    made("layer-actions.d.luau", Made::KeySetActions),
                 ]),
                 ScriptApi::Controller => keyboard(&[made("resources.d.luau", Made::Resources), api("controller.d.luau", CONTROLLER)]),
                 ScriptApi::ScriptEffect => keyboard(&[

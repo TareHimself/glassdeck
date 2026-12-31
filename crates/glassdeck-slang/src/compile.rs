@@ -529,6 +529,7 @@ mod tests {
             definitions::KEY_NAMES,
             definitions::KEY_SET,
             definitions::KEY_SET_CONFIG,
+            definitions::LAYER,
             definitions::CONTROLLER,
             definitions::WIDGET,
             definitions::SCRIPT_EFFECT,

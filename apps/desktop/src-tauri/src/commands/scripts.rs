@@ -99,6 +99,13 @@ pub async fn check_key_set(known: State<'_, lsp::PackageTypes>, id: String) -> R
     check_scripts(&known, &id, PackageType::KeySet, pack::key_set_problems).await
 }
 
+/// luau-check over a layer's scripts, typed by its sub-layers' names.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_layer(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
+    check_scripts(&known, &id, PackageType::Layer, pack::layer_problems).await
+}
+
 /// luau-check over a controller's scripts, typed as a controller's.
 #[tauri::command]
 #[specta::specta]

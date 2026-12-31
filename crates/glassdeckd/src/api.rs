@@ -18,7 +18,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use glassdeck_api::{
     AppliedTheme,
-    API_FORMAT_VERSION, ApiFile, AppliedPackage, ErrorCode, Event, HostVersions, LinkStatus, ShowState, Status, StreamEntry, StreamMode, Streams, Theme,
+    API_FORMAT_VERSION, ApiFile, AppliedPackage, ErrorCode, Event, HostVersions, LinkStatus, ShowState, Status, StoppedLayer, StreamEntry, StreamMode, Streams, Theme,
     ThemeApplied, ThemePush,
 };
 use glassdeck_capture::monitors;
@@ -83,6 +83,10 @@ pub struct Api {
     pub stream_port: u16,
 }
 
+pub fn stopped_layer(stopped: glassdeck_proto::StoppedLayer) -> StoppedLayer {
+    StoppedLayer { layer: stopped.layer, error: stopped.error.into_string() }
+}
+
 /// Held for the length of a large upload.
 struct UploadPause<'a> {
     api: &'a Api,
@@ -145,6 +149,7 @@ impl Api {
             theme_problem: self.theme_problem.lock().expect("theme problem poisoned").clone(),
             blocked: self.blocked.all().iter().map(blocked::to_api).collect(),
             applied: self.applied_now(&self.applied.lock().expect("applied copies poisoned")),
+            stopped_layers: self.uplink.stopped_layers().into_iter().map(stopped_layer).collect(),
         }
     }
 
@@ -623,7 +628,7 @@ mod tests {
         let active = ActivePackages::open(folder.join("active")).unwrap();
         let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap(), &active);
 
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}));
         let (events, inbox) = mpsc::channel();
         let (feeds, attachments) = (Feeds::new(String::new()), Attachments::new(String::new(), mpsc::channel().0));
         let parts = runner::Parts {

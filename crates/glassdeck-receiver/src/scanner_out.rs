@@ -84,7 +84,7 @@ impl Out {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use glassdeck_scanner_proto::hdlc::Decoder;
@@ -92,8 +92,9 @@ mod tests {
 
     use super::*;
 
+    /// What was sent to the key scanner.
     #[derive(Clone, Default)]
-    struct Wire(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Wire(Arc<Mutex<Vec<u8>>>);
 
     impl Write for Wire {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -106,7 +107,8 @@ mod tests {
     }
 
     impl Wire {
-        fn messages(&self) -> Vec<HostMessage> {
+        /// Those since the last time
+        pub(crate) fn messages(&self) -> Vec<HostMessage> {
             let mut decoder = Decoder::<SERIAL_MAX_PAYLOAD>::default();
             let bytes = std::mem::take(&mut *self.0.lock().unwrap());
             let mut messages = Vec::new();

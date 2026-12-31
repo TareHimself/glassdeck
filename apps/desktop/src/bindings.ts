@@ -38,7 +38,7 @@ export const commands = {
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
 	listLayers: (options?: InvokeOptions) => typedError<LayerList, LibraryError>(__TAURI_INVOKE("list_layers", undefined, options)),
 	/**  Saves a new layer, under an id made from its title. */
-	createLayer: (layer: Layer, options?: InvokeOptions) => typedError<CreatedLayer, LibraryError>(__TAURI_INVOKE("create_layer", { layer }, options)),
+	createLayer: (layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("create_layer", { layer }, options)),
 	/**
 	 *  Saves over a layer while it's still at the revision `opened`, or puts it back when `opened` is null
 	 *  because it was deleted. Returns its new revision.
@@ -63,8 +63,12 @@ export const commands = {
 	checkKeySet: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_key_set", { id }, options)),
 	/**  A new controller, under the first free id. */
 	createController: (options?: InvokeOptions) => typedError<ControllerSummary, LibraryError>(__TAURI_INVOKE("create_controller", undefined, options)),
+	readLayerScripts: (id: string, options?: InvokeOptions) => typedError<LayerScripts, LibraryError>(__TAURI_INVOKE("read_layer_scripts", { id }, options)),
+	saveLayerScripts: (id: string, opened: string, edit: SourceEdit, options?: InvokeOptions) => typedError<Saved<Layer>, LibraryError>(__TAURI_INVOKE("save_layer_scripts", { id, opened, edit }, options)),
 	readController: (id: string, options?: InvokeOptions) => typedError<ControllerSource, LibraryError>(__TAURI_INVOKE("read_controller", { id }, options)),
 	saveController: (id: string, opened: string, edit: SourceEdit, options?: InvokeOptions) => typedError<Saved<ControllerSummary>, LibraryError>(__TAURI_INVOKE("save_controller", { id, opened, edit }, options)),
+	/**  luau-check over a layer's scripts, typed by its sub-layers' names. */
+	checkLayer: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_layer", { id }, options)),
 	/**  luau-check over a controller's scripts, typed as a controller's. */
 	checkController: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_controller", { id }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
@@ -483,12 +487,6 @@ export type Crash = {
 	what: string,
 };
 
-/**  A layer that was just made, with the revision its editor saves over next. */
-export type CreatedLayer = {
-	id: string,
-	revision: string,
-};
-
 /**  How a PNG is cut into frames: `across` by `down` cells, of which the first `frames` play. */
 export type Cutting = {
 	across: number,
@@ -624,7 +622,9 @@ export type Event =
 /**  Every blocked package, whenever another one is */
 { type: "blocked"; packages: BlockedPackage[] } | 
 /**  After a theme is pushed or the keyboard is brought up to date */
-{ type: "applied"; applied: AppliedTheme };
+{ type: "applied"; applied: AppliedTheme } | 
+/**  Every stopped key layer, on each connect and whenever one stops or starts again */
+{ type: "stopped_layers"; layers: StoppedLayer[] };
 
 export type FormatError = 
 /**  The script doesn't parse, so it can't be formatted */
@@ -829,6 +829,8 @@ export type Layer = {
 	sets: { [key in string]: { [key in string]: Value } },
 	/**  Topmost first */
 	sub_layers: SubLayer[],
+	/**  Its `keyboard.luau`, which uses the sub-layers by name, so renaming one changes both */
+	keyboard_script: string,
 };
 
 /**  A layer package's qualified id, such as `layer.local.user.music`. */
@@ -849,6 +851,13 @@ export type LayerList = {
 
 /**  Ordered from the top of a stack down, so sorting puts High first. */
 export type LayerPriority = "high" | "normal" | "low";
+
+/**  A layer's scripts, as its script page edits them. */
+export type LayerScripts = {
+	layer: Layer,
+	files: SourceFile[],
+	revision: string,
+};
 
 /**  An import put these packages in the library. */
 export type LibraryChanged = {
@@ -1314,6 +1323,8 @@ export type Status = {
 	theme_problem: string | null,
 	blocked: BlockedPackage[],
 	applied: AppliedTheme,
+	/**  The key layers the keyboard has turned off because their script failed; none while it isn't connected */
+	stopped_layers: StoppedLayer[],
 };
 
 /**  A still on disk, with a stamp that changes whenever it's redrawn, so the webview doesn't show a stale copy. */
@@ -1326,6 +1337,13 @@ export type Still = {
 export type StillError = { kind: "library"; error: LibraryError } | { kind: "failed"; error: ScriptError };
 
 export type StillUpdate = { state: "ready"; id: string; still: Still } | { state: "failed"; id: string; reason: string };
+
+/**  A key layer that's off until it's changed and applied, or taken off the keyboard. */
+export type StoppedLayer = {
+	layer: string,
+	/**  What its script did wrong */
+	error: string,
+};
 
 export type StreamEntry = {
 	name: string,

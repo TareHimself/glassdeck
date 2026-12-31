@@ -35,9 +35,23 @@ pub(crate) fn open(folder: &Path, names: &[&str]) -> Result<(Vec<SourceFile>, St
 /// Runs `write` only while `names` in `folder` are still at the revision `opened`, and gives their new one.
 /// If it fails, the files are put back, as what it did write would look like another program's change.
 pub(crate) fn save_over(folder: &Path, names: &[&str], opened: &str, write: impl FnOnce() -> Result<(), LibraryError>) -> Result<String, LibraryError> {
+    save_over_at(folder, names, opened, |disk, folder| disk.revision(folder), write)
+}
+
+/// As [`save_over`], for a `write` that needs nothing of the manifest that's there, so that one may be broken.
+pub(crate) fn save_whole_over(folder: &Path, names: &[&str], opened: &str, write: impl FnOnce() -> Result<(), LibraryError>) -> Result<String, LibraryError> {
+    save_over_at(folder, names, opened, |disk, folder| disk.revision_or_broken(folder), write)
+}
+
+/// The revision [`save_whole_over`] saves over.
+pub(crate) fn whole(folder: &Path, names: &[&str]) -> Result<String, LibraryError> {
+    OnDisk::read(folder, names)?.revision_or_broken(folder)
+}
+
+fn save_over_at(folder: &Path, names: &[&str], opened: &str, revision: fn(&OnDisk, &Path) -> Result<String, LibraryError>, write: impl FnOnce() -> Result<(), LibraryError>) -> Result<String, LibraryError> {
     let _editing = editing();
     let before = OnDisk::read(folder, names)?;
-    let now = before.revision(folder)?;
+    let now = revision(&before, folder)?;
     if now != opened {
         return Err(LibraryError::ChangedOnDisk { revision: now });
     }
@@ -61,13 +75,18 @@ impl<'a> OnDisk<'a> {
     }
 
     fn revision(&self, folder: &Path) -> Result<String, LibraryError> {
-        let text = |bytes: &Option<Vec<u8>>| match bytes.as_deref().map(std::str::from_utf8) {
-            None => String::new(),
-            Some(Ok(text)) => text.to_owned(),
-            Some(Err(_)) => format!("not text: {bytes:?}"),
-        };
-        let files: Vec<SourceFile> = self.files.iter().map(|(name, bytes)| SourceFile { name: (*name).to_owned(), text: text(bytes) }).collect();
+        let files: Vec<SourceFile> = self.files.iter().map(|(name, bytes)| SourceFile { name: (*name).to_owned(), text: bytes_as_text(bytes) }).collect();
         revision_of(&read_manifest(folder)?, &files)
+    }
+
+    fn revision_or_broken(&self, folder: &Path) -> Result<String, LibraryError> {
+        match self.revision(folder) {
+            Err(LibraryError::Unreadable { .. }) => {
+                let files: Vec<(&str, String)> = self.files.iter().map(|(name, bytes)| (*name, bytes_as_text(bytes))).collect();
+                json_hash(&json!({ "broken": bytes_as_text(&self.manifest), "files": files })).map_err(failed("working out a package's revision"))
+            }
+            known => known,
+        }
     }
 
     fn put_back(&self, folder: &Path) {
@@ -81,6 +100,14 @@ impl<'a> OnDisk<'a> {
                 eprintln!("error: putting {} back after a save that failed: {e}", path.display());
             }
         }
+    }
+}
+
+fn bytes_as_text(bytes: &Option<Vec<u8>>) -> String {
+    match bytes.as_deref().map(std::str::from_utf8) {
+        None => String::new(),
+        Some(Ok(text)) => text.to_owned(),
+        Some(Err(_)) => format!("not text: {bytes:?}"),
     }
 }
 

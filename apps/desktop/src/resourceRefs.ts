@@ -1,4 +1,5 @@
 import type { Half, ResourceFile } from "./bindings";
+import { editLines } from "./lineEdits";
 
 type Files = Record<string, string>;
 
@@ -51,8 +52,7 @@ export function rewrite(files: Files, moves: ResourceMove[]): { files: Files; ch
   for (const script of new Set(NAMERS.map((n) => n.script))) {
     const text = next[script];
     if (text === undefined) continue;
-    const touched = new Set<number>();
-    const lines = text.split("\n").map((line, i) => {
+    const edited = editLines(text, (line) => {
       let out = line;
       for (const { from, to } of moves) {
         const fromTable = tableIn(script, from.half);
@@ -60,12 +60,11 @@ export function rewrite(files: Files, moves: ResourceMove[]): { files: Files; ch
         if (!fromTable || !toTable) continue;
         out = out.replace(keyedName(fromTable, from), `${toTable}.resources.${to.key}`);
       }
-      if (out !== line) touched.add(i);
       return out;
     });
-    if (touched.size > 0) {
-      next[script] = lines.join("\n");
-      changed.push({ script, lines: touched.size });
+    if (edited.lines > 0) {
+      next[script] = edited.text;
+      changed.push({ script, lines: edited.lines });
     }
   }
   return { files: next, changed };

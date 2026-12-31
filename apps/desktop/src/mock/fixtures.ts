@@ -56,6 +56,7 @@ export const STATUS: Status = {
   stream: { state: "idle" },
   theme_problem: null,
   blocked: [],
+  stopped_layers: [],
   applied: { packages: [] },
 };
 
@@ -225,7 +226,7 @@ export type StoredLayer = Pick<LayerItem, "id" | "layer">;
 /** A layer with one sub-layer, which is on by default. */
 export const plainLayer = (name: string, title: string, sets: Layer["sets"] = {}, slots: Record<string, Placed> = {}): StoredLayer => ({
   id: `layer.local.user.${name}`,
-  layer: { title, version: "1.0.0", sets, sub_layers: [{ name: "main", on_by_default: true, keys: { type: "fixed", slots } }] },
+  layer: { title, version: "1.0.0", sets, sub_layers: [{ name: "main", on_by_default: true, keys: { type: "fixed", slots } }], keyboard_script: "" },
 });
 
 export const LAYERS: StoredLayer[] = [

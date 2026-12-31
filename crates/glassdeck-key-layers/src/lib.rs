@@ -67,7 +67,7 @@ pub enum LayerPriority {
 
 pub type Options = serde_json::Map<String, serde_json::Value>;
 
-/// A plugin, or one of Glassdeck's built-in key sets.
+/// The package whose script has a key: a key set, or the layer itself for the keys its own script makes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SetId(pub String);
 
@@ -127,6 +127,12 @@ impl Stacks {
     /// A new theme's stacks: Fn starts as a copy of Base, so holding Fn only does what the keymap's Fn layer does.
     pub fn new(base: Vec<StackEntry>) -> Self {
         Self { fn_: base.clone(), base }
+    }
+
+    /// As if `layers` were off.
+    pub fn without(&self, layers: &BTreeSet<LayerId>) -> Self {
+        let others = |stack: &[StackEntry]| stack.iter().filter(|entry| !layers.contains(&entry.layer)).cloned().collect();
+        Self { base: others(&self.base), fn_: others(&self.fn_) }
     }
 
     pub fn on(&self, layer: FwLayer) -> &[StackEntry] {

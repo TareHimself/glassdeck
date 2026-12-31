@@ -50,7 +50,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0x8b07_ca0d;
+pub const WIRE: u32 = 0xd196_dd70;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -137,10 +137,11 @@ pub enum MessageKind {
     CanvasFrame = 23,
     SetKeyLayers = 24,
     ScriptLog = 25,
+    LayersRunning = 26,
 }
 
 impl MessageKind {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 26] = [
         Self::StreamStart,
         Self::Frame,
         Self::StreamEnd,
@@ -166,6 +167,7 @@ impl MessageKind {
         Self::CanvasFrame,
         Self::SetKeyLayers,
         Self::ScriptLog,
+        Self::LayersRunning,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -301,6 +303,13 @@ impl BlockedPackage {
     fn texts(&self) -> [&str; 5] {
         [&self.package, &self.deck, &self.made_for, &self.crashed_on, &self.error]
     }
+}
+
+/// A key layer that's off because its script failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoppedLayer {
+    pub layer: String,
+    pub error: LineText,
 }
 
 /// One widget in a `SetWidgets` layout: its package id, and where it sits on the panel.
@@ -455,6 +464,10 @@ pub enum Message {
     CanvasFrame(CanvasFrame),
     /// Keyboard to host, at most once a second: what a `keyboard.luau` printed, and why it stopped.
     ScriptLog(ScriptLog),
+    /// Keyboard to host, on connect and whenever it changes: the layers whose scripts failed.
+    LayersRunning {
+        stopped: Vec<StoppedLayer>,
+    },
 }
 
 /// A script message's first bytes: whose it is, how it travels, and its number in `bridge.luau`.
@@ -607,6 +620,7 @@ impl Message {
             Self::SelectBackground { .. } => MessageKind::SelectBackground,
             Self::CanvasFrame(_) => MessageKind::CanvasFrame,
             Self::ScriptLog(_) => MessageKind::ScriptLog,
+            Self::LayersRunning { .. } => MessageKind::LayersRunning,
             Self::SelectEffect { .. } => MessageKind::SelectEffect,
             Self::WidgetData { .. } => MessageKind::WidgetData,
             Self::BackgroundData { .. } => MessageKind::BackgroundData,
@@ -647,6 +661,7 @@ impl Message {
             }
             Self::CanvasFrame(frame) => frame.write(out),
             Self::ScriptLog(log) => log.write(out),
+            Self::LayersRunning { stopped } => write_stopped(out, stopped),
             Self::SelectEffect { name } => out.extend_from_slice(name.as_deref().unwrap_or_default().as_bytes()),
             Self::WidgetData { instance, payload } => {
                 out.extend_from_slice(&instance.to_le_bytes());
@@ -789,6 +804,10 @@ impl Message {
             MessageKind::Blocked => {
                 fits(len >= LIST_FIXED_LEN)?;
                 decode_blocked(&body).map(|packages| Self::Blocked { packages })
+            }
+            MessageKind::LayersRunning => {
+                fits(len >= LIST_FIXED_LEN)?;
+                decode_stopped(&body).map(|stopped| Self::LayersRunning { stopped })
             }
             MessageKind::RemovePackages => {
                 fits(len >= LIST_FIXED_LEN)?;
@@ -1002,23 +1021,43 @@ fn decode_inventory(body: &[u8]) -> Result<Vec<HeldPackage>, ProtoError> {
     Ok(packages)
 }
 
+fn write_text(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&u16::try_from(text.len()).expect("the texts in a list are short").to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+/// Takes a text written by `write_text` off the front of `rest`.
+fn take_text(rest: &mut &[u8]) -> Result<String, ProtoError> {
+    let (len, after) = rest.split_first_chunk().ok_or(ProtoError::BadList)?;
+    let (text, after) = after.split_at_checked(usize::from(u16::from_le_bytes(*len))).ok_or(ProtoError::BadList)?;
+    *rest = after;
+    String::from_utf8(text.to_vec()).map_err(|_| ProtoError::TextNotUtf8)
+}
+
+fn write_stopped(out: &mut Vec<u8>, stopped: &[StoppedLayer]) {
+    write_count(out, stopped.len());
+    for StoppedLayer { layer, error } in stopped {
+        write_text(out, layer);
+        write_text(out, error.as_str());
+    }
+}
+
+fn decode_stopped(body: &[u8]) -> Result<Vec<StoppedLayer>, ProtoError> {
+    let count = u16::from_le_bytes([body[0], body[1]]);
+    let mut rest = &body[LIST_FIXED_LEN..];
+    let stopped = (0..count).map(|_| Ok(StoppedLayer { layer: take_text(&mut rest)?, error: LineText::new(take_text(&mut rest)?) })).collect::<Result<_, ProtoError>>()?;
+    if rest.is_empty() { Ok(stopped) } else { Err(ProtoError::BadList) }
+}
+
 fn write_blocked(out: &mut Vec<u8>, packages: &[BlockedPackage]) {
     write_count(out, packages.len());
-    for text in packages.iter().flat_map(BlockedPackage::texts) {
-        out.extend_from_slice(&u16::try_from(text.len()).expect("a blocked package's texts are short").to_le_bytes());
-        out.extend_from_slice(text.as_bytes());
-    }
+    packages.iter().flat_map(BlockedPackage::texts).for_each(|text| write_text(out, text));
 }
 
 fn decode_blocked(body: &[u8]) -> Result<Vec<BlockedPackage>, ProtoError> {
     let count = u16::from_le_bytes([body[0], body[1]]);
     let mut rest = &body[LIST_FIXED_LEN..];
-    let mut text = || {
-        let (len, after) = rest.split_first_chunk().ok_or(ProtoError::BadList)?;
-        let (text, after) = after.split_at_checked(usize::from(u16::from_le_bytes(*len))).ok_or(ProtoError::BadList)?;
-        rest = after;
-        String::from_utf8(text.to_vec()).map_err(|_| ProtoError::TextNotUtf8)
-    };
+    let mut text = || take_text(&mut rest);
     let mut packages = Vec::new();
     for _ in 0..count {
         packages.push(BlockedPackage { package: text()?, deck: text()?, made_for: text()?, crashed_on: text()?, error: text()? });
@@ -1119,7 +1158,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, (1..=25).collect::<Vec<u8>>());
+        assert_eq!(numbers, (1..=26).collect::<Vec<u8>>());
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -1225,6 +1264,8 @@ mod tests {
         let line = |kind, ago_ms, text: &str| ScriptLine { kind, ago_ms, text: LineText::new(text.into()) };
         let lines = vec![line(ScriptLineKind::Print, 1500, "ready"), line(ScriptLineKind::Error, 0, "keyboard.luau:3: no"), line(ScriptLineKind::Failure, 2, "no picture")];
         round_trip(Message::ScriptLog(ScriptLog { from: "widget.local.user.clock".into(), lines, left_out: 7 }));
+        round_trip(Message::LayersRunning { stopped: vec![StoppedLayer { layer: "layer.local.user.music".into(), error: LineText::new("keyboard.luau:3: no".into()) }] });
+        round_trip(Message::LayersRunning { stopped: vec![] });
         samples
     }
 
@@ -1303,11 +1344,12 @@ mod tests {
                 lines: vec![ScriptLine { kind: ScriptLineKind::Error, ago_ms: 258, text: LineText::new("no".into()) }],
                 left_out: 3,
             }),
+            Message::LayersRunning { stopped: vec![StoppedLayer { layer: "layer.a.b.c".into(), error: LineText::new("no".into()) }] },
         ]
     }
 
     /// What each of `one_of_each_kind` is on the wire, byte for byte.
-    const GOLDEN: [&str; 25] = [
+    const GOLDEN: [&str; 26] = [
         "c7010000140000000400000001010000800738047e51efffffffffff",
         "c702000019000000030000000900000087d6120000000000010000000000000165",
         "c70300000400000003000000",
@@ -1332,7 +1374,8 @@ mod tests {
         "c7160000080000000205656e2d55532e",
         "c717000018000000000048410000803eee020000010000000300010007000000",
         "c7180000020000007b7d",
-        "c7190000110000000300000003612e62010201000002006e6f" ,
+        "c7190000110000000300000003612e62010201000002006e6f",
+        "c71a000015000000010000000b006c617965722e612e622e6302006e6f",
     ];
 
     #[test]

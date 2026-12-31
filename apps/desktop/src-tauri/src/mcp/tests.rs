@@ -342,7 +342,7 @@ fn an_ai_gets_types_and_an_example_that_passes_for_every_kind() {
         let mut ai = Ai::start(room.connection_file()).await;
         for kind in ApiKind::ALL {
             let answer = ai.call("api_types", json!({ "kind": kind })).await.unwrap();
-            assert_eq!(answer["types"].as_array().unwrap().is_empty(), kind == ApiKind::Layer, "{kind:?}");
+            assert!(!answer["types"].as_array().unwrap().is_empty(), "{kind:?}");
             let project = room.project().join(format!("{kind:?}"));
             for file in answer["example"].as_array().unwrap() {
                 let path = project.join(file["path"].as_str().unwrap());
