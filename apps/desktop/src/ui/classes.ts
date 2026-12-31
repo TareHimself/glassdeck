@@ -1,5 +1,5 @@
 import { extendTailwindMerge } from "tailwind-merge";
-import tokens from "../tokens.json";
+import tokens from "../tokens.json" with { type: "json" };
 
 const names = (group: Record<string, unknown>) => Object.keys(group);
 

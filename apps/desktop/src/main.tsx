@@ -49,6 +49,8 @@ const stories =
 
 const router = createBrowserRouter([
   {
+    // An editor's first load is too short to show anything for
+    hydrateFallbackElement: <></>,
     element: (
       <UiRouter>
         <Outlet />
@@ -92,11 +94,6 @@ const router = createBrowserRouter([
     ],
   },
 ]);
-
-if (import.meta.env.MODE === "mock") {
-  const { installMockBackend } = await import("./mock/backend");
-  installMockBackend();
-}
 
 followGlassdeckd().catch((error: unknown) => {
   console.error("following glassdeckd", error);

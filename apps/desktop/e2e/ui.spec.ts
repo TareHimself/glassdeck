@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { classes } from "../src/ui/classes";
 
 const STORIES = ["buttons", "icon-buttons", "cards", "segments", "text", "tags", "progress", "forms", "overlays"];
 
@@ -66,10 +67,7 @@ test("a dialog looks as approved and closes on Escape", async ({ page }) => {
   await expect(page).toHaveURL(/\/stories$/);
 });
 
-test("of two classes that set the same thing, the later one wins", async ({ page }) => {
-  const merged = await page.evaluate(async () => {
-    const { classes } = await import("/src/ui/classes.ts");
-    return [classes("text-ink text-md", "text-danger"), classes("text-md", "text-sm"), classes("min-h-control-md", "min-h-control-row"), classes("text-muted", "data-selected:text-ink")];
-  });
+test("of two classes that set the same thing, the later one wins", () => {
+  const merged = [classes("text-ink text-md", "text-danger"), classes("text-md", "text-sm"), classes("min-h-control-md", "min-h-control-row"), classes("text-muted", "data-selected:text-ink")];
   expect(merged).toEqual(["text-md text-danger", "text-sm", "min-h-control-row", "text-muted data-selected:text-ink"]);
 });
