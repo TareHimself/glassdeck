@@ -526,9 +526,11 @@ mod tests {
 
     #[test]
     fn no_answer_comes_back_as_a_failed_response() {
-        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        thread::spawn(move || server.incoming().for_each(drop));
         let (vm, waits, net) = host();
-        run(&vm, &format!(r#"local r = net.get("http://127.0.0.1:{closed}/") failed = tostring(r.ok) .. " " .. r.status .. " " .. tostring(r.error ~= nil)"#));
+        run(&vm, &format!(r#"local r = net.get("http://127.0.0.1:{port}/") failed = tostring(r.ok) .. " " .. r.status .. " " .. tostring(r.error ~= nil)"#));
         settle(&vm, &waits, &net);
         assert_eq!(vm.lua().globals().get::<String>("failed").unwrap(), "false 0 true");
     }
