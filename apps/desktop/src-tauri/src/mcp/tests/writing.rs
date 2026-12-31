@@ -392,7 +392,8 @@ fn an_ai_program_is_told_which_tools_change_files() {
         for tool in tools["result"]["tools"].as_array().unwrap() {
             let writes = matches!(tool["name"].as_str().unwrap(), "make" | "copy" | "import");
             assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{tool:#}");
-            assert_eq!(tool["annotations"]["openWorldHint"], tool["name"].as_str().unwrap().contains("picture"), "only a picture runs scripts: {tool:#}");
+            let runs_scripts = matches!(tool["name"].as_str().unwrap(), "picture" | "keyboard_picture" | "run" | "test_controller");
+            assert_eq!(tool["annotations"]["openWorldHint"], runs_scripts, "{tool:#}");
             assert_eq!(tool["annotations"]["destructiveHint"], tool["name"] == "import", "only an import replaces what is there: {tool:#}");
         }
     });

@@ -88,7 +88,7 @@ impl Controllers {
                 Ok(installed) => {
                     let mut running = match outside.blocked_error(&installed.package) {
                         Some(error) => Controller::blocked(installed, &error),
-                        None => Controller::start(installed, self.wanted.names.clone()),
+                        None => Controller::start(installed, self.wanted.names.clone(), None),
                     };
                     for (&message, payload) in &self.states {
                         running.deliver_message(message, payload);

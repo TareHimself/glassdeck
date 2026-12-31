@@ -11,11 +11,15 @@
 //! keyboard read a package's messages too. Order matters: a message's number is its place in the file.
 
 mod codec;
+mod color;
 mod definitions;
+mod json;
 mod parse;
 
 pub use codec::{Malformed, Value, decode, encode};
+pub use color::parse_color;
 pub use definitions::{Half, definitions};
+pub use json::from_json;
 pub use parse::parse;
 
 /// How a message travels, by the half it goes to and whether only its latest value matters.
@@ -94,4 +98,10 @@ impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "bridge.luau:{}:{}: {}", self.line, self.column, self.message)
     }
+}
+
+/// Whether the packed values of the message `name` are few enough bytes.
+pub fn check_size(name: &str, payload: &[u8], limit: usize) -> Result<(), String> {
+    let len = payload.len();
+    if len > limit { Err(format!("{name}: {len} bytes is more than the {limit} one message may be")) } else { Ok(()) }
 }

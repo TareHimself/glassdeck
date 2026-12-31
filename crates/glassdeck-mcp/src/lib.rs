@@ -4,6 +4,7 @@
 mod answers;
 mod keyboard;
 mod pictures;
+mod running;
 mod tools;
 
 pub use answers::{
@@ -14,6 +15,7 @@ pub use keyboard::{AppliedKeyboard, StackedLayer};
 pub use pictures::{
     AboutPicture, Area, ChosenPackage, ChosenWidget, KeyboardPictureRequest, LogKind, LogLine, OptionValues, Picture, PictureRequest, PressedKey, StartFrom,
 };
+pub use running::{ControllerStep, ControllerTest, ControllerTested, RunLog, RunRequest, TestMessage};
 pub use tools::{ApiKind, Call, Tool, Writes, tools};
 
 use serde::{Deserialize, Serialize};

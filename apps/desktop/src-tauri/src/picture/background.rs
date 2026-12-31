@@ -12,7 +12,7 @@ use glassdeck_gpu::program::CanvasProgram;
 use glassdeck_host::{HostSide, Services};
 use glassdeck_key_layers::Options;
 use glassdeck_mcp::LogKind;
-use glassdeck_package::{Content, Deck, Kind, pack_folder};
+use glassdeck_package::{Content, Deck, Kind};
 use glassdeck_proto::BUILT_IN_BACKGROUND;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_slang::Slang;
@@ -45,7 +45,7 @@ enum Shows {
 impl Background {
     pub fn start(package: &Package, options: &Options, studio: &Studio) -> Result<Self> {
         let (id, log) = (package.id.to_string(), studio.log.clone());
-        let deck = Rc::new(pack_folder(&package.folder, &studio.scratch.join("background.deck")).map_err(|e| package.unbuildable(&e))?);
+        let deck = Rc::new(package.deck(studio.scratch)?);
         let fixed = |shows| Self { id: id.clone(), shows, slang: None, log: log.clone() };
         match &package.kind {
             Kind::Background(Content::Image { file }) => {
@@ -150,7 +150,7 @@ impl Canvas {
         let id = package.id.to_string();
         let print = studio.log.printer(&id);
         let mut canvas = Self::start(slang, &files, Some(Rc::clone(&print)), Duration::ZERO).map_err(|e| package.unbuildable(&e))?;
-        let services = Services::silent();
+        let services = Services::silent(studio.internet);
         let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: None, options };
         canvas.host = start_host(deck, start).unwrap_or_else(|e| {
             studio.log.error(&id, &e.context("host.luau didn't start"));

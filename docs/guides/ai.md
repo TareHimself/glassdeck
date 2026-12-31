@@ -29,11 +29,13 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | `keyboard` | What you last applied, as text: the background, key effect, widgets and key layers, with the options you chose |
 | `picture` | What a widget, background, key effect or key set looks like, with what its scripts printed |
 | `keyboard_picture` | The whole key area with several packages and key layers together |
+| `run` | What a package's scripts printed, and the error that stopped one |
+| `test_controller` | Which key layers a controller turns on, and when |
 | `make` | A new package or layer in its project folder, the same one the app's New button starts you with |
 | `copy` | A copy of packages and layers from your library in its project folder, pictures and all |
 | `import` | Everything in its project folder put into your library, or the reason it wasn't |
 
-The first seven only read. `make` and `copy` add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
+`make`, `copy` and `import` write files, and the rest only read. The first two add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it.
 
 `check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it and their key layers in `layers/`. A layer can use key sets from that folder and from your library.
 
@@ -54,6 +56,14 @@ The scripts run for real, so a weather widget shows the real weather. A script t
 Without glassdeckd running, Glassdeck doesn't know what you last applied. The AI is told so, and can start a picture from an empty keyboard instead.
 
 If a script stops with an error, the picture shows what the keyboard would show, and the AI gets the error with it.
+
+## Finding out what a script does
+
+`run` runs a package for a moment and gives the AI what its scripts printed. When a script stops, the AI gets the error with its file and line. It works for a widget, key effect, canvas or key set, in your library or in the AI's project folder, with the option values and keys the AI chooses. It runs for a second unless the AI says otherwise, up to 10.
+
+`test_controller` runs a controller without touching your keyboard. The AI gives it messages, such as "Spotify came to the front", and is told which Controlled layers are on after each one, and when a timer changes them. It uses the layers you last applied, or names the AI gives. The AI can also run the controller's real `host.luau`, which sees the app that is in front on your PC.
+
+In both, the internet is off unless the AI asks for it, and a request fails and says so. Scripts never get your secrets, and nothing is playing.
 
 ## Your changes are safe
 

@@ -2,6 +2,7 @@
 
 mod keyboard;
 mod pictures;
+mod running;
 mod writing;
 
 use std::collections::BTreeMap;
@@ -209,7 +210,7 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
         let mut ai = Ai::start(room.connection_file()).await;
         let tools = ai.ask("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "keyboard", "picture", "keyboard_picture"]);
+        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "keyboard", "picture", "keyboard_picture", "run", "test_controller"]);
 
         let listed = ai.call("list", json!({})).await.unwrap();
         let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();

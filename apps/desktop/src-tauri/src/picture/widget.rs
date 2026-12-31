@@ -32,7 +32,7 @@ impl Widget {
     pub fn start(package: &Package, size: Dims, options: &Options, slot: &str, studio: &Studio) -> Result<Self> {
         let (id, log) = (package.id.to_string(), studio.log.clone());
         let (from, heard) = (id.clone(), log.clone());
-        let session = Session::without_media_in(studio.scratch.to_owned(), Rc::new(move |change| {
+        let session = Session::without_media_in(studio.scratch.to_owned(), studio.internet, Rc::new(move |change| {
             if let PreviewChange::Log { level, text, .. } = change {
                 let kind = match level {
                     LogLevel::Print => LogKind::Print,

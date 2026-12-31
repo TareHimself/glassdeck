@@ -51,7 +51,7 @@ impl Setup {
         let shelf = Shelf::open(asked.folder.as_deref(), library, app)?;
         let (start, copies, not_shown) = match asked.start_from {
             StartFrom::Keyboard => {
-                let applied = app.applied()?;
+                let applied = app.applied().context("a picture can start from \"empty\" instead")?;
                 let not_shown = not_shown(&applied);
                 (StartingParts::of(applied.theme), applied.copies, not_shown)
             }

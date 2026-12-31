@@ -17,6 +17,17 @@ use glassdeck_luau::waiting::{WaitId, Waits};
 use mlua::{Function, Lua, Table, Value};
 use url::Url;
 
+/// Whether a script's requests go out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Internet {
+    On,
+    /// Each one fails and says so
+    Off,
+}
+
+/// What a script is told while it's off
+pub const INTERNET_OFF: &str = "the internet is off";
+
 /// Tells whoever runs the host side that an answer is waiting for `HostSide::run_answers`.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -102,6 +113,7 @@ enum Answer {
 
 /// One host side's requests, and the answers on their way back.
 pub struct Net {
+    internet: Internet,
     in_flight: Cell<usize>,
     answers: Sender<(WaitId, Answer)>,
     arrived: Receiver<(WaitId, Answer)>,
@@ -113,9 +125,9 @@ pub struct Net {
 }
 
 impl Net {
-    pub fn new(wake: Option<Wake>, trace: Option<Print>) -> Rc<Self> {
+    pub fn new(internet: Internet, wake: Option<Wake>, trace: Option<Print>) -> Rc<Self> {
         let (answers, arrived) = mpsc::channel();
-        Rc::new(Self { in_flight: Cell::new(0), answers, arrived, wake, trace, waiting: RefCell::default() })
+        Rc::new(Self { internet, in_flight: Cell::new(0), answers, arrived, wake, trace, waiting: RefCell::default() })
     }
 
     /// Hands each answer that arrived to the callback waiting on it; the VM resumes them after.
@@ -138,6 +150,9 @@ impl Net {
         self.in_flight.set(self.in_flight.get() + 1);
         let host = request.url.host_str().unwrap_or_default();
         self.waiting.borrow_mut().insert(id, format!("{} {host}", request.method));
+        if self.internet == Internet::Off {
+            return self.fail(id, INTERNET_OFF.to_owned());
+        }
         let (answers, wake) = (self.answers.clone(), self.wake.clone());
         let spawned = thread::Builder::new().name("net".into()).spawn(move || {
             let answer = send(request).unwrap_or_else(|e| Answer::Failed(format!("{e:#}")));
@@ -149,7 +164,14 @@ impl Net {
             }
         });
         if let Err(e) = spawned {
-            let _ = self.answers.send((id, Answer::Failed(format!("starting the request: {e}"))));
+            self.fail(id, format!("starting the request: {e}"));
+        }
+    }
+
+    fn fail(&self, id: WaitId, why: String) {
+        self.answers.send((id, Answer::Failed(why))).expect("this has the other end");
+        if let Some(wake) = &self.wake {
+            wake();
         }
     }
 
@@ -375,9 +397,9 @@ mod tests {
     fn host() -> (Vm, Waits, Rc<Net>) {
         let mut vm = Vm::new().unwrap();
         let (waits, wait) = vm.allow_waiting().unwrap();
-        let net = Net::new(None, None);
+        let net = Net::new(Internet::On, None, None);
         let lua = vm.lua();
-        lua.globals().set("net", net_api(lua, &net, &crate::websocket::Sockets::new(None), &waits, wait).unwrap()).unwrap();
+        lua.globals().set("net", net_api(lua, &net, &crate::websocket::Sockets::new(Internet::On, None), &waits, wait).unwrap()).unwrap();
         lua.globals().set("json", glassdeck_luau::json::json_api(lua).unwrap()).unwrap();
         vm.seal().unwrap();
         (vm, waits, net)

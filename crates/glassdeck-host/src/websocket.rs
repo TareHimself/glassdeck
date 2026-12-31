@@ -20,7 +20,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 use url::Url;
 
-use crate::net::Wake;
+use crate::net::{INTERNET_OFF, Internet, Wake};
 
 const MAX_SOCKETS: usize = 8;
 const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -51,6 +51,7 @@ struct Socket {
 
 /// One host side's sockets, and what they heard on its way to the script.
 pub struct Sockets {
+    internet: Internet,
     next_id: Cell<SocketId>,
     open: RefCell<BTreeMap<SocketId, Socket>>,
     heard: Sender<(SocketId, Heard)>,
@@ -59,9 +60,9 @@ pub struct Sockets {
 }
 
 impl Sockets {
-    pub fn new(wake: Option<Wake>) -> Rc<Self> {
+    pub fn new(internet: Internet, wake: Option<Wake>) -> Rc<Self> {
         let (heard, arrived) = mpsc::channel();
-        Rc::new(Self { next_id: Cell::new(1), open: RefCell::default(), heard, arrived, wake })
+        Rc::new(Self { internet, next_id: Cell::new(1), open: RefCell::default(), heard, arrived, wake })
     }
 
     /// Runs `on_message` and `on_close` for what the sockets heard. A socket that closed is gone after.
@@ -91,6 +92,13 @@ impl Sockets {
         self.next_id.set(id + 1);
         let (outgoing, to_send) = mpsc::channel();
         self.open.borrow_mut().insert(id, Socket { outgoing, on_message: None, on_close: None });
+        if self.internet == Internet::Off {
+            self.heard.send((id, Heard::Closed { code: ABNORMAL_CLOSE, reason: INTERNET_OFF.to_owned() })).expect("this has the other end");
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+            return Ok(id);
+        }
         let (heard, wake) = (self.heard.clone(), self.wake.clone());
         thread::Builder::new()
             .name("websocket".into())
@@ -285,7 +293,7 @@ mod tests {
         let vm = Vm::new().unwrap();
         let woken = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&woken);
-        let sockets = Sockets::new(Some(Arc::new(move || {
+        let sockets = Sockets::new(crate::net::Internet::On, Some(Arc::new(move || {
             counter.fetch_add(1, Ordering::Relaxed);
         })));
         vm.lua().globals().set("websocket", websocket_function(vm.lua(), &sockets).unwrap()).unwrap();
@@ -310,7 +318,7 @@ mod tests {
     #[test]
     fn bad_sockets_fail_at_the_call() {
         let vm = Vm::new().unwrap();
-        let sockets = Sockets::new(None);
+        let sockets = Sockets::new(crate::net::Internet::On, None);
         vm.lua().globals().set("websocket", websocket_function(vm.lua(), &sockets).unwrap()).unwrap();
         vm.seal().unwrap();
         let error = |source: &str| format!("{:#}", vm.load::<()>(source, "t").unwrap_err());
@@ -322,7 +330,7 @@ mod tests {
     #[test]
     fn a_socket_that_cant_connect_closes_with_the_reason() {
         let vm = Vm::new().unwrap();
-        let sockets = Sockets::new(None);
+        let sockets = Sockets::new(crate::net::Internet::On, None);
         vm.lua().globals().set("websocket", websocket_function(vm.lua(), &sockets).unwrap()).unwrap();
         vm.seal().unwrap();
         let unused = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();

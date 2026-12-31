@@ -30,7 +30,7 @@ use api::{LiveOutbox, image_api, live_api, media_api};
 use audio::Audio;
 pub use glassdeck_platform::media::Media;
 pub use store::{MAX_STORE_BYTES, Stores};
-pub use net::Wake;
+pub use net::{Internet, Wake};
 use net::{Net, net_api};
 
 /// What every host side on one thread shares.
@@ -39,16 +39,17 @@ pub struct Services {
     audio: Audio,
     /// Each package's `store`, shared by its copies
     pub stores: Stores,
+    internet: Internet,
 }
 
 impl Services {
     pub fn new(media: Media, stores: Stores) -> Self {
-        Self { media, audio: Audio::speakers(), stores }
+        Self { media, audio: Audio::speakers(), stores, internet: Internet::On }
     }
 
     /// Nothing plays, and no script changes the PC's sound or keeps anything.
-    pub fn silent() -> Self {
-        Self { media: Media::nothing(), audio: Audio::Silent, stores: Stores::in_memory() }
+    pub fn silent(internet: Internet) -> Self {
+        Self { media: Media::nothing(), audio: Audio::Silent, stores: Stores::in_memory(), internet }
     }
 }
 
@@ -184,9 +185,9 @@ impl HostSide {
         let scrub = Scrub::default();
         let host = match host {
             Some(script) => {
-                let sockets = websocket::Sockets::new(wake.clone());
+                let sockets = websocket::Sockets::new(services.internet, wake.clone());
                 let print = Some(scrub.print(print));
-                let net = Net::new(wake, print.clone());
+                let net = Net::new(services.internet, wake, print.clone());
                 let package = HostPackage { messages: messages.as_deref(), resources, message_limit, print, id: package.as_ref() };
                 Some(HostVm::start(&script, package, net, sockets, services)?)
             }
@@ -502,11 +503,37 @@ mod tests {
         let side = host_with(
             "local now = 0.5\npcall(function() now = audio.volume() end)\naudio.set_volume(if now > 0.5 then now - 0.01 else now + 0.01)\n\
              bands = audio.bands(2)\nlocal _, e = pcall(audio.set_volume, 2)\nerror_text = tostring(e)",
-            &Services::silent(),
+            &Services::silent(Internet::On),
         );
         assert_eq!(platform::volume().ok(), before, "the script changed the PC's volume");
         assert_eq!(global::<Vec<f32>>(&side, "bands"), [0.0, 0.0]);
         assert!(global::<String>(&side, "error_text").contains("the volume goes from 0 to 1, not 2"));
+    }
+
+    #[test]
+    fn with_the_internet_off_requests_and_sockets_fail_and_say_so() {
+        let printed = Rc::new(RefCell::new(Vec::new()));
+        let heard = Rc::clone(&printed);
+        let sources = Sources {
+            label: "test".into(),
+            options: None,
+            host: Some(
+                "script.on_keyboard(function() local answer = net.get('http://127.0.0.1:9/x'); print(answer.error) end)
+                 local socket = net.websocket('ws://127.0.0.1:9')
+                 socket.on_close(function(code, reason) print(reason) end)"
+                    .into(),
+            ),
+            resources: None,
+            message_limit: None,
+            print: Some(Rc::new(move |line| heard.borrow_mut().push(line))),
+            messages: None,
+            wake: None,
+            package: None,
+        };
+        let side = HostSide::start(sources, &Services::silent(Internet::Off)).unwrap().unwrap();
+        side.set_keyboard(false).unwrap();
+        side.run_answers().unwrap();
+        assert_eq!(*printed.borrow(), ["net: GET 127.0.0.1 failed: the internet is off", "the internet is off", "the internet is off"]);
     }
 
     fn global<T: mlua::FromLua>(side: &HostSide, name: &str) -> T {

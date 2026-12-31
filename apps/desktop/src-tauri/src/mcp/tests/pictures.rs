@@ -120,7 +120,7 @@ fn add_background(into: &Path, name: &str, details: &Value) -> PathBuf {
     folder
 }
 
-fn add_image(into: &Path, name: &str, color: [u8; 3]) -> String {
+pub(super) fn add_image(into: &Path, name: &str, color: [u8; 3]) -> String {
     let folder = add_background(into, name, &json!({ "format": 2, "content": "image", "file": "image.png" }));
     RgbImage::from_pixel(PANEL.0, PANEL.1, Rgb(color)).save(folder.join("image.png")).unwrap();
     crate::check::project::name_of(&folder)
@@ -326,7 +326,7 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
         let made = ai.call("make", json!({ "folder": room.project(), "kind": "controller", "title": "Games" })).await.unwrap();
         let controller = room.project().join(made["id"].as_str().unwrap());
         for (asked, allowed) in [
-            (json!({ "target": controller }), "a widget, a background, a key effect or a key set"),
+            (json!({ "target": controller }), "`test_controller` runs one"),
             (json!({ "target": filled, "options": { "colour": "#fff" } }), "the package has fill, level"),
             (json!({ "target": filled, "options": { "level": 2 } }), "a number from 0 to 1"),
             (json!({ "target": filled, "options": { "fill": "red" } }), "#ff8800"),
@@ -335,7 +335,7 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
             (json!({ "target": effect, "keys": [{ "key": "KC_J" }] }), "KC_J isn't a key id: write J"),
             (json!({ "target": effect, "keys": [{ "key": "key:500" }] }), "such as F7"),
             (json!({ "target": effect, "keys": [{ "key": "Pause" }] }), "has no Pause"),
-            (json!({ "target": effect, "keys": [{ "key": "J", "down_at": 1 }] }), "the picture is taken at 0.2"),
+            (json!({ "target": effect, "keys": [{ "key": "J", "down_at": 1 }] }), "the run ends at 0.2"),
             (json!({ "target": effect, "keys": [{ "key": "J", "down_at": -1 }] }), "seconds from the start"),
             (json!({ "target": effect, "keys": [{ "key": "J" }, { "key": "J", "down_at": 0.1 }] }), "already down"),
             (json!({ "target": filled, "width": 100 }), "from 160 x 80 to 640 x 256"),
@@ -343,7 +343,7 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
             (json!({ "target": filled, "seconds": 10.5 }), "0 to 10 seconds"),
             (json!({ "target": filled, "seconds": -1 }), "0 to 10 seconds"),
             (json!({ "target": "widget.local.user.nope" }), "the library has no"),
-            (json!({ "target": "music" }), "a widget, a background, a key effect or a key set"),
+            (json!({ "target": "music" }), "only a package can run"),
         ] {
             let refused = picture(ai, asked.clone()).await.map(|_| ()).unwrap_err();
             assert!(refused.contains(allowed), "{asked} says {refused}");
