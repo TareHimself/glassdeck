@@ -117,3 +117,20 @@ test("the options an older config.luau makes don't replace the newer one's when 
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(options).toBeVisible();
 });
+
+test("keys that arrive almost at once all stay in the editor and the saved file", async ({ page }) => {
+  const typed = `// ${"the quick brown fox jumps over the lazy dog ".repeat(3)}end`;
+  const id = "background.local.user.aurora";
+  const code = page.locator(".view-lines");
+  await page.goto(`/backgrounds/${id}`);
+  await expect(code).toContainText("Fade from night");
+  await code.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.type(typed);
+  await expect(code).toHaveText(typed);
+
+  await page.keyboard.press("Control+s");
+  await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+  expect(await page.evaluate((id) => window.glassdeckMock?.savedFiles(id)?.find((f) => f.name === "canvas.slang")?.text, id)).toBe(typed);
+});
