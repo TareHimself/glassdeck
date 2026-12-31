@@ -226,6 +226,24 @@ test("the page says what else has to happen", async ({ page }) => {
   await expect(button(page, "Update")).toBeDisabled();
 });
 
+test("the versions are being checked until glassdeckd says its own, then the update is offered at once", async ({ page }) => {
+  await open(page, { state: "up_to_date" });
+  const sidebar = page.getByRole("navigation", { name: "Main" });
+  await page.evaluate(() => window.glassdeckMock!.setKeyboard({ state: "incompatible", keyboard: "0.1.0+b44c3004", host: "0.1.0+020cbea3", behind: "unknown" }));
+  await look(page, { state: "glassdeckd_unknown" });
+  await expect(status(page)).toHaveText("Checking versions…");
+  await expect(sidebar.getByText("Checking versions")).toBeVisible();
+  await expect(software(page).getByRole("button")).toHaveCount(0);
+
+  await page.evaluate((offer) => {
+    window.glassdeckMock!.startGlassdeckd();
+    window.glassdeckMock!.setOffer(offer);
+    window.glassdeckMock!.glassdeckdAnswers();
+  }, update());
+  await expect(button(page, "Update")).toBeEnabled();
+  await expect(sidebar.getByText("Keyboard needs an update")).toBeVisible();
+});
+
 test("nothing can be applied or restored during an update", async ({ page }) => {
   await open(page, update());
   await page.getByRole("button", { name: "Import zip" }).click();

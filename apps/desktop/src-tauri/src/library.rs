@@ -69,6 +69,8 @@ pub enum LibraryError {
     InvalidSize { reason: String },
     AlreadyExists { id: String },
     NotFound { id: String },
+    /// A layer that a setup uses
+    LayerMissing { id: String },
     /// A background's video file that can't be read; the log says why
     BadVideo,
     /// A crop or loop that doesn't fit the video

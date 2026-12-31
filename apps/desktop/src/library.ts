@@ -42,7 +42,9 @@ export function describeLibraryError(error: LibraryError): string {
     case "already_exists":
       return `A package with the id ${error.id} already exists`;
     case "not_found":
-      return `Nothing with the id ${error.id} in the library`;
+      return `${error.id} isn't in your library.`;
+    case "layer_missing":
+      return `The layer ${error.id} isn't in your library. Remove it in Key layers, then apply again.`;
     case "bad_video":
       return "That video can't be read.";
     case "still_converting":

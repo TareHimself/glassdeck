@@ -54,6 +54,8 @@ pub enum GlassdeckOffer {
     Replug,
     Starting,
     AppIsOlder,
+    /// glassdeckd hasn't said its versions, as while it starts.
+    GlassdeckdUnknown,
     GlassdeckdFirst,
     /// `commit` is what `change.to` was built from.
     Update { change: UpdateChange, commit: String },
@@ -98,6 +100,7 @@ impl GlassdeckOffer {
             Offer::Replug => Self::Replug,
             Offer::Starting => Self::Starting,
             Offer::AppIsOlder | Offer::Replaced => Self::AppIsOlder,
+            Offer::GlassdeckdUnknown => Self::GlassdeckdUnknown,
             Offer::GlassdeckdFirst => Self::GlassdeckdFirst,
             Offer::Update(change) => Self::Update { change: change.into(), commit: package.commit.clone() },
         }

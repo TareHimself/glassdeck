@@ -183,7 +183,9 @@ pub fn open_layer(root: &Path, id: &QualifiedId) -> Result<LayerItem, LibraryErr
 pub fn key_sets_of(root: &Path, layers: &[String]) -> Result<BTreeSet<String>, LibraryError> {
     let mut sets = BTreeSet::new();
     for id in layers {
-        let folder = library::typed_folder(root, &library::parse_id(id)?, PackageType::Layer)?;
+        let missing = || LibraryError::LayerMissing { id: id.clone() };
+        let parsed = QualifiedId::parse(id).map_err(|_| missing())?;
+        let folder = library::typed_folder(root, &parsed, PackageType::Layer).map_err(|_| missing())?;
         let (manifest, _) = DeckManifest::read(&folder).map_err(library::bad_manifest(&folder))?;
         sets.extend(usable_details(&folder, &manifest)?.sets().keys().cloned());
     }
@@ -414,6 +416,9 @@ mod tests {
         }
         fs::write(&manifest, right).unwrap();
         assert_eq!(key_sets_of(&root, &[made]).unwrap(), BTreeSet::from([MEDIA.to_owned()]));
+        for gone in ["new-layer", "layer.local.user.gone", MEDIA] {
+            assert_eq!(key_sets_of(&root, &[gone.to_owned()]).unwrap_err(), LibraryError::LayerMissing { id: gone.into() });
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 
