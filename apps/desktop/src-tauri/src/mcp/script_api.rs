@@ -19,10 +19,7 @@ const TITLE: &str = "Example";
 pub fn api_types(kind: ApiKind, scratch: &Path) -> Result<ApiTypes> {
     in_own_folder(scratch, |project| {
         let package = write_example(kind, project, scratch).context("making the example")?;
-        let (scripts, types) = match scripts_of(kind) {
-            [] => (Vec::new(), Vec::new()),
-            scripts => type_files(&project.join(package.as_str()), scripts)?,
-        };
+        let (scripts, types) = type_files(&project.join(package.as_str()), scripts_of(kind))?;
         Ok(ApiTypes { about: about(kind), scripts, types: types.into_iter().chain(shader_api(kind)).collect(), example: example_files(project)? })
     })
 }
@@ -56,10 +53,9 @@ fn example_files(project: &Path) -> Result<Vec<ExampleFile>> {
 
 fn scripts_of(kind: ApiKind) -> &'static [ScriptFile] {
     match kind {
-        ApiKind::Widget | ApiKind::ScriptEffect | ApiKind::ShaderEffect | ApiKind::Canvas => &ScriptFile::ALL,
+        ApiKind::Widget | ApiKind::ScriptEffect | ApiKind::ShaderEffect | ApiKind::Canvas | ApiKind::Layer => &ScriptFile::ALL,
         ApiKind::KeySet => &[ScriptFile::Keyboard, ScriptFile::Options],
         ApiKind::Controller => &[ScriptFile::Keyboard, ScriptFile::Host, ScriptFile::Bridge],
-        ApiKind::Layer => &[],
     }
 }
 

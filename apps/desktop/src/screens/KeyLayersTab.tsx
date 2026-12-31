@@ -5,6 +5,7 @@ import { commands, type ControllerSummary, type LayerItem, type LayerPriority, t
 import { setDraft } from "../draft";
 import { dropped, itemsOf, keysLabel, priorityOf, PRIORITIES, unreadableLayers, useKeySets, useLayers, type DropTarget } from "../keyLayers";
 import { describeLibraryError } from "../library";
+import { useStoppedLayers } from "../glassdeckd";
 import { stackOf, type OverviewTab, type View } from "./OverviewPicture";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import styles from "../components/LayerStackList.module.css";
@@ -93,6 +94,7 @@ function LayerStack({ view, stack, layers, unreadable, selected, hasController, 
   const [drag, setDrag] = useState<Dragging | null>(null);
   const sensors = useDragSensors();
   const stackName = view === "fn" ? "Fn" : "Base";
+  const stopped = useStoppedLayers();
 
   const layerById = (id: string): LayerItem | undefined => layers.find((l) => l.id === id);
   const update = (next: StackEntry[]) => setDraft((d) => withStack(d, view, next));
@@ -165,6 +167,11 @@ function LayerStack({ view, stack, layers, unreadable, selected, hasController, 
                         </svg>
                       </PlainButton>
                     </div>
+                    {stopped.has(entry.layer) && (
+                      <div role="alert" className={styles.stopped}>
+                        Stopped: {stopped.get(entry.layer)?.replace(/\.$/, "")}. Save a change and apply it to start it again.
+                      </div>
+                    )}
                     {isSelected && (
                       <div className={styles.rowTools}>
                         <Segments

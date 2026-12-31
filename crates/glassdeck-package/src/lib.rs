@@ -223,7 +223,7 @@ impl<F: Format> Package<F> {
         self.text(KEYBOARD_SCRIPT)
     }
 
-    /// A board holds it only for a key set, whose keys and their options it declares.
+    /// A board holds it only for a key set or a layer, whose actions and their options it declares.
     pub fn options_script(&self) -> Result<Option<String>> {
         self.text(CONFIG_SCRIPT)
     }
@@ -254,6 +254,12 @@ impl<F: Format> Package<F> {
 impl Deck {
     pub fn host_script(&self) -> Result<Option<String>> {
         self.text(HOST_SCRIPT)
+    }
+
+    /// Whether either half has a script that does something.
+    pub fn runs_a_script(&self) -> Result<bool> {
+        let scripts = [self.keyboard_script()?, self.host_script()?];
+        Ok(scripts.iter().flatten().any(|script| !is_blank_script(script)))
     }
 
     /// A digest of the whole `.deck`, so its board can say which one it was made from.

@@ -12,7 +12,8 @@ use glassdeck_layout::keymap::Keymap;
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel};
 use glassdeck_mcp::{LogKind, OptionValues};
 use glassdeck_widget::caps::{self, Cap, DrawnCap, Face, Labels};
-use glassdeck_widget::key_set::{KeySet, ShownKey, declare, placed_keys};
+use glassdeck_widget::key_set::{KeySet, declare};
+use glassdeck_widget::keys::{ShownKey, placed_keys};
 use glassdeck_widget::{Installed, PackageScript, built_in_font};
 
 use super::log::Log;
@@ -126,7 +127,7 @@ pub fn check_layers(layers: &Layers, scratch: &Path) -> Result<(CheckedDoc, BTre
         key_sets.insert(id.clone(), declare(&installed.package).map_err(|e| package.unbuildable(&e))?);
         sets.insert(id.clone(), installed);
     }
-    let sent = layers.packages.iter().map(|(id, layer)| (id.clone(), SentLayer { title: layer.package.title.clone(), details: layer.details.clone() }));
+    let sent = layers.packages.iter().map(|(id, layer)| (id.clone(), SentLayer { title: layer.package.title.clone(), details: layer.details.clone(), scripted: false }));
     let doc = KeyLayersDoc { layers: sent.collect(), stacks: layers.stacks.clone(), key_sets, controller: None };
     let checked = doc.check().map_err(|e| anyhow!("{e}\nRun `check` on the layer to find every mistake"))?;
     Ok((checked, sets))
@@ -136,7 +137,7 @@ impl LayeredKeys {
     pub fn start(layers: &Layers, studio: &mut Studio) -> Result<Self> {
         let (checked, sets) = check_layers(layers, studio.scratch).context("there is no picture")?;
         let labels = labels();
-        let layers = checked.place(LAYOUT);
+        let layers = checked.place(LAYOUT, &BTreeMap::new());
         if !layers.unplaced.is_empty() {
             studio.notes.push(format!("the keyboard in the picture is ANSI and has no {}, so nothing shows there", layers.unplaced.join(", ")));
         }

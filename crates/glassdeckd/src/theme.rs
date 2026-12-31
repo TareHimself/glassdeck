@@ -347,15 +347,19 @@ fn held_layer(id: &str, packages: &HashMap<QualifiedId, Installed>) -> Result<Se
     let id = held_entry(id, PackageType::Layer, packages)?;
     let manifest = packages[&id].package.manifest();
     let Kind::Layer(details) = &manifest.kind else { unreachable!("a layer's id is a layer's") };
-    Ok(SentLayer { title: manifest.title.clone(), details: details.clone() })
+    let scripted = opened(&packages[&id])?.runs_a_script()?;
+    Ok(SentLayer { title: manifest.title.clone(), details: details.clone(), scripted })
+}
+
+fn opened(held: &Installed) -> Result<Deck> {
+    let path = held.package.path().with_context(|| format!("{} has no file", held.package.id()))?;
+    Deck::open(path)
 }
 
 /// What a held key set's script declares, from its first run.
 fn declared_keys(set: &str, packages: &HashMap<QualifiedId, Installed>) -> Result<DeclaredKeys> {
     let id = held_entry(set, PackageType::KeySet, packages)?;
-    let installed = &packages[&id];
-    let path = installed.package.path().with_context(|| format!("{id} has no file"))?;
-    let deck = Rc::new(Deck::open(path)?);
+    let deck = Rc::new(opened(&packages[&id])?);
     glassdeck_widget::key_set::declare(&deck).map_err(|e| bad_request(format!("{id}'s keyboard.luau: {e:#}")))
 }
 

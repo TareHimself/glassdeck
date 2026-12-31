@@ -125,7 +125,7 @@ impl ScriptMessages {
             Sending::Nothing => {
                 let names: Vec<&str> = there.iter().map(|(_, m)| m.name.as_str()).collect();
                 bail!(
-                    "bridge.luau has messages for host.luau ({}), but this keyboard.luau can't send any: key effects and backgrounds hear key presses, which stay on the keyboard",
+                    "bridge.luau has messages for host.luau ({}), but this keyboard.luau can't send any: only a widget's can",
                     names.join(", ")
                 );
             }

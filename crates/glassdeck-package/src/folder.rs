@@ -121,7 +121,7 @@ pub fn is_blank_script(source: &str) -> bool {
 pub fn pack_folder(folder: &Path, out: &Path) -> Result<Deck> {
     let (source, text) = DeckManifest::read(folder)?;
     let manifest = source.manifest().with_context(|| format!("parsing {}", folder.join(MANIFEST).display()))?;
-    if matches!(source.kind, PackageType::Widget | PackageType::Effect) {
+    if matches!(source.kind, PackageType::Widget | PackageType::Effect | PackageType::Layer) {
         check_resources(folder)?;
     }
     let mut writer = PackageWriter::<DeckFormat>::create(out, &text)?;

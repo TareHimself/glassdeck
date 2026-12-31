@@ -273,7 +273,7 @@ mod tests {
     fn a_shader_script_sends_its_host_half_nothing() {
         let messages = "export type tapped = HostEvent<{ key: number }>";
         let started = CanvasScript::load("", Some(messages), &fields(), None, Variant::Ansi);
-        assert!(format!("{:#}", started.err().unwrap()).contains("stay on the keyboard"));
+        assert!(format!("{:#}", started.err().unwrap()).contains("can't send any"));
         let script = CanvasScript::load("assert(host == nil, 'a canvas has host')", None, &fields(), None, Variant::Ansi);
         script.unwrap();
     }

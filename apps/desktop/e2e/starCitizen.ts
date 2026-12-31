@@ -3,7 +3,7 @@ import type { MockLibrary } from "../src/mock/backend";
 import { KEY_SETS } from "../src/mock/fixtures";
 
 export const STAR_CITIZEN = "layer.local.user.star-citizen";
-const LABELS = "key_set.local.user.labels";
+export const LABELS = "key_set.local.user.labels";
 const MEDIA = "key_set.local.user.media";
 
 const label = (text: string): Placed => ({ type: "action", set: LABELS, id: "text", options: { text } });
@@ -25,6 +25,7 @@ export const starCitizenLayer = (extra: SubLayer[] = []): Layer => ({
     { name: "binds", on_by_default: false, keys: { type: "dynamic" } },
     ...extra,
   ],
+  keyboard_script: "",
 });
 
 /** Six more sub-layers, for a list of ten. */

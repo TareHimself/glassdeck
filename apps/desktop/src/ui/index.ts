@@ -15,4 +15,4 @@ export { Select } from "./select";
 export { Tabs } from "./tabs";
 export { Tag } from "./tag";
 export { QuietButton, QuietLink, SectionTitle, Text, TextLink, Title, type TextSize, type TextTone } from "./text";
-export { Toast, useUndoToast } from "./toast";
+export { Toast, useUndoToast, type UndoToast } from "./toast";

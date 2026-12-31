@@ -8,14 +8,14 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, Kind, ApiVersion, PackageType, Pass, ScriptFile, check_api, pack_folder,
+    ArmCode, BRIDGE_SCRIPT, CONFIG_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, Kind, ApiVersion, PackageType, Pass, ScriptFile, check_api, pack_folder,
     unpromised,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
 use crate::effect::EffectShape;
 use crate::compile::Compilers;
-use crate::types::{HalfTypes, ScriptTypes};
+use crate::types::{HalfTypes, ScriptTypes, sub_layers_of};
 use crate::{Slang, Source, Target, essl, murrine};
 
 pub use glassdeck_package::CANVAS_SOURCE;
@@ -265,14 +265,14 @@ fn refuse_problems(what: &str, api: Option<ApiVersion>, problems: &[String]) -> 
     Ok(())
 }
 
-/// Fails with every problem a widget's or key effect's scripts have, unless it's made for an older API.
+/// Fails with every problem a package's scripts have, unless it's made for an older API.
 pub fn check_package_scripts(luau: &LuauChecker, folder: &Path) -> Result<()> {
     let (deck, _) = DeckManifest::read(folder)?;
     let checked = match deck.kind {
         PackageType::Effect => effect_problems(luau, folder)?,
         PackageType::KeySet => key_set_problems(luau, folder)?,
         PackageType::Controller => controller_problems(luau, folder)?,
-        PackageType::Layer => return Ok(()),
+        PackageType::Layer => layer_problems(luau, folder)?,
         PackageType::Widget | PackageType::Background => widget_problems(luau, folder)?,
     };
     refuse_problems(deck.kind.as_str(), deck.api, &checked.check.problems)
@@ -322,11 +322,8 @@ pub fn effect_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScrip
 /// As `widget_problems`, for a key set, whose `config.luau` declares its actions and their options.
 pub fn key_set_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
     let scripts = ScriptSources::read(folder)?;
-    let config = match &scripts.options {
-        Some(options) => KeySetScript::new(options).first_pass()?,
-        None => KeySetConfig { panel: Panel { items: Vec::new() }, actions: Vec::new() },
-    };
-    let types = ScriptTypes::key_set(config.panel.definitions(), config.action_definitions(), scripts.halves(), folder);
+    let config = actions_config(&scripts)?;
+    let types = ScriptTypes::key_set(config.panel.definitions(), config.action_definitions("OldKeySet"), scripts.halves(), folder);
     let mut check = check_scripts(
         luau,
         &types,
@@ -335,6 +332,24 @@ pub fn key_set_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScri
     )?;
     check.problems.extend(types.resource_problems().iter().cloned());
     Ok(CheckedScripts { check, types })
+}
+
+/// As `widget_problems`, for a layer, whose `config.luau` declares its own actions and `keyboard.luau`
+/// switches its sub-layers.
+pub fn layer_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
+    let scripts = ScriptSources::read(folder)?;
+    let config = actions_config(&scripts)?;
+    config.check_for_layer().map_err(|e| e.context(CONFIG_SCRIPT))?;
+    let types = ScriptTypes::layer(config.action_definitions("Layer"), &sub_layers_of(folder)?, scripts.halves(), folder);
+    every_script_checked(luau, types, &scripts)
+}
+
+/// What a key set's or layer's `config.luau` declares.
+fn actions_config(scripts: &ScriptSources) -> Result<KeySetConfig> {
+    match &scripts.options {
+        Some(options) => KeySetScript::new(options).first_pass(),
+        None => Ok(KeySetConfig { panel: Panel { items: Vec::new() }, actions: Vec::new() }),
+    }
 }
 
 /// As `widget_problems`, for a controller, whose `keyboard.luau` switches layers.
@@ -349,7 +364,10 @@ fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, Hal
         None => Panel { items: Vec::new() },
     };
     panel.check_secrets_have_a_host(scripts.host.is_some())?;
-    let types = types_of(panel.definitions(), scripts.halves(), folder);
+    every_script_checked(luau, types_of(panel.definitions(), scripts.halves(), folder), &scripts)
+}
+
+fn every_script_checked(luau: &LuauChecker, types: ScriptTypes, scripts: &ScriptSources) -> Result<CheckedScripts> {
     let mut check = check_scripts(
         luau,
         &types,
@@ -363,7 +381,7 @@ fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, Hal
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glassdeck_package::{HOST_SCRIPT, CONFIG_SCRIPT};
+    use glassdeck_package::HOST_SCRIPT;
 
     #[test]
     fn type_problems_only_stop_a_package_thats_promised_to_work() {
@@ -445,6 +463,54 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    const LAYER_MANIFEST: &str = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.game", "title": "Game", "version": "1.0.0", "type": "layer", "details": { "format": 1, "sub_layers": [
+        { "name": "binds", "type": "dynamic", "on_by_default": true }, { "name": "combat", "type": "fixed", "on_by_default": false, "slots": {} } ] } }"#;
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn a_layers_sub_layers_and_actions_are_typed_by_name() {
+        let luau = LuauChecker::load(&crate::test_native()).unwrap();
+        let folder = std::env::temp_dir().join(format!("glassdeck-layer-types-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        write(glassdeck_package::MANIFEST, LAYER_MANIFEST);
+        write(CONFIG_SCRIPT, "action('label', 'Label', { prevents_default = true }, function() option('text', field.text('')) end)\n");
+        write(glassdeck_package::BRIDGE_SCRIPT, "export type state = KeyboardState<{ mode: string }>\nexport type binds = KeyboardState<{ { key: string, label: string } }>\n");
+        let problems = |text: &str| {
+            write(glassdeck_package::KEYBOARD_SCRIPT, text);
+            layer_problems(&luau, &folder).unwrap().check.problems
+        };
+        let good = r#"
+            bridge.on_state(function(s) sublayers.combat:set_active(s.mode == "combat") end)
+            bridge.on_binds(function(binds)
+                local keys = {}
+                for _, bind in binds do
+                    keys[bind.key] = { id = "label", options = { text = bind.label } }
+                end
+                sublayers.binds:set_keys(keys)
+            end)
+            sublayers.binds:set_keys({ F7 = { id = "label" }, N = { id = "label", options = { text = "Gear" } } })
+            sublayers.binds:set_keys({})
+            script.actions.label.on_pressed(function(key: LabelKey) print(key.options.text, sublayers.combat.active) end)
+            script.on_unload(function() keyboard.send(keyboard.keys.F13) end)
+        "#;
+        assert_eq!(problems(good), Vec::<String>::new());
+        for (wrong, says) in [
+            ("sublayers.combt:set_active(true)", "combt"),
+            ("sublayers.combat:set_keys({})", "set_keys"),
+            ("sublayers.combat:set_active('yes')", "boolean"),
+            ("sublayers.binds:set_keys(3)", "LayerKey"),
+            ("script.actions.lable.on_pressed(function() end)", "lable"),
+        ] {
+            let problems = problems(wrong);
+            assert!(problems.len() == 1 && problems[0].starts_with("keyboard.luau:1:") && problems[0].contains(says), "{wrong}: {problems:?}");
+        }
+        write(CONFIG_SCRIPT, "option('speed', field.number(1))\n");
+        let refused = format!("{:#}", layer_problems(&luau, &folder).err().unwrap());
+        assert!(refused.contains("the option speed is outside an action"), "{refused}");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn the_sample_key_sets_type_check_cleanly() {
@@ -490,7 +556,8 @@ mod tests {
         let luau = LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-keyboard-types-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        for check in [widget_problems, effect_problems, key_set_problems, controller_problems] {
+        std::fs::write(folder.join(glassdeck_package::MANIFEST), LAYER_MANIFEST).unwrap();
+        for check in [widget_problems, effect_problems, key_set_problems, layer_problems, controller_problems] {
             std::fs::write(folder.join("keyboard.luau"), "local started: number = os.time()\n").unwrap();
             assert_eq!(check(&luau, &folder).unwrap().check.problems, Vec::<String>::new());
             std::fs::write(folder.join("keyboard.luau"), "bridge.on.options(function(options) end)\n").unwrap();

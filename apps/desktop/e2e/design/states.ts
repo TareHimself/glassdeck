@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { MockLibrary } from "../../src/mock/backend";
-import { ADD_LAYER_LIBRARY, BOARD_LIBRARY, CANVAS_LIBRARY, CHOOSE_BACKGROUND_LIBRARY, EDITOR_LIBRARY, EMPTY_GALLERY_LIBRARY, GALLERY_LIBRARY, KEYBOARD_LIBRARY, OVERVIEW_LIBRARY, THEME_LIBRARY, UPDATED_KEYBOARD_LIBRARY } from "./library";
+import { ADD_LAYER_LIBRARY, BOARD_LIBRARY, CANVAS_LIBRARY, CHOOSE_BACKGROUND_LIBRARY, EDITOR_LIBRARY, EMPTY_GALLERY_LIBRARY, GALLERY_LIBRARY, KEYBOARD_LIBRARY, OVERVIEW_LIBRARY, SUB_LAYERS_LIBRARY, TEN_SUB_LAYERS_LIBRARY, THEME_LIBRARY, UPDATED_KEYBOARD_LIBRARY } from "./library";
+import { STAR_CITIZEN } from "../starCitizen";
 
 type Steps = (page: Page) => Promise<unknown>;
 
@@ -67,15 +68,27 @@ const READ_TRAVEL: Steps = async (page) => {
   await page.waitForFunction(() => !document.querySelector("polyline")?.getAttribute("points")?.includes(",200.0"));
 };
 
+const STAR_CITIZEN_PAGE = `/layers/${STAR_CITIZEN}`;
+const row = (name: string): Steps => (page) => page.getByRole("group", { name, exact: true }).click({ position: { x: 60, y: 10 } });
+/** The boards have a key picked while they show the sub-layers */
+const withKey = (sub_layer: string, key: string) => steps(row(sub_layer), press(key), tab("Sub-layers"));
+const named = (name: string): Steps => (page) => page.getByRole("dialog").getByLabel("Name").fill(name);
+const item = (name: string): Steps => (page) => page.getByRole("menuitem", { name }).click();
+const inDialog = (name: string): Steps => (page) => page.getByRole("dialog").getByRole("button", { name }).click();
+
 const OBS = "/key-sets/key_set.local.user.obs";
 
 export const DESIGN_STATES: DesignState[] = [
   { name: "key-layers", library: OVERVIEW_LIBRARY, board: "KeysOverviewTab", app: "/key-layers", appSteps: press(/^Music/) },
   { name: "add-layer", library: ADD_LAYER_LIBRARY, board: "LayersSelect", app: "/key-layers", appSteps: (page) => page.getByLabel("Add a layer").click() },
   { name: "layers", library: BOARD_LIBRARY, board: "LayersLibrary", app: "/layers" },
-  { name: "layer-set-settings", library: BOARD_LIBRARY, board: "LayerEditor", app: "/layers/layer.local.user.music", appSteps: steps(press(/^F8/), press("Spotify settings")) },
-  { name: "layer-key-chips", library: BOARD_LIBRARY, board: "LayerEditor", boardSteps: press("Done"), app: "/layers/layer.local.user.music", appSteps: press(/^F8/) },
-  { name: "layer-empty-slot", library: BOARD_LIBRARY, board: "LayerEditor", boardSteps: steps(press("Done"), press("F3")), app: "/layers/layer.local.user.music", appSteps: press("F3") },
+  { name: "layer-sub-layers", library: SUB_LAYERS_LIBRARY, board: "SubLayers", app: STAR_CITIZEN_PAGE, appSteps: withKey("flight", "N, Text") },
+  { name: "layer-key", library: SUB_LAYERS_LIBRARY, board: "SubLayersKey", app: STAR_CITIZEN_PAGE, appSteps: steps(row("flight"), press("N, Text")) },
+  { name: "layer-ten", library: TEN_SUB_LAYERS_LIBRARY, board: "SubLayersTen", app: STAR_CITIZEN_PAGE, appSteps: withKey("flight", "N, Text") },
+  { name: "layer-new", library: SUB_LAYERS_LIBRARY, board: "SubLayersNewLayer", app: "/layers/new", appSteps: press("Save") },
+  { name: "layer-dynamic", library: SUB_LAYERS_LIBRARY, board: "SubLayersDynamic", app: STAR_CITIZEN_PAGE, appSteps: row("binds") },
+  { name: "layer-taken-name", library: SUB_LAYERS_LIBRARY, board: "SubLayersDialog", app: STAR_CITIZEN_PAGE, appSteps: steps(press("Add sub-layer"), named("combat")), dialogOnly: true },
+  { name: "layer-renamed", library: SUB_LAYERS_LIBRARY, board: "SubLayersRenamed", app: STAR_CITIZEN_PAGE, appSteps: steps(withKey("combat", "1, Text"), press("More for combat"), item("Rename"), named("dogfight"), inDialog("Rename")) },
   { name: "key-sets", library: BOARD_LIBRARY, board: "KeySets", app: "/key-sets" },
   { name: "add-key-set", library: BOARD_LIBRARY, board: "KeySetsSelect", app: "/layers/layer.local.user.music", appSteps: press("Add key set") },
   { name: "key-set-keys", library: BOARD_LIBRARY, board: "KeySetPage", app: `${OBS}/keys` },

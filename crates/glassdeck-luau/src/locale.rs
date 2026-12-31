@@ -81,6 +81,9 @@ mod tests {
         set_locale(Locale { language: "de-DE".into(), hour24: true, temperature: Temperature::Celsius, decimal: ",".into() });
         let (decimal, unit): (String, String) = vm.load("return locale.decimal, locale.temperature", "t").unwrap();
         assert_eq!((decimal.as_str(), unit.as_str()), (",", "C"), "a running script sees the change");
+        let read_later: mlua::Function = vm.load("return function() return locale.decimal end", "t").unwrap();
+        set_locale(Locale { language: "en-GB".into(), hour24: true, temperature: Temperature::Celsius, decimal: ".".into() });
+        assert_eq!(read_later.call::<String>(()).unwrap(), ".", "so does a function loaded before it");
         let unknown = format!("{:#}", vm.load::<()>("return locale.currency", "t").unwrap_err());
         assert!(unknown.contains("locale has no currency; it has language, hour24, temperature, decimal"), "{unknown}");
         let written = format!("{:#}", vm.load::<()>("locale.hour24 = false", "t").unwrap_err());

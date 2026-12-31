@@ -7,7 +7,7 @@ import { newSubLayer } from "./subLayers";
 
 type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; error: LibraryError };
 
-const EMPTY_LAYER: Layer = { title: "New layer", version: "1.0.0", sets: {}, sub_layers: [newSubLayer("main", "fixed")] };
+const EMPTY_LAYER: Layer = { title: "New layer", version: "1.0.0", sets: {}, sub_layers: [newSubLayer("main", "fixed")], keyboard_script: "" };
 
 const openedFrom = (item: LayerItem): OpenedLayer => ({ title: item.layer.title, text: JSON.stringify(item.layer), revision: item.revision });
 
@@ -25,8 +25,15 @@ function draftOpened(draft: LayerDraft, found: LayerItem | null): OpenedLayer | 
   return draft.opened;
 }
 
-/** A layer as its editor opens, edits and saves it. Without an `id` it's a new one, and saving it tells `created` its id. */
-export function useLayerSource(id: string | undefined, draft: LayerDraft | null, created: (id: string) => void) {
+type Told = {
+  /** A new layer was saved, and this is its id. */
+  created: (id: string) => void;
+  /** The layer is now as it is on disk, without what was edited here. */
+  replaced: () => void;
+};
+
+/** A layer as its editor opens, edits and saves it. Without an `id` it's a new one. */
+export function useLayerSource(id: string | undefined, draft: LayerDraft | null, { created, replaced }: Told) {
   const [loaded, setLoaded] = useState<Loaded>(id ? { state: "loading" } : { state: "ready" });
   const [layer, setLayer] = useState<Layer>(draft?.layer ?? EMPTY_LAYER);
   const [opened, setOpened] = useState<OpenedLayer | null>(null);
@@ -39,6 +46,10 @@ export function useLayerSource(id: string | undefined, draft: LayerDraft | null,
     setLayer(item.layer);
     setOpened(openedFrom(item));
     setProblem(null);
+  };
+  const replace = (item: LayerItem) => {
+    show(item);
+    replaced();
   };
 
   useEffect(() => {
@@ -67,7 +78,7 @@ export function useLayerSource(id: string | undefined, draft: LayerDraft | null,
     const found = await findLayer(id);
     if ("kind" in found) return console.error("looking for a newer layer:", found);
     const now = latest.current;
-    if (!now.dirty && !saving.current && now.revision === before.revision && found.revision !== now.revision) show(found);
+    if (!now.dirty && !saving.current && now.revision === before.revision && found.revision !== now.revision) replace(found);
   });
   useEffect(() => {
     if (changes > 0) void showNewer();
@@ -80,8 +91,8 @@ export function useLayerSource(id: string | undefined, draft: LayerDraft | null,
       return null;
     }
     await reloadLayers();
-    created(result.data.id);
-    return result.data.id;
+    created(result.data);
+    return result.data;
   };
 
   const saveChanges = async (id: string, revision: string) => {
@@ -98,7 +109,7 @@ export function useLayerSource(id: string | undefined, draft: LayerDraft | null,
       case "use disk": {
         const found = await findLayer(id);
         if ("kind" in found) setProblem(found);
-        else show(found);
+        else replace(found);
         return null;
       }
       case "canceled":

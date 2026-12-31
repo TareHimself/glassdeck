@@ -8,6 +8,8 @@ mod draw;
 mod effect;
 mod instance;
 pub mod key_set;
+pub mod keys;
+pub mod layer_script;
 mod layout;
 mod live;
 mod path;

@@ -434,7 +434,7 @@ pub fn widget_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryEr
 
 /// The folder of a widget, key effect, key set or controller: the packages whose resources the gallery edits.
 pub fn resources_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
-    if !matches!(id.package_type(), PackageType::Widget | PackageType::Effect | PackageType::KeySet | PackageType::Controller) {
+    if !matches!(id.package_type(), PackageType::Widget | PackageType::Effect | PackageType::KeySet | PackageType::Controller | PackageType::Layer) {
         return Err(LibraryError::NotFound { id: id.to_string() });
     }
     Ok(package_folder(root, id)?.path)
@@ -449,8 +449,8 @@ pub(crate) fn editing() -> MutexGuard<'static, ()> {
 
 pub(crate) fn read_manifest(folder: &Path) -> Result<serde_json::Map<String, serde_json::Value>, LibraryError> {
     let path = folder.join(MANIFEST);
-    let text = fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| bad_manifest(folder)(e.into()))
+    let text = fs::read(&path).map_err(io(format!("reading {}", path.display())))?;
+    serde_json::from_slice(&text).map_err(|e| bad_manifest(folder)(e.into()))
 }
 
 pub(crate) fn write_manifest(folder: &Path, deck: &serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError> {

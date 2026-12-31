@@ -6,11 +6,13 @@ use std::sync::LazyLock;
 
 use anyhow::{Result, bail};
 use glassdeck_luau::keyboard::key_id_definitions;
+use glassdeck_luau::options::Panel;
 use glassdeck_luau::standard::Standard;
 use glassdeck_luau_check::LuauFile;
 use glassdeck_luau_check::definitions::{self, Made, ScriptApi, TypeSource};
 use glassdeck_messages::{Half, Problem};
-use glassdeck_package::{EFFECT_SOURCE, PackageType, ResourceKind, ResourceTree, ScriptFile, SpriteFile, folder_resources, resource_definitions, sprite_note};
+use glassdeck_key_layers::details::{SubLayer, SubLayerKeys};
+use glassdeck_package::{DeckManifest, EFFECT_SOURCE, Kind, PackageType, ResourceKind, ResourceTree, ScriptFile, SpriteFile, folder_resources, resource_definitions, sprite_note};
 
 use crate::pack::ScriptSources;
 
@@ -24,12 +26,14 @@ const NO_KEYBOARD_OPTIONS: &str = "declare extern type OptionsEvent with\nend\n"
 const ANY_INPUTS: &str = "declare inputs: any\n";
 const ANY_OPTIONS: &str = "export type Options = any\n\nexport type Changed = any\n\nexport type Current = any\n\nexport type CurrentChanged = any\n";
 const ANY_ACTIONS: &str = "declare extern type KeySetScript extends OldKeySet with\n    actions: any\nend\n\ndeclare script: KeySetScript\n";
+const ANY_LAYER_ACTIONS: &str = "declare extern type KeySetScript extends Layer with\n    actions: any\nend\n\ndeclare script: KeySetScript\n";
 
 /// Which API a package's `keyboard.luau` gets, with a canvas's or shader effect's inputs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum KeyboardApi {
     Widget,
     KeySet { actions: String },
+    Layer { actions: String, sub_layers: String },
     Controller,
     ScriptEffect,
     Canvas { inputs: String },
@@ -41,6 +45,7 @@ impl KeyboardApi {
         match self {
             KeyboardApi::Widget => ScriptApi::Widget,
             KeyboardApi::KeySet { .. } => ScriptApi::KeySet,
+            KeyboardApi::Layer { .. } => ScriptApi::Layer,
             KeyboardApi::Controller => ScriptApi::Controller,
             KeyboardApi::ScriptEffect => ScriptApi::ScriptEffect,
             KeyboardApi::Canvas { .. } => ScriptApi::Canvas,
@@ -51,16 +56,39 @@ impl KeyboardApi {
     fn inputs(&self) -> Option<&str> {
         match self {
             KeyboardApi::Canvas { inputs } | KeyboardApi::ShaderEffect { inputs } => Some(inputs),
-            KeyboardApi::Widget | KeyboardApi::KeySet { .. } | KeyboardApi::Controller | KeyboardApi::ScriptEffect => None,
+            KeyboardApi::Widget | KeyboardApi::KeySet { .. } | KeyboardApi::Layer { .. } | KeyboardApi::Controller | KeyboardApi::ScriptEffect => None,
+        }
+    }
+
+    fn sub_layers(&self) -> Option<&str> {
+        match self {
+            KeyboardApi::Layer { sub_layers, .. } => Some(sub_layers),
+            _ => None,
         }
     }
 
     fn actions(&self) -> Option<&str> {
         match self {
-            KeyboardApi::KeySet { actions } => Some(actions),
+            KeyboardApi::KeySet { actions } | KeyboardApi::Layer { actions, .. } => Some(actions),
             _ => None,
         }
     }
+}
+
+/// `sub-layers.d.luau`: `sublayers`, with a field for each, where only a dynamic one has `set_keys`.
+fn sub_layer_definitions(sub_layers: &[SubLayer]) -> String {
+    let fields = sub_layers.iter().map(|SubLayer { name, keys, .. }| match keys {
+        SubLayerKeys::Fixed(_) => format!("    {name}: SubLayer\n"),
+        SubLayerKeys::Dynamic => format!("    {name}: DynamicSubLayer\n"),
+    });
+    format!("declare extern type SubLayers with\n{}end\n\n-- The layer's sub-layers, by the names the layer gives them.\ndeclare sublayers: SubLayers\n", fields.collect::<String>())
+}
+
+/// The sub-layers a layer's manifest has now.
+pub(crate) fn sub_layers_of(folder: &Path) -> Result<Vec<SubLayer>> {
+    let (deck, _) = DeckManifest::read(folder)?;
+    let Kind::Layer(details) = deck.manifest()?.kind else { bail!("{} isn't a layer", folder.display()) };
+    Ok(details.sub_layers().to_vec())
 }
 
 /// What each half's script hears: `bridge.luau`'s messages, and on the keyboard `script.on_options` if
@@ -122,6 +150,12 @@ impl ScriptTypes {
         Self { keyboard: KeyboardApi::KeySet { actions }, options, halves, resources: ResourceTypes::read(folder) }
     }
 
+    /// `actions` as a key set's, from its `config.luau`. A layer has no options of its own.
+    pub(crate) fn layer(actions: String, sub_layers: &[SubLayer], halves: HalfTypes, folder: &Path) -> Self {
+        let keyboard = KeyboardApi::Layer { actions, sub_layers: sub_layer_definitions(sub_layers) };
+        Self { keyboard, options: Panel { items: Vec::new() }.definitions(), halves, resources: ResourceTypes::read(folder) }
+    }
+
     pub(crate) fn controller(options: String, halves: HalfTypes, folder: &Path) -> Self {
         Self { keyboard: KeyboardApi::Controller, options, halves, resources: ResourceTypes::read(folder) }
     }
@@ -140,7 +174,7 @@ impl ScriptTypes {
             PackageType::Controller => Self::controller(ANY_OPTIONS.into(), halves, folder),
             PackageType::Effect if folder.join(EFFECT_SOURCE).is_file() => Self::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
             PackageType::Effect => Self::effect(ANY_OPTIONS.into(), halves, folder),
-            PackageType::Layer => bail!("a layer has no scripts"),
+            PackageType::Layer => Self::layer(ANY_LAYER_ACTIONS.into(), &sub_layers_of(folder)?, halves, folder),
             PackageType::Background => Self::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
         })
     }
@@ -149,12 +183,17 @@ impl ScriptTypes {
         Self { halves, ..self }
     }
 
-    /// With the widget's `assets/` as they are now.
-    pub fn with_resources(self, folder: &Path) -> Self {
-        match self.keyboard {
-            KeyboardApi::Widget | KeyboardApi::KeySet { .. } | KeyboardApi::Controller | KeyboardApi::ScriptEffect => Self { resources: ResourceTypes::read(folder), ..self },
-            KeyboardApi::Canvas { .. } | KeyboardApi::ShaderEffect { .. } => self,
-        }
+    /// With its `assets/` and sub-layers as they are now. While a layer's manifest is broken, it keeps the sub-layers it had.
+    pub fn with_files(self, folder: &Path) -> Self {
+        let keyboard = match self.keyboard {
+            KeyboardApi::Canvas { .. } | KeyboardApi::ShaderEffect { .. } => return self,
+            KeyboardApi::Layer { actions, sub_layers } => {
+                let sub_layers = sub_layers_of(folder).map_or(sub_layers, |now| sub_layer_definitions(&now));
+                KeyboardApi::Layer { actions, sub_layers }
+            }
+            other @ (KeyboardApi::Widget | KeyboardApi::KeySet { .. } | KeyboardApi::Controller | KeyboardApi::ScriptEffect) => other,
+        };
+        Self { keyboard, resources: ResourceTypes::read(folder), ..self }
     }
 
     pub fn bridge_problems(&self) -> &[Problem] {
@@ -190,7 +229,8 @@ impl ScriptTypes {
             TypeSource::Made(Made::Resources) => &self.resources.definitions,
             TypeSource::Made(Made::Inputs) => self.keyboard.inputs().expect("only a canvas's or shader effect's keyboard.luau has inputs"),
             TypeSource::Made(Made::KeyIds) => &KEY_IDS,
-            TypeSource::Made(Made::KeySetActions) => self.keyboard.actions().expect("only a key set's keyboard.luau has actions"),
+            TypeSource::Made(Made::KeySetActions) => self.keyboard.actions().expect("only a key set's or layer's keyboard.luau has actions"),
+            TypeSource::Made(Made::SubLayers) => self.keyboard.sub_layers().expect("only a layer's keyboard.luau has sub-layers"),
         }
     }
 }
@@ -285,10 +325,10 @@ mod tests {
         fs::write(folder.join("assets/keyboard/icons/partly-cloudy.svg"), "<svg/>").unwrap();
         let text = |types: &ScriptTypes| types.definitions(ScriptFile::Keyboard).iter().map(|f| f.text).collect::<String>();
         assert!(!text(&widget).contains("partly_cloudy"));
-        assert!(text(&widget.with_resources(&folder)).contains("partly_cloudy: Resource"));
+        assert!(text(&widget.with_files(&folder)).contains("partly_cloudy: Resource"));
 
         let canvas = ScriptTypes::untyped(PackageType::Background, &folder).unwrap();
-        assert_eq!(canvas.clone().with_resources(&folder), canvas);
+        assert_eq!(canvas.clone().with_files(&folder), canvas);
         fs::remove_dir_all(folder).unwrap();
     }
 

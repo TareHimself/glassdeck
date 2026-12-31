@@ -27,7 +27,7 @@ pub async fn list_layers() -> Result<key_layers::LayerList, LibraryError> {
 /// Saves a new layer, under an id made from its title.
 #[tauri::command]
 #[specta::specta]
-pub async fn create_layer(layer: key_layers::Layer) -> Result<key_layers::CreatedLayer, LibraryError> {
+pub async fn create_layer(layer: key_layers::Layer) -> Result<String, LibraryError> {
     in_library(move |root| key_layers::create_layer(root, &layer)).await
 }
 
@@ -38,6 +38,24 @@ pub async fn create_layer(layer: key_layers::Layer) -> Result<key_layers::Create
 pub async fn save_layer(id: String, opened: Option<String>, layer: key_layers::Layer) -> Result<String, LibraryError> {
     let id = library::parse_id(&id)?;
     in_library(move |root| key_layers::save_layer(root, &id, opened.as_deref(), &layer)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_layer_scripts(id: String) -> Result<key_layers::LayerScripts, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| {
+        resources::forget_deleted(&library::deleted_folder(root, &id))?;
+        key_layers::read_layer_scripts(root, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_layer_scripts(id: String, opened: String, edit: SourceEdit) -> Result<Saved<key_layers::Layer>, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::save_layer_scripts(root, &id, &opened, edit)).await
 }
 
 /// Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled.

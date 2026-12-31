@@ -56,7 +56,7 @@ impl PackageTypes {
     pub fn current(&self, id: &QualifiedId, folder: &Path) -> anyhow::Result<ScriptTypes> {
         let known = self.lock().get(id).cloned();
         match known {
-            Some(types) => Ok(types.with_resources(folder)),
+            Some(types) => Ok(types.with_files(folder)),
             None => ScriptTypes::untyped(id.package_type(), folder),
         }
     }
@@ -451,6 +451,26 @@ mod tests {
     }
 
     #[test]
+    fn a_layers_last_types_have_its_sub_layers_as_they_are_now() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-lsp-sub-layers-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str| {
+            let manifest = format!(r#"{{ "format": 1, "api": "0.3.0", "id": "local.user.game", "title": "Game", "version": "1.0.0", "type": "layer", "details": {{ "format": 1, "sub_layers": [{{ "name": "{name}", "type": "dynamic", "on_by_default": true }}] }} }}"#);
+            std::fs::write(folder.join("manifest.json"), manifest).unwrap();
+        };
+        let id = QualifiedId::parse("layer.local.user.game").unwrap();
+        let known = PackageTypes::default();
+        write("first_name");
+        known.set(id.clone(), known.current(&id, &folder).unwrap());
+        write("second_name");
+        let has = |name: &str| known.current(&id, &folder).unwrap().definitions(ScriptFile::Keyboard).iter().any(|file| file.text.contains(name));
+        assert!(has("second_name") && !has("first_name"));
+        std::fs::write(folder.join("manifest.json"), "{").unwrap();
+        assert!(has("first_name"), "a broken manifest leaves the last ones");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn frames_round_trip_and_tolerate_other_headers() {
         let mut bytes = frame::encode(r#"{"id":1}"#);
         bytes.extend_from_slice(b"Content-Type: application/vscode-jsonrpc; charset=utf-8\r\ncontent-length: 8\r\n\r\n{\"id\":2}");
@@ -662,6 +682,27 @@ mod tests {
 
     /// What the editor would mark in `text`, opened as `file` in `folder`, once there is something to mark.
     fn marked_in(folder: &Path, native: &Path, server: LspServer, types: &ScriptTypes, file: &str, text: &str) -> Vec<String> {
+        with_open(folder, native, server, types, file, text, |rx, _| {
+            let published = wait_for(rx, |v| v["method"] == "textDocument/publishDiagnostics" && v["params"]["diagnostics"].as_array().is_some_and(|d| !d.is_empty()));
+            published["params"]["diagnostics"].as_array().unwrap().iter().filter_map(|d| d["message"].as_str().map(str::to_owned)).collect()
+        })
+    }
+
+    /// What the editor offers at the end of `keyboard.luau`'s only line, `text`.
+    fn completed_after(folder: &Path, native: &Path, types: &ScriptTypes, text: &str) -> Vec<String> {
+        with_open(folder, native, LspServer::LuauKeyboard, types, "keyboard.luau", text, |rx, send| {
+            let uri = format!("{}/keyboard.luau", file_uri(folder));
+            send(serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {
+                "textDocument": { "uri": uri }, "position": { "line": 0, "character": text.len() }
+            }}));
+            let answer = wait_for(rx, |v| v["id"] == 2);
+            let items = answer["result"].as_array().or_else(|| answer["result"]["items"].as_array()).unwrap_or_else(|| panic!("no completions: {answer}"));
+            items.iter().filter_map(|item| item["label"].as_str().map(str::to_owned)).collect()
+        })
+    }
+
+    /// Runs `ask` while a language server has `text` open as `file` in `folder`.
+    fn with_open<T>(folder: &Path, native: &Path, server: LspServer, types: &ScriptTypes, file: &str, text: &str, ask: impl FnOnce(&mpsc::Receiver<Output>, &dyn Fn(serde_json::Value)) -> T) -> T {
         let temporary = folder.join("temporary");
         let (sessions, rx) = sessions();
         let session = sessions.start(launch(server, types, folder, native, &temporary).unwrap()).unwrap();
@@ -676,10 +717,58 @@ mod tests {
         send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
             "textDocument": { "uri": format!("{root}/{file}"), "languageId": "luau", "version": 1, "text": text }
         }}));
-        let published = wait_for(&rx, |v| v["method"] == "textDocument/publishDiagnostics" && v["params"]["diagnostics"].as_array().is_some_and(|d| !d.is_empty()));
+        let answer = ask(&rx, &send);
         sessions.stop(session).unwrap();
         assert_no_files(&temporary);
-        published["params"]["diagnostics"].as_array().unwrap().iter().filter_map(|d| d["message"].as_str().map(str::to_owned)).collect()
+        answer
+    }
+
+    /// A layer folder with a dynamic sub-layer `binds` and a fixed one `combat`, whose only action is `label`.
+    fn layer_folder(name: &str, keyboard: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("glassdeck-lsp-layer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.game", "title": "Game", "version": "1.0.0", "type": "layer", "details": { "format": 1, "sub_layers": [
+            { "name": "binds", "type": "dynamic", "on_by_default": true }, { "name": "combat", "type": "fixed", "on_by_default": false, "slots": {} } ] } }"#;
+        for (file, text) in [("manifest.json", manifest), ("config.luau", "action('label', 'Label')\n"), ("keyboard.luau", keyboard)] {
+            std::fs::write(folder.join(file), text).unwrap();
+        }
+        folder
+    }
+
+    #[test]
+    fn the_editor_completes_sub_layer_names_and_marks_one_that_doesnt_exist() {
+        let Some(native) = crate::native::native_for_tests() else { return };
+        let folder = layer_folder("names", "");
+        let types = ScriptTypes::untyped(PackageType::Layer, &folder).unwrap();
+        let offered = completed_after(&folder, &native, &types, "sublayers.");
+        assert!(["binds", "combat"].iter().all(|name| offered.iter().any(|o| o == name)), "{offered:?}");
+        let marked = marked_in(&folder, &native, LspServer::LuauKeyboard, &types, "keyboard.luau", "--!strict\nsublayers.combat:set_active(true)\nsublayers.combt:set_active(true)\n");
+        assert!(marked.len() == 1 && marked[0].contains("combt"), "{marked:?}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn filling_a_fixed_sub_layer_is_marked_in_the_editor_and_an_error_when_it_runs() {
+        let Some(native) = crate::native::native_for_tests() else { return };
+        let script = "--!strict\nsublayers.binds:set_keys({ F7 = { id = \"label\" } })\nsublayers.combat:set_keys({ F7 = { id = \"label\" } })\n";
+        let folder = layer_folder("fixed", script);
+        let types = ScriptTypes::untyped(PackageType::Layer, &folder).unwrap();
+        let marked = marked_in(&folder, &native, LspServer::LuauKeyboard, &types, "keyboard.luau", script);
+        assert!(marked.len() == 1 && marked[0].contains("set_keys"), "{marked:?}");
+
+        let decks = folder.join("decks");
+        std::fs::create_dir_all(&decks).unwrap();
+        let deck = glassdeck_package::pack_folder(&folder, &decks.join("layer.deck")).unwrap();
+        let board = deck.write_board(&decks.join("layer.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
+        let modified = std::fs::metadata(board.path().unwrap()).unwrap().modified().unwrap();
+        let installed = glassdeck_widget::Installed { package: std::rc::Rc::new(board), modified };
+        use glassdeck_widget::PackageScript as _;
+        let running = glassdeck_widget::layer_script::LayerScript::start(installed, glassdeck_layout::Variant::Ansi, None);
+        let error = glassdeck_luau::located::Located::in_error(running.error().unwrap_or_default()).to_string();
+        assert_eq!(error, "keyboard.luau:3: combat is a fixed sub-layer, so a script can't fill it: only a dynamic one has set_keys");
+        drop(running);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

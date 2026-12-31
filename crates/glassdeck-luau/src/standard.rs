@@ -12,6 +12,10 @@ use mlua::{Function, Lua, LuaString, Table, Value};
 
 use crate::LuaResultExt;
 
+/// Globals whose fields change while a script runs. Luau reads other globals' fields only once, as it loads
+/// the script.
+const CHANGING: [&str; 2] = ["locale", "sublayers"];
+
 pub const FUNCTIONS: &[&str] = &["assert", "error", "ipairs", "next", "pairs", "pcall", "print", "select", "tonumber", "tostring", "type", "typeof"];
 
 const LIBRARIES: &[(&str, &[&str])] = &[
@@ -109,7 +113,7 @@ impl Standard {
         }
         disabled.extend(remove_others(&globals, &kept)?);
         // The compiler calls some built-ins without looking up their names, so without this they'd still work
-        lua.set_compiler(Compiler::new().set_disabled_builtins(disabled));
+        lua.set_compiler(Compiler::new().set_disabled_builtins(disabled).set_mutable_globals(CHANGING));
         Ok(())
     }
 }

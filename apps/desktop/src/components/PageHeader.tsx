@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { Inline, Text, TextLink, Title } from "../ui";
 
-export type Back = { to: string; label: string };
+/** `state` is what the page it goes back to was opened with. */
+export type Back = { to: string; label: string; state?: unknown };
 
 /** Where a page opened from another one goes back to: that page, when the link said so, else `fallback`. */
 export function useBack(fallback: Back): Back {
@@ -24,7 +25,7 @@ export function PageHeader(props: { title: ReactNode; back?: Back; id?: string; 
     <Inline gap="md" wrap as="header">
       <div style={{ flex: "1 1 280px" }}>
         {props.back && (
-          <TextLink to={props.back.to} className="text-sm no-underline">
+          <TextLink to={props.back.to} state={props.back.state} className="text-sm no-underline">
             ← {props.back.label}
           </TextLink>
         )}

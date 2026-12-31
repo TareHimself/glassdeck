@@ -150,6 +150,19 @@ function libraryCopy(id: string): LibraryCopy {
   return { state: "found", content_hash: state.contents.get(id) ?? JSON.stringify(files) };
 }
 
+function storedLayer(id: string): StoredLayer {
+  const found = state.layers.find((l) => l.id === id);
+  if (!found) throw notFound(id);
+  return found;
+}
+
+/** A layer's scripts as they are on disk now. */
+function layerFiles(id: string): SourceFile[] {
+  const { keyboard_script } = storedLayer(id).layer;
+  const saved = (name: string) => state.savedFiles.get(id)?.find((f) => f.name === name)?.text ?? "";
+  return ["config.luau", "keyboard.luau", "host.luau", "bridge.luau"].map((name) => ({ name, text: name === "keyboard.luau" ? keyboard_script : saved(name) }));
+}
+
 /** A layer as `list_layers` gives it. */
 const layerItem = (stored: StoredLayer): LayerItem => ({ ...stored, revision: JSON.stringify(stored.layer), shown: Object.assign({}, ...stored.layer.sub_layers.filter((s) => s.on_by_default).map(slotsOf).reverse()) as LayerItem["shown"] });
 
@@ -933,8 +946,24 @@ const handlers: Record<string, (args: Args) => unknown> = {
     let id = `layer.local.user.${base}`;
     for (let n = 2; taken(id); n++) id = `layer.local.user.${base}-${n}`;
     state.layers.push({ id, layer: structuredClone(saved) });
-    return { id, revision: JSON.stringify(saved) };
+    return id;
   },
+  read_layer_scripts: ({ id }) => {
+    const layer = storedLayer(id as string).layer;
+    const files = layerFiles(id as string);
+    return { layer: structuredClone(layer), files, revision: JSON.stringify([layer, files]) };
+  },
+  save_layer_scripts: ({ id, opened, edit }) => {
+    const stored = storedLayer(id as string);
+    const revision = JSON.stringify([stored.layer, layerFiles(id as string)]);
+    if (revision !== opened) throw { kind: "changed_on_disk", revision } satisfies LibraryError;
+    const { title, version, files } = edit as SourceEdit;
+    state.savedFiles.set(id as string, files);
+    changeLayer(id as string, { ...stored.layer, title, version, keyboard_script: files.find((f) => f.name === "keyboard.luau")?.text ?? "" });
+    const layer = storedLayer(id as string).layer;
+    return { summary: structuredClone(layer), revision: JSON.stringify([layer, layerFiles(id as string)]) };
+  },
+  check_layer: ({ id }) => ({ problems: [], checked: layerFiles(id as string).filter((f) => f.text.trim()).length }),
   import_layer: () => null,
   sub_layer_name_problem: ({ name, others }) => subLayerNameProblem(name as string, others as string[]),
   save_layer: ({ id, opened, layer }) => {
@@ -1409,6 +1438,12 @@ function sendUpdate(progress: UpdateProgress, offer?: GlassdeckOffer) {
   void emit("update-progress", progress);
 }
 
+/** As when the keyboard tells which layers' scripts have stopped. */
+function setStoppedLayers(layers: typeof state.status.stopped_layers) {
+  state.status.stopped_layers = layers;
+  glassdeckd({ state: "message", event: { type: "stopped_layers", layers } });
+}
+
 /** As when another package crashes on the keyboard or in glassdeckd. */
 function setBlocked(packages: BlockedPackage[]) {
   state.status = { ...state.status, blocked: packages };
@@ -1522,7 +1557,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; askToApply: typeof askToApply; changeWhatIsAsked: typeof changeWhatIsAsked; pressed: () => Pressed[]; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; sendImported: typeof sendImported; importWidget: typeof importWidget; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; savedFiles: (id: string) => SourceFile[] | undefined; changeSource: typeof changeSource; changeLayer: typeof changeLayer; replaceLayer: typeof replaceLayer; breakLayer: typeof breakLayer; importProgram: typeof importProgram; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; askToApply: typeof askToApply; changeWhatIsAsked: typeof changeWhatIsAsked; pressed: () => Pressed[]; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; setStoppedLayers: typeof setStoppedLayers; sendTried: typeof sendTried; sendImported: typeof sendImported; importWidget: typeof importWidget; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; savedFiles: (id: string) => SourceFile[] | undefined; changeSource: typeof changeSource; changeLayer: typeof changeLayer; replaceLayer: typeof replaceLayer; breakLayer: typeof breakLayer; importProgram: typeof importProgram; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
   }
 }
 
@@ -1576,5 +1611,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, askToApply, changeWhatIsAsked, pressed: () => state.pressed, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, sendImported, importWidget, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, savedFiles: (id) => state.savedFiles.get(id), changeSource, changeLayer, replaceLayer, breakLayer, importProgram, holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, askToApply, changeWhatIsAsked, pressed: () => state.pressed, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, setStoppedLayers, sendTried, sendImported, importWidget, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, savedFiles: (id) => state.savedFiles.get(id), changeSource, changeLayer, replaceLayer, breakLayer, importProgram, holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
 }

@@ -49,6 +49,8 @@ function applyEvent(current: Connection, event: Event): Connection {
       return { state: "connected", status: { ...status, theme_problem: null } };
     case "blocked":
       return { state: "connected", status: { ...status, blocked: event.packages } };
+    case "stopped_layers":
+      return { state: "connected", status: { ...status, stopped_layers: event.layers } };
     case "applied":
       return { state: "connected", status: { ...status, applied: event.applied } };
     case "streams":
@@ -128,6 +130,12 @@ export function activeTheme({ theme }: Store): Theme | null {
 /** The theme the keyboard is kept up to date with. */
 export function shownTheme(store: Store): Theme | null {
   return themeProblem(store) === null ? activeTheme(store) : null;
+}
+
+/** Why each layer whose script failed is off, by the layer's id. */
+export function useStoppedLayers(): Map<string, string> {
+  const stopped = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status.stopped_layers : null));
+  return new Map(stopped?.map(({ layer, error }) => [layer, error]));
 }
 
 export async function refreshStreams() {

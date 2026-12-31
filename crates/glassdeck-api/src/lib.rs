@@ -106,6 +106,16 @@ pub struct Status {
     pub theme_problem: Option<String>,
     pub blocked: Vec<BlockedPackage>,
     pub applied: AppliedTheme,
+    /// The key layers the keyboard has turned off because their script failed; none while it isn't connected
+    pub stopped_layers: Vec<StoppedLayer>,
+}
+
+/// A key layer that's off until it's changed and applied, or taken off the keyboard.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct StoppedLayer {
+    pub layer: String,
+    /// What its script did wrong
+    pub error: String,
 }
 
 /// What the last theme that was applied uses.
@@ -505,6 +515,8 @@ pub enum Event {
     Blocked { packages: Vec<BlockedPackage> },
     /// After a theme is pushed or the keyboard is brought up to date
     Applied { applied: AppliedTheme },
+    /// Every stopped key layer, on each connect and whenever one stops or starts again
+    StoppedLayers { layers: Vec<StoppedLayer> },
 }
 
 #[cfg(test)]

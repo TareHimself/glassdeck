@@ -13,12 +13,13 @@ import { PlacedKeyTab } from "../components/PlacedKeyTab";
 import { Problem } from "../components/Problem";
 import { NewSubLayerDialog, RenameSubLayerDialog } from "../components/SubLayerDialog";
 import { SubLayerList, type SubLayerActions } from "../components/SubLayerList";
-import { itemsOf, keyOf, layerDraftOf, placedOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
+import { itemsOf, keyOf, layerDraftOf, placedOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft, type LayerDraft } from "../keyLayers";
 import { useLayerSource } from "../layerSource";
 import { describeLibraryError } from "../library";
 import { usePanelLayout } from "../panelLayout";
-import { inserted, moved, newSubLayer, removed, renamed, slotsOf, toggled, withKeys, withoutSet } from "../subLayers";
-import { Button, Card, Inline, Input, SettingLabel, Stack, Tabs, Text, Toast, useUndoToast } from "../ui";
+import { renamedEverywhere, scriptChange } from "../subLayerRefs";
+import { inserted, moved, newSubLayer, removed, slotsOf, toggled, withKeys, withoutSet } from "../subLayers";
+import { Button, Card, Inline, Input, SettingLabel, Stack, Tabs, Text, Toast, useUndoToast, type UndoToast } from "../ui";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
 
@@ -41,9 +42,18 @@ export function LayerEditor() {
   const { id } = useParams();
   const [handed] = useState(() => layerDraftOf(location.state));
   const layout = usePanelLayout();
-  const source = useLayerSource(id, handed, (made) => void navigate(`/layers/${made}`, { replace: true, state: withoutDraft(location.state) }));
+  const [toast, setToast] = useUndoToast();
+  const source = useLayerSource(id, handed, {
+    created: (made) => void navigate(`/layers/${made}`, { replace: true, state: withoutDraft(location.state) }),
+    replaced: () => setToast(null),
+  });
   const { loaded, layer, change, opened, dirty, problem } = source;
   const unsaved = dirty || !id;
+
+  const editScript = async () => {
+    const saved = id && !dirty ? id : await source.save();
+    if (saved) void navigate(`/layers/${saved}/script`, { state: withoutDraft(location.state) });
+  };
 
   if (loaded.state === "failed")
     return (
@@ -64,6 +74,7 @@ export function LayerEditor() {
           <Input id="layer-version" variant="code" style={{ width: 88 }} spellCheck={false} value={layer.version} onChange={(e) => change((l) => ({ ...l, version: e.target.value }))} />
         </Inline>
         <Button onClick={() => void source.pack()}>Pack .deck</Button>
+        <Button onClick={() => void editScript()}>Edit script</Button>
         <Button variant={unsaved ? "primary" : "done"} onClick={() => void (unsaved && source.save())}>
           {unsaved ? "Save" : "Saved"}
         </Button>
@@ -74,18 +85,19 @@ export function LayerEditor() {
         layer={layer}
         change={change}
         layout={layout}
-        addedSet={handed?.picked ?? null}
-        onAddSet={() => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, picked: null, opened }) })}
+        handed={handed}
+        onAddSet={(subLayer) => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, subLayer, picked: null, opened }) })}
+        onToast={setToast}
       />
+      <Toast toast={toast} onClose={() => setToast(null)} bottom={256} />
     </Stack>
   );
 }
 
 /** The sub-layer whose keys are being edited, and the steps that change which there are. */
-function useSubLayers(layer: Layer, change: Source["change"], onPick: () => void) {
-  const [picked, setPicked] = useState<string | null>(null);
+function useSubLayers({ layer, change, handed, onToast }: LayerKeysProps, onPick: () => void) {
+  const [picked, setPicked] = useState(handed?.subLayer ?? null);
   const [asking, setAsking] = useState<Asking | null>(null);
-  const [toast, setToast] = useUndoToast();
   const current = layer.sub_layers.find((s) => s.name === picked) ?? layer.sub_layers[0] ?? newSubLayer("main", "fixed");
   const names = layer.sub_layers.map((s) => s.name);
 
@@ -105,7 +117,7 @@ function useSubLayers(layer: Layer, change: Source["change"], onPick: () => void
       const left = names.filter((n) => n !== name);
       change((l) => removed(l, name));
       setPicked(left[Math.min(at, left.length - 1)] ?? null);
-      setToast({
+      onToast({
         text: `Deleted ${name}.`,
         undo: () => {
           change((l) => inserted(l, gone, at));
@@ -118,18 +130,19 @@ function useSubLayers(layer: Layer, change: Source["change"], onPick: () => void
   const add = (name: string, type: "fixed" | "dynamic") => {
     change((l) => inserted(l, newSubLayer(name, type), 0));
     setPicked(name);
-    setToast(null);
+    onToast(null);
     setAsking(null);
   };
   const rename = (from: string, to: string) => {
     setAsking(null);
     if (from === to) return;
-    change((l) => renamed(l, from, to));
+    const renaming = renamedEverywhere(layer, from, to);
+    change(renaming.layer);
     setPicked(to);
-    setToast({
-      text: `Renamed to ${to}.`,
+    onToast({
+      text: `Renamed to ${to}.${scriptChange(renaming.scriptLines)}`,
       undo: () => {
-        change((l) => renamed(l, to, from));
+        change(renaming.undo);
         setPicked(from);
       },
     });
@@ -142,20 +155,21 @@ function useSubLayers(layer: Layer, change: Source["change"], onPick: () => void
       <RenameSubLayerDialog name={asking.name} others={names.filter((n) => n !== asking.name)} onRename={(to) => rename(asking.name, to)} onClose={() => setAsking(null)} />
     ) : null;
 
-  return { current, actions, dialog, toast, closeToast: () => setToast(null) };
+  return { current, actions, dialog };
 }
 
-type LayerKeysProps = { layer: Layer; change: Source["change"]; layout: PanelLayout; addedSet: string | null; onAddSet: () => void };
+type LayerKeysProps = { layer: Layer; change: Source["change"]; layout: PanelLayout; handed: LayerDraft | null; onAddSet: (subLayer: string) => void; onToast: (toast: UndoToast | null) => void };
 
 /** The keyboard with one sub-layer's keys on it, and what they come from. */
-function LayerKeys({ layer, change, layout, addedSet, onAddSet }: LayerKeysProps) {
+function LayerKeys(props: LayerKeysProps) {
+  const { layer, change, layout, handed, onAddSet, onToast } = props;
   const sets = itemsOf(useKeySets());
   const [tab, setTab] = useState<"sub-layers" | "key">("sub-layers");
   const [slot, setSlot] = useState<number | null>(null);
   const [dragged, setDragged] = useState<Dragged | null>(null);
   const sensors = useDragSensors();
   const faceOf = useFaces(sets);
-  const { current, actions, dialog, toast, closeToast } = useSubLayers(layer, change, () => setTab("sub-layers"));
+  const { current, actions, dialog } = useSubLayers(props, () => setTab("sub-layers"));
 
   const isFixed = current.keys.type === "fixed";
   const slots = slotsOf(current);
@@ -261,12 +275,12 @@ function LayerKeys({ layer, change, layout, addedSet, onAddSet }: LayerKeysProps
         used={layer.sets}
         sets={sets}
         options={options}
-        startWith={addedSet}
+        startWith={handed?.picked ?? null}
         canPlace={isFixed}
-        onAdd={onAddSet}
+        onAdd={() => onAddSet(current.name)}
         onRemove={(setId) => {
           change((l) => withoutSet(l, setId));
-          closeToast();
+          onToast(null);
         }}
         onOption={(setId, path, value) => change((l) => ({ ...l, sets: { ...l.sets, [setId]: { ...l.sets[setId], [path]: value } } }))}
       />
@@ -281,7 +295,6 @@ function LayerKeys({ layer, change, layout, addedSet, onAddSet }: LayerKeysProps
         )}
       </DragGhost>
       {dialog}
-      <Toast toast={toast} onClose={closeToast} bottom={256} />
     </DndContext>
   );
 }

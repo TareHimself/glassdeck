@@ -2421,6 +2421,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glassdeck-astc",
+ "glassdeck-key-layers",
  "glassdeck-luau",
  "glassdeck-luau-check",
  "glassdeck-messages",

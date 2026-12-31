@@ -8,8 +8,8 @@ use glassdeck_layout::Variant;
 use glassdeck_layout::key_id::KeyId;
 use serde::{Deserialize, Serialize};
 
-use crate::details::{LayerDetails, PlacedKey, SubLayer};
-use crate::sub_layers::showing;
+use crate::details::{LayerDetails, PlacedKey, SubLayer, SubLayerName};
+use crate::sub_layers::{OwnKey, OwnKeys, SubLayersNow, showing};
 use crate::{Layer, LayerId, Library, Options, Placement, SetId, SetKeyId, Slot, Stacks};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +58,9 @@ pub struct SentLayer {
     /// What a controller calls it by
     pub title: String,
     pub details: LayerDetails,
+    /// Whether it has a script, which its package on the keyboard has
+    #[serde(default)]
+    pub scripted: bool,
 }
 
 pub type DeclaredKeys = BTreeMap<String, DeclaredKey>;
@@ -151,12 +154,14 @@ pub struct CheckedDoc {
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedLayer {
     title: String,
+    scripted: bool,
     /// Topmost first
     sub_layers: Vec<CheckedSubLayer>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedSubLayer {
+    name: SubLayerName,
     on_by_default: bool,
     keys: Vec<(KeyId, Placement)>,
 }
@@ -170,13 +175,13 @@ impl KeyLayersDoc {
         Ok(CheckedDoc { layers, stacks: self.stacks.clone(), controller: self.controller.clone() })
     }
 
-    fn check_layer(&self, id: &str, SentLayer { title, details }: &SentLayer) -> Result<CheckedLayer, DocError> {
+    fn check_layer(&self, id: &str, SentLayer { title, details, scripted }: &SentLayer) -> Result<CheckedLayer, DocError> {
         if let Some(set) = details.sets().keys().find(|set| !self.key_sets.contains_key(*set)) {
             return Err(error(format!("{id} uses the key set {set}, which isn't installed")));
         }
         let sets: SetOptions = details.sets().iter().map(|(set, settings)| (set.as_str(), Arc::new(settings.options.clone()))).collect();
         let sub_layers = details.sub_layers().iter().map(|sub_layer| self.check_sub_layer(id, sub_layer, &sets)).collect::<Result<_, _>>()?;
-        Ok(CheckedLayer { title: title.clone(), sub_layers })
+        Ok(CheckedLayer { title: title.clone(), scripted: *scripted, sub_layers })
     }
 
     fn check_sub_layer(&self, layer: &str, sub_layer: &SubLayer, sets: &SetOptions) -> Result<CheckedSubLayer, DocError> {
@@ -186,7 +191,7 @@ impl KeyLayersDoc {
             Ok((key, self.placement(placed, sets).map_err(on_key)?))
         };
         let keys = sub_layer.fixed_keys().into_iter().flatten().map(placement).collect::<Result<_, _>>()?;
-        Ok(CheckedSubLayer { on_by_default: sub_layer.on_by_default, keys })
+        Ok(CheckedSubLayer { name: sub_layer.name.clone(), on_by_default: sub_layer.on_by_default, keys })
     }
 
     fn placement(&self, placed: &PlacedKey, sets: &SetOptions) -> Result<Placement, DocError> {
@@ -221,17 +226,25 @@ impl CheckedDoc {
         self.controller.as_deref()
     }
 
-    /// Every package the doc runs, by qualified id: the key sets its layers use, and its controller.
+    /// The layers that have a script.
+    pub fn scripted(&self) -> impl Iterator<Item = &LayerId> {
+        self.layers.iter().filter(|(_, layer)| layer.scripted).map(|(id, _)| id)
+    }
+
+    /// Every package the doc runs, by qualified id: the key sets its layers use, the layers with a script,
+    /// and its controller.
     pub fn packages(&self) -> BTreeSet<&str> {
         let sub_layers = self.layers.values().flat_map(|layer| &layer.sub_layers);
         let sets = sub_layers.flat_map(|sub_layer| &sub_layer.keys).map(|(_, placement)| placement.set.0.as_str());
-        sets.chain(self.controller()).collect()
+        sets.chain(self.scripted().map(|layer| layer.0.as_str())).chain(self.controller()).collect()
     }
 
-    pub fn place(&self, variant: Variant) -> Placed {
+    /// `now` is what the layers' scripts have made of them. A layer it doesn't have shows its defaults.
+    pub fn place(&self, variant: Variant, now: &BTreeMap<LayerId, SubLayersNow>) -> Placed {
         let mut placed = Placed { stacks: self.stacks.clone(), ..Placed::default() };
         for (id, layer) in &self.layers {
-            let sub_layers: Vec<_> = layer.sub_layers.iter().map(|sub_layer| (sub_layer.on_by_default, sub_layer.on_slots(variant))).collect();
+            let now = now.get(id);
+            let sub_layers: Vec<_> = layer.sub_layers.iter().map(|sub_layer| (sub_layer.is_on(now), sub_layer.on_slots(variant, id, now))).collect();
             let missing = sub_layers.iter().flat_map(|(_, on_slots)| &on_slots.missing);
             placed.unplaced.extend(missing.map(|key| format!("{key} in {}", id.0)));
             let slots = showing(sub_layers.iter().map(|(on, on_slots)| (*on, &on_slots.keys)));
@@ -249,18 +262,35 @@ struct OnSlots {
 }
 
 impl CheckedSubLayer {
-    fn on_slots(&self, variant: Variant) -> OnSlots {
+    fn is_on(&self, now: Option<&SubLayersNow>) -> bool {
+        now.map_or(self.on_by_default, |now| now.on.contains(&self.name))
+    }
+
+    fn on_slots(&self, variant: Variant, layer: &LayerId, now: Option<&SubLayersNow>) -> OnSlots {
+        let filled = now.and_then(|now| now.filled.get(&self.name)).map(|keys| own_placements(layer, keys));
         let mut on_slots = OnSlots { keys: BTreeMap::new(), missing: Vec::new() };
-        for (key, placement) in &self.keys {
+        for (key, placement) in self.keys.iter().cloned().chain(filled.into_iter().flatten()) {
             match key.position(variant).and_then(Slot::new) {
                 Some(slot) => {
-                    on_slots.keys.insert(slot, placement.clone());
+                    on_slots.keys.insert(slot, placement);
                 }
-                None => on_slots.missing.push(*key),
+                None => on_slots.missing.push(key),
             }
         }
         on_slots
     }
+}
+
+/// A layer's own keys go by the layer's id, as its script draws them.
+fn own_placements(layer: &LayerId, keys: &OwnKeys) -> Vec<(KeyId, Placement)> {
+    let placement = |own: &OwnKey| Placement {
+        set: SetId(layer.0.clone()),
+        key: SetKeyId(own.id.clone()),
+        prevents_default: own.prevents_default,
+        options: Arc::clone(&own.options),
+        set_options: Arc::default(),
+    };
+    keys.iter().map(|(key, own)| (*key, placement(own))).collect()
 }
 
 #[cfg(test)]
@@ -307,7 +337,7 @@ mod tests {
     #[test]
     fn an_action_goes_on_the_key_its_id_names_on_either_board() {
         for (variant, backslash) in [(Variant::Ansi, 44), (Variant::Iso, 58)] {
-            let placed = doc(MUSIC).check().unwrap().place(variant);
+            let placed = doc(MUSIC).check().unwrap().place(variant, &BTreeMap::new());
             let music = &placed.library[&music_id()];
             assert_eq!(music.title, "Music");
             assert_eq!(music.slots.len(), 3);
@@ -323,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_visual_changes_the_keys_look_and_the_key_still_types() {
-        let placed = doc(MUSIC).check().unwrap().place(Variant::Ansi);
+        let placed = doc(MUSIC).check().unwrap().place(Variant::Ansi, &BTreeMap::new());
         let music = &placed.library[&music_id()];
         let f8 = slot("F8", Variant::Ansi);
         let keymap = glassdeck_layout::keymap::Keymap::default_for(Variant::Ansi);
@@ -336,10 +366,21 @@ mod tests {
     #[test]
     fn a_key_the_board_lacks_is_left_unplaced() {
         let checked = doc(&MUSIC.replace("\"F7\"", "\"Insert\"")).check().unwrap();
-        assert!(checked.place(Variant::Ansi).unplaced.is_empty());
-        let iso = checked.place(Variant::Iso);
+        assert!(checked.place(Variant::Ansi, &BTreeMap::new()).unplaced.is_empty());
+        let iso = checked.place(Variant::Iso, &BTreeMap::new());
         assert_eq!(iso.unplaced, ["Insert in layer.local.user.music"]);
         assert_eq!(iso.library[&music_id()].slots.len(), 2);
+    }
+
+    #[test]
+    fn a_layers_script_decides_which_of_its_sub_layers_show_and_what_fills_them() {
+        let checked = doc(MUSIC).check().unwrap();
+        let name = |name: &str| SubLayerName::parse(name).unwrap();
+        let own = OwnKey { id: "label".into(), options: Arc::default(), prevents_default: true };
+        let now = SubLayersNow { on: [name("paused"), name("filled")].into(), filled: [(name("filled"), [(KeyId::parse("F7").unwrap(), own)].into())].into() };
+        let placed = checked.place(Variant::Ansi, &[(music_id(), now)].into());
+        let shown: Vec<(usize, &str, &str)> = placed.library[&music_id()].slots.iter().map(|(slot, placed)| (slot.index(), placed.set.0.as_str(), placed.key.0.as_str())).collect();
+        assert_eq!(shown, [(7, "layer.local.user.music", "label"), (9, MEDIA, "prev")], "main is off, so F8 and Backslash show nothing");
     }
 
     #[test]

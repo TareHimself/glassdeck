@@ -8,7 +8,8 @@ use fontdue::Font;
 use glassdeck_key_layers::SetId;
 use glassdeck_package::PackageType;
 use glassdeck_widget::PackageScript;
-use glassdeck_widget::key_set::{KeySend, KeySet};
+use glassdeck_widget::key_set::KeySet;
+use glassdeck_widget::keys::KeySend;
 
 use super::installed;
 use super::outside::Outside;
@@ -114,7 +115,7 @@ impl KeySets {
     }
 }
 
-fn send(sends: Vec<KeySend>, outside: &dyn Outside) {
+pub(super) fn send(sends: Vec<KeySend>, outside: &dyn Outside) {
     for sent in sends {
         outside.send_key(sent);
     }
