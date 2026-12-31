@@ -657,7 +657,9 @@ export type GlassdeckBuild = {
 };
 
 /**  What the app can do about Glassdeck on the keyboard, as glassdeck-setup's [`Offer`]. */
-export type GlassdeckOffer = { state: "unfinished"; on_another_build: boolean } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | 
+export type GlassdeckOffer = { state: "unfinished"; on_another_build: boolean } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | 
+/**  glassdeckd hasn't said its versions, as while it starts. */
+{ state: "glassdeckd_unknown" } | { state: "glassdeckd_first" } | 
 /**  `commit` is what `change.to` was built from. */
 { state: "update"; change: UpdateChange; commit: string } | 
 /**  The package that comes with the app isn't there, or can't be read. */

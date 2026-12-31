@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { commands, events, type BackupSummary, type Crash, type InstalledGlassdeck, type Keyboard, type KeyboardError, type Scanner, type SetupStep, type SetupUpdate } from "./bindings";
+import { useGlassdeckd, type BuildLook } from "./glassdeckd";
 
 export type RowState = "pending" | "running" | "waiting" | "done" | "failed";
 
@@ -307,8 +308,12 @@ export async function followKeyboard(): Promise<() => void> {
   void refreshKeyboard();
   const timer = window.setInterval(lookIfShown, LOOK_EVERY_MS);
   document.addEventListener("visibilitychange", lookIfShown);
+  const stopWaiting = useGlassdeckd.subscribe((now, before) => {
+    if (now.connection.state === "connected" && before.connection.state !== "connected") lookIfShown();
+  });
   return () => {
     unlisten();
+    stopWaiting();
     window.clearInterval(timer);
     document.removeEventListener("visibilitychange", lookIfShown);
   };
@@ -361,6 +366,11 @@ export async function restartKeyScanner(): Promise<string | null> {
 /** What Glassdeck on the keyboard says about itself, when it says. */
 export function installedOf(keyboard: Keyboard | null): InstalledGlassdeck | null {
   return keyboard?.software === "glassdeck" ? keyboard.glassdeck : null;
+}
+
+export function buildLook({ keyboard, lookError }: Store): BuildLook {
+  if (keyboard === null && lookError === null) return "checking";
+  return installedOf(keyboard)?.offer.state ?? "cant_tell";
 }
 
 /** This keyboard's saved backups, newest first. */

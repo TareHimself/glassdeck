@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { NavLink, Outlet, useMatch } from "react-router";
-import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
-import { installedOf, useKeyboard } from "./keyboard";
+import { describeError, keyboardLabel, useGlassdeckd, type BuildLook, type Connection } from "./glassdeckd";
+import { buildLook, installedOf, useKeyboard } from "./keyboard";
 import { useUpdating } from "./keyboardUpdate";
 import styles from "./Layout.module.css";
 
 /** The line under the link state: the keyboard's address, hidden until asked for, or a reason. */
 type Detail = { kind: "address"; address: string } | { kind: "text"; text: string };
 
-function linkSummary(connection: Connection): { on: boolean; label: string; detail: Detail; warn?: boolean } {
+function linkSummary(connection: Connection, look: BuildLook): { on: boolean; label: string; detail: Detail; warn?: boolean } {
   switch (connection.state) {
     case "connecting":
     case "syncing":
@@ -19,7 +19,7 @@ function linkSummary(connection: Connection): { on: boolean; label: string; deta
       return { on: false, label: "No glassdeckd", detail: { kind: "text", text: describeError(connection.error) } };
     case "connected": {
       const { link } = connection.status;
-      return { on: link.connection.state === "connected", warn: link.connection.state === "incompatible", label: keyboardLabel(link.connection), detail: { kind: "address", address: link.keyboard } };
+      return { on: link.connection.state === "connected", warn: link.connection.state === "incompatible", label: keyboardLabel(link.connection, look), detail: { kind: "address", address: link.keyboard } };
     }
   }
 }
@@ -114,7 +114,8 @@ const KEY_SETS_ICON = (
 export function Layout() {
   const onKeyLayersTab = useMatch("/key-layers") !== null;
   const connection = useGlassdeckd((s) => s.connection);
-  const link = linkSummary(connection);
+  const look = useKeyboard(buildLook);
+  const link = linkSummary(connection, look);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
   const updating = useUpdating();
   const canUpdate = useKeyboard((s) => installedOf(s.keyboard)?.offer.state === "update") && !updating;

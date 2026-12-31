@@ -21,7 +21,9 @@ pub enum Offer {
     /// This app's build is the one before the keyboard's. Builds can't be put in order, but this one
     /// has been replaced.
     Replaced,
-    /// The versions change, and glassdeckd isn't running with the new ones.
+    /// The versions change, and glassdeckd hasn't said which it has, as while it starts.
+    GlassdeckdUnknown,
+    /// The versions change, and glassdeckd has other ones.
     GlassdeckdFirst,
     Update(Change),
 }
@@ -45,7 +47,7 @@ impl Change {
     }
 }
 
-/// `glassdeckd` is the running glassdeckd's versions.
+/// `glassdeckd` is the running glassdeckd's versions, or `None` while it hasn't said them.
 pub fn offer(store: &Store, package: &Build, reported: &Reported, glassdeckd: Option<&Versions>) -> Result<Offer> {
     let running = match reported {
         Reported::Running(running) => Some(running),
@@ -77,8 +79,12 @@ fn decide(history: &History, package: &Build, running: Option<&Running>, saved: 
         return Offer::Replaced;
     }
     let versions_change = versions != Some(&package.versions);
-    if versions_change && glassdeckd != Some(&package.versions) {
-        return Offer::GlassdeckdFirst;
+    if versions_change {
+        match glassdeckd {
+            None => return Offer::GlassdeckdUnknown,
+            Some(theirs) if theirs != &package.versions => return Offer::GlassdeckdFirst,
+            Some(_) => {}
+        }
     }
     Offer::Update(Change {
         from: running.map(|running| running.build.id.clone()),
@@ -172,9 +178,9 @@ mod tests {
         assert_eq!(decided(&replaced, &up("c", OURS), Some(&OURS)), Offer::Replaced);
 
         let older = up("a", older_link());
-        assert_eq!(decided(&none, &older, None), Offer::GlassdeckdFirst);
+        assert_eq!(decided(&none, &older, None), Offer::GlassdeckdUnknown);
         assert_eq!(decided(&none, &older, Some(&older_link())), Offer::GlassdeckdFirst);
-        assert_eq!(decide(&none, &package, None, false, None), Offer::GlassdeckdFirst);
+        assert_eq!(decide(&none, &package, None, false, None), Offer::GlassdeckdUnknown);
         assert!(matches!(decided(&none, &up("a", OURS), None), Offer::Update(_)), "only a version change needs glassdeckd");
 
         let unfinished = none.try_build(&id("b"), None);

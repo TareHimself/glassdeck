@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { commands, events, type Event, type GlassdeckdError, type GlassdeckdUpdate, type KeyboardLink, type Status, type StreamEntry, type Theme } from "./bindings";
+import { commands, events, type Event, type GlassdeckOffer, type GlassdeckdError, type GlassdeckdUpdate, type KeyboardLink, type Status, type StreamEntry, type Theme } from "./bindings";
 
 export type Connection =
   | { state: "connecting" }
@@ -92,8 +92,26 @@ export function keyboardProblem(link: KeyboardLink): string | null {
   }
 }
 
+/** What a look at the keyboard says about its build: `checking` until the first look and glassdeckd's versions are in. */
+export type BuildLook = GlassdeckOffer["state"] | "checking" | "cant_tell";
+
+/** The label when the Link can't tell which of two builds is older, but a look at the keyboard may. */
+function mismatchLabel(look: BuildLook): string {
+  switch (look) {
+    case "checking":
+    case "glassdeckd_unknown":
+      return "Checking versions";
+    case "update":
+      return "Keyboard needs an update";
+    case "app_is_older":
+      return "Glassdeck needs an update";
+    default:
+      return "Builds don't match";
+  }
+}
+
 /** The sidebar's short name for the keyboard link. */
-export function keyboardLabel(link: KeyboardLink): string {
+export function keyboardLabel(link: KeyboardLink, look: BuildLook): string {
   switch (link.state) {
     case "connected":
       return "Keyboard connected";
@@ -106,7 +124,7 @@ export function keyboardLabel(link: KeyboardLink): string {
         case "glassdeck":
           return "Glassdeck needs an update";
         case "unknown":
-          return "Builds don't match";
+          return mismatchLabel(look);
       }
   }
 }

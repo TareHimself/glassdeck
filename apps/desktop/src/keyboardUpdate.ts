@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { commands, events, type GlassdeckBuild, type GlassdeckOffer, type KeyboardError, type UpdateChange, type UpdateProgress, type UpdateStage } from "./bindings";
+import { describeError, type Connection } from "./glassdeckd";
 import { describeKeyboardError, installedOf, keyboardTaken, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
 
 /** An update the user started, until it works. */
@@ -61,7 +62,7 @@ function unconfirmed(stage: UpdateStage, reason: string | null, onAnotherBuild: 
   };
 }
 
-function offered(offer: GlassdeckOffer | null): SoftwareView {
+function offered(offer: GlassdeckOffer | null, glassdeckd: Connection): SoftwareView {
   switch (offer?.state) {
     case undefined:
       return plain("The keyboard's computer isn't answering");
@@ -76,6 +77,8 @@ function offered(offer: GlassdeckOffer | null): SoftwareView {
       return plain("Starting…");
     case "app_is_older":
       return plain("Update the Glassdeck app to match the keyboard");
+    case "glassdeckd_unknown":
+      return glassdeckd.state === "lost" ? { ...plain(`Can't check for updates. ${describeError(glassdeckd.error)}`), problem: true } : plain("Checking versions…");
     case "glassdeckd_first":
       return plain("Update glassdeckd before the keyboard", { kind: "update_off" });
     case "update":
@@ -89,7 +92,7 @@ function offered(offer: GlassdeckOffer | null): SoftwareView {
   }
 }
 
-export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun): SoftwareView {
+export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun, glassdeckd: Connection): SoftwareView {
   switch (run.state) {
     case "running": {
       const { title, detail } = STAGES[run.stage];
@@ -105,9 +108,9 @@ export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun): Soft
       };
     case "unconfirmed":
       // Once it's confirmed after all, the keyboard's own state is what matters.
-      return offer === null || offer.state === "unfinished" ? unconfirmed(run.stage, run.reason, offer?.on_another_build ?? false) : offered(offer);
+      return offer === null || offer.state === "unfinished" ? unconfirmed(run.stage, run.reason, offer?.on_another_build ?? false) : offered(offer, glassdeckd);
     case "idle":
-      return offered(offer);
+      return offered(offer, glassdeckd);
   }
 }
 

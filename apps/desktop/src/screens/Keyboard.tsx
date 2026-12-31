@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
 import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Surface, Text } from "../ui";
 import { PageHeader } from "../components/PageHeader";
+import { useGlassdeckd } from "../glassdeckd";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, installGlassdeck, mine, nextRun, refreshKeyboard, restartKeyScanner, restoreFluxSoftware, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, sendAgain, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardBusy, useKeyboardUpdate } from "../keyboardUpdate";
@@ -271,7 +272,8 @@ function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
 /** Glassdeck on the keyboard, and updating it. */
 function Software({ keyboard }: { keyboard: GlassdeckKeyboard }) {
   const run = useKeyboardUpdate((s) => s.run);
-  const view = softwareView(keyboard.glassdeck?.offer ?? null, run);
+  const glassdeckd = useGlassdeckd((s) => s.connection);
+  const view = softwareView(keyboard.glassdeck?.offer ?? null, run, glassdeckd);
   const [confirming, setConfirming] = useState<UpdateChange | null>(null);
   const change = view.action?.kind === "update" ? view.action.change : null;
   const warnings = change ? updateWarnings(change) : [];
