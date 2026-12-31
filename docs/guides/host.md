@@ -30,7 +30,7 @@ Besides [`system`](ref:system), `host.luau` can use [`media`](ref:media) to cont
 
 The function passed to `bridge.on_usage` runs each time a `usage` message arrives. The widget adds both numbers to its history, keeps the last 60, and redraws. Most of the drawing is two calls to [`ui:graph`](ref:Ui:graph), one for each meter.
 
-A widget can send to your PC the same way. Declare a `HostEvent`, send it from the widget's `keyboard.luau` with `host.bridge.<name>(...)`, and receive it in `host.luau` with `bridge.on_<name>`. Key effects and backgrounds can't send anything to your PC, because they hear your key presses and those stay on the keyboard.
+A widget can send to your PC the same way. Declare a `HostEvent`, send it from the widget's `keyboard.luau` with `host.bridge.<name>(...)`, and receive it in `host.luau` with `bridge.on_<name>`. Key effects, backgrounds, controllers and layers can't send anything to your PC, because they hear your key presses and those stay on the keyboard.
 
 ## When the keyboard is unplugged
 

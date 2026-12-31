@@ -29,6 +29,7 @@ const CONFIG: &str = r#"
     action("label", "Label", { prevents_default = true }, function() option("text", field.text("")) end)
     action("next", "Next", { prevents_default = true })
 "#;
+const BRIDGE: &str = "export type mode = KeyboardState<string>";
 
 struct Keyboard {
     folder: PathBuf,
@@ -111,7 +112,7 @@ impl Keyboard {
     }
 
     fn install_script(&self, id: &str, details: &Value, script: &str) {
-        install(&self.folder, id, "layer", details, &[("config.luau", CONFIG), ("keyboard.luau", script), ("host.luau", ""), ("bridge.luau", "")]);
+        install(&self.folder, id, "layer", details, &[("config.luau", CONFIG), ("keyboard.luau", script), ("host.luau", ""), ("bridge.luau", BRIDGE)]);
     }
 
     fn apply(&mut self) {
@@ -168,6 +169,19 @@ impl Keyboard {
 
     fn printed(&self) -> Vec<String> {
         self.log().iter().filter_map(|line| line.split_once(" Print ")).map(|(_, text)| text.to_owned()).filter(|text| !text.starts_with("Started in")).collect()
+    }
+
+    /// The run the host is told this layer has
+    fn run_of(&self, layer: &str) -> u32 {
+        self.host.layers.now.runs[&LayerId(layer.into())]
+    }
+
+    /// `host.luau` sends that run's layer the state `mode`.
+    fn hear(&mut self, run: u32, mode: &str) {
+        let shape = &glassdeck_messages::parse(BRIDGE).unwrap().0[0].shape;
+        let payload = glassdeck_messages::encode(shape, &glassdeck_messages::Value::String(mode.into()));
+        self.host.handle(Input::LayerMessage { run, message: 0, payload });
+        self.settle();
     }
 
     /// Why Game is off, as the host is told
@@ -413,6 +427,65 @@ fn a_layer_whose_package_isnt_there_is_stopped_until_it_is() {
     assert_eq!((keyboard.stopped(), keyboard.on("N")), (None, "game label".into()));
 }
 
+const SHOWS_ITS_MODE: &str = r#"
+    bridge.on_mode(function(mode)
+        print("heard", mode)
+        sublayers.combat:set_active(mode == "combat")
+    end)
+"#;
+
+#[test]
+fn what_host_luau_sends_reaches_its_own_layers_script_and_no_other() {
+    let mut keyboard = Keyboard::new("own-messages", SHOWS_ITS_MODE);
+    let music = "layer.local.user.music";
+    keyboard.install_layer("local.user.music", &game(), "bridge.on_mode(function(mode) print('music heard', mode) end)");
+    keyboard.apply();
+    keyboard.hear(keyboard.run_of(GAME), "combat");
+    assert_eq!((keyboard.on("F9"), keyboard.printed()), ("media next".into(), vec!["heard\tcombat".to_owned()]));
+    keyboard.hear(keyboard.run_of(music), "flight");
+    assert_eq!((keyboard.on("F9"), keyboard.printed()), ("media next".into(), vec!["heard\tcombat".to_owned(), "music heard\tflight".into()]), "Game heard nothing of it");
+}
+
+#[test]
+fn after_off_and_on_a_layer_shows_nothing_host_luau_sent_before() {
+    let mut keyboard = Keyboard::new("sent-before", SHOWS_ITS_MODE);
+    let before = keyboard.run_of(GAME);
+    keyboard.hear(before, "combat");
+    assert_eq!(keyboard.on("F9"), "media next");
+    keyboard.turn(false);
+    keyboard.turn(true);
+    keyboard.hear(before, "combat");
+    assert_eq!((keyboard.on("F9"), keyboard.printed().len()), (String::new(), 1), "it was on its way when the layer went off");
+    assert_ne!(keyboard.run_of(GAME), before);
+}
+
+#[test]
+fn a_failing_host_luau_turns_its_layer_off_until_the_layer_is_changed() {
+    let mut keyboard = Keyboard::new("host-fails", r#"
+        script.on_unload(function() print("bye") end)
+        sublayers.binds:set_keys({ N = { id = "label" } })
+    "#);
+    let run = keyboard.run_of(GAME);
+    let error = "running host.luau: runtime error: [string \"host.luau\"]:4: no answer\nstack traceback:\n\t[C]: in ?";
+    keyboard.host.handle(Input::LayerFailed { run, error: error.into() });
+    keyboard.settle();
+    assert_eq!(keyboard.stopped().as_deref(), Some("host.luau:4: no answer"));
+    assert_eq!((keyboard.on("N"), keyboard.on("F8"), keyboard.printed()), (String::new(), String::new(), vec!["bye".to_owned()]));
+    assert!(!keyboard.log().iter().any(|line| line.contains("Error")), "the host has logged it");
+    let packages = keyboard.folder.join("packages");
+    keyboard.host.layers.reload(&packages, &*keyboard.host.outside);
+    keyboard.settle();
+    assert_eq!(keyboard.on("N"), "", "it isn't tried again");
+
+    keyboard.install_script("local.user.game", &game(), r#"sublayers.binds:set_keys({ N = { id = "next" } })"#);
+    keyboard.host.layers.reload(&packages, &*keyboard.host.outside);
+    keyboard.settle();
+    assert_eq!((keyboard.stopped(), keyboard.on("N")), (None, "game next".into()));
+    keyboard.host.handle(Input::LayerFailed { run, error: error.into() });
+    keyboard.settle();
+    assert_eq!(keyboard.stopped(), None, "that was the run before");
+}
+
 #[test]
 fn every_listed_move_is_allowed_and_no_other() {
     let state = |stage| match stage {
@@ -421,7 +494,7 @@ fn every_listed_move_is_allowed_and_no_other() {
         Stage::Running => {
             let keyboard = Keyboard::empty("moves");
             keyboard.install_script("local.user.game", &game(), "");
-            start(&LayerId(GAME.into()), Variant::Ansi, &keyboard.folder.join("packages"), &*keyboard.host.outside)
+            start(&LayerId(GAME.into()), 1, Variant::Ansi, &keyboard.folder.join("packages"), &*keyboard.host.outside)
         }
     };
     let stages = [Stage::Off, Stage::Running, Stage::Stopped];

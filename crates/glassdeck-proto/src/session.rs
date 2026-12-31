@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Frame, ScriptKind, Message, PutFile, RunsOn, ScriptTarget, StreamInfo};
+use crate::{Frame, LineText, ScriptKind, Message, PutFile, RunsOn, ScriptTarget, StreamInfo};
 
 /// Where a receiver is in a connection's sequence of streams.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,8 @@ pub enum Action<'a> {
         message: u16,
         payload: &'a [u8],
     },
+    /// Turn off the layer with that run, as its host half failed.
+    LayerFailed { run: u32, error: &'a LineText },
     /// Write a piece of a file; files arrive whether or not a stream is open.
     PutFile(&'a PutFile),
     /// Keep the host's time: its wall clock in Unix milliseconds and its offset from UTC.
@@ -115,6 +117,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::CanvasFrame(_)) => Err(SessionError::CanvasFrameToKeyboard),
         (_, Message::ScriptLog(_)) => Err(SessionError::ScriptLogToKeyboard),
         (_, Message::LayersRunning { .. }) => Err(SessionError::LayersRunningToKeyboard),
+        (_, Message::LayerFailed { run, error }) => Ok((state, Action::LayerFailed { run: *run, error })),
         (_, Message::SelectBackground { name, runs_on }) => Ok((state, Action::SelectBackground { name, runs_on: *runs_on })),
         (_, Message::SelectEffect { name }) => Ok((state, Action::SelectEffect(name.as_deref()))),
         (_, Message::SetWidgets { widgets }) => Ok((state, Action::SetWidgets(widgets))),
@@ -183,6 +186,7 @@ mod tests {
             Ok((next, Action::BackgroundData(_))) => Expect::Moves(next, "background data"),
             Ok((next, Action::EffectData(_))) => Expect::Moves(next, "effect data"),
             Ok((next, Action::SetKeyLayers(_))) => Expect::Moves(next, "key layers"),
+            Ok((next, Action::LayerFailed { .. })) => Expect::Moves(next, "layer failed"),
             Ok((next, Action::ScriptMessage { .. })) => Expect::Moves(next, "script message"),
             Ok((next, Action::HostTime { .. })) => Expect::Moves(next, "host time"),
             Ok((next, Action::HostLocale { .. })) => Expect::Moves(next, "host locale"),
@@ -209,7 +213,8 @@ mod tests {
         let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 1, payload: vec![2] };
         let log = Message::ScriptLog(crate::ScriptLog { from: String::new(), lines: Vec::new(), left_out: 0 });
         assert_eq!(step(SessionState::Idle, &log), Err(SessionError::ScriptLogToKeyboard));
-        assert_eq!(step(SessionState::Idle, &Message::LayersRunning { stopped: vec![] }), Err(SessionError::LayersRunningToKeyboard));
+        assert_eq!(step(SessionState::Idle, &Message::LayersRunning { running: vec![], stopped: vec![] }), Err(SessionError::LayersRunningToKeyboard));
+        let failed = Message::LayerFailed { run: 1, error: LineText::new("no".into()) };
         let time = Message::HostTime { unix_ms: 1, utc_offset_s: 3600 };
         let blocked = Message::Blocked { packages: vec![] };
         let table = [
@@ -217,6 +222,8 @@ mod tests {
             (Streaming(a), canvas_frame, Expect::Refused(SessionError::CanvasFrameToKeyboard)),
             (Idle, blocked.clone(), Expect::Moves(Idle, "blocked")),
             (Streaming(a), blocked, Expect::Moves(Streaming(a), "blocked")),
+            (Idle, failed.clone(), Expect::Moves(Idle, "layer failed")),
+            (Streaming(a), failed, Expect::Moves(Streaming(a), "layer failed")),
             (Idle, time.clone(), Expect::Moves(Idle, "host time")),
             (Streaming(a), time, Expect::Moves(Streaming(a), "host time")),
             (Idle, script.clone(), Expect::Moves(Idle, "script message")),

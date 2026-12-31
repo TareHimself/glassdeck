@@ -537,6 +537,7 @@ mod tests {
             definitions::CANVAS,
             definitions::SHADER_EFFECT,
             definitions::HOST,
+            definitions::HOST_LIVE,
             definitions::KEYBOARD_OPTIONS,
             definitions::OPTIONS_API,
             definitions::CURRENT,

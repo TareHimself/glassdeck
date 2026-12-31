@@ -1,7 +1,8 @@
 //! The layers' own scripts, on the widget thread: each runs while its layer is on. One that fails turns its
-//! layer off until the layer is changed or taken off.
+//! layer off until the layer is changed or taken off, and so does a host half that fails.
 
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -28,13 +29,36 @@ pub struct Layers {
     now: LayersNow,
     /// What the key caps were last told
     told: LayersNow,
+    runs: Runs,
+}
+
+/// Numbers the runs from a random one, so that a message from before the keyboard restarted fits none.
+struct Runs(u32);
+
+impl Default for Runs {
+    fn default() -> Self {
+        Self(RandomState::new().hash_one(()) as u32)
+    }
+}
+
+impl Runs {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_add(1);
+        self.0
+    }
+}
+
+struct Run {
+    /// What the host half goes by
+    number: u32,
+    script: LayerScript,
 }
 
 #[derive(Default)]
 enum State {
     #[default]
     Off,
-    Running(Box<LayerScript>),
+    Running(Box<Run>),
     Stopped(Stopped),
 }
 
@@ -42,6 +66,8 @@ enum State {
 enum Stopped {
     /// Its script, which has an error
     Failed(Box<LayerScript>),
+    /// Its `host.luau`. `version` is when the package it ran from was written
+    HostFailed { error: String, version: SystemTime },
     NotInstalled(String),
 }
 
@@ -49,7 +75,7 @@ impl Stopped {
     fn error(&self) -> &str {
         match self {
             Self::Failed(script) => script.error().unwrap_or("its script stopped"),
-            Self::NotInstalled(error) => error,
+            Self::HostFailed { error, .. } | Self::NotInstalled(error) => error,
         }
     }
 }
@@ -82,17 +108,24 @@ impl State {
         debug_assert!(MOVES.contains(&(from, to)), "a layer can't go from {from:?} to {to:?}");
     }
 
+    fn running(&mut self) -> Option<&mut Run> {
+        if let Self::Running(run) = self { Some(run) } else { None }
+    }
+
     fn script(&mut self) -> Option<&mut LayerScript> {
         match self {
-            Self::Running(script) | Self::Stopped(Stopped::Failed(script)) => Some(script),
-            Self::Off | Self::Stopped(Stopped::NotInstalled(_)) => None,
+            Self::Running(run) => Some(&mut run.script),
+            Self::Stopped(Stopped::Failed(script)) => Some(script),
+            Self::Off | Self::Stopped(Stopped::HostFailed { .. } | Stopped::NotInstalled(_)) => None,
         }
     }
 
     /// When the package it started or failed with was written.
     fn version(&self) -> Option<SystemTime> {
         match self {
-            Self::Running(script) | Self::Stopped(Stopped::Failed(script)) => Some(script.installed().modified),
+            Self::Running(run) => Some(run.script.installed().modified),
+            Self::Stopped(Stopped::Failed(script)) => Some(script.installed().modified),
+            Self::Stopped(Stopped::HostFailed { version, .. }) => Some(*version),
             Self::Off | Self::Stopped(Stopped::NotInstalled(_)) => None,
         }
     }
@@ -138,7 +171,8 @@ impl Layers {
         for (layer, _) in wanted.on.iter().filter(|(_, on)| **on) {
             let state = self.states.entry(layer.clone()).or_default();
             if matches!(state, State::Off) {
-                state.change(|_| start(layer, wanted.keyboard, packages, outside));
+                let number = self.runs.next();
+                state.change(|_| start(layer, number, wanted.keyboard, packages, outside));
             }
         }
     }
@@ -149,10 +183,34 @@ impl Layers {
             outside.script_log(&layer.0).error(error);
         }
         state.change(|state| {
-            if let State::Running(script) = state {
-                unload(layer, *script, outside);
+            if let State::Running(run) = state {
+                unload(layer, run.script, outside);
             }
             State::Off
+        });
+    }
+
+    /// A message from the host half of a run, which may have ended since.
+    pub fn message(&mut self, run: u32, message: u16, payload: &[u8]) {
+        if let Some(running) = self.states.values_mut().filter_map(State::running).find(|running| running.number == run) {
+            running.script.deliver_message(message, payload);
+        }
+    }
+
+    /// The host half of a run failed, so its layer goes off. The host has logged why.
+    pub fn host_failed(&mut self, run: u32, error: String, outside: &dyn Outside) {
+        let Some((layer, state)) = self
+            .states
+            .iter_mut()
+            .find(|(_, state)| matches!(state, State::Running(running) if running.number == run))
+        else { return };
+        state.change(|state| match state {
+            State::Running(running) => {
+                let version = running.script.installed().modified;
+                unload(layer, running.script, outside);
+                State::Stopped(Stopped::HostFailed { error, version })
+            }
+            other => other,
         });
     }
 
@@ -184,7 +242,7 @@ impl Layers {
     }
 
     fn running(&self) -> impl Iterator<Item = &LayerScript> {
-        self.states.values().filter_map(|state| if let State::Running(script) = state { Some(&**script) } else { None })
+        self.states.values().filter_map(|state| if let State::Running(run) = state { Some(&run.script) } else { None })
     }
 
     pub fn scripts(&mut self) -> impl Iterator<Item = &mut dyn PackageScript> {
@@ -207,12 +265,12 @@ impl Layers {
 
     fn stop_failed(&mut self, outside: &dyn Outside) {
         for state in self.states.values_mut() {
-            if let State::Running(script) = state
-                && script.error().is_some()
+            if let State::Running(run) = state
+                && run.script.error().is_some()
             {
-                send(script.take_sends(), outside);
+                send(run.script.take_sends(), outside);
                 state.change(|state| match state {
-                    State::Running(script) => State::Stopped(Stopped::Failed(script)),
+                    State::Running(run) => State::Stopped(Stopped::Failed(Box::new(run.script))),
                     other => other,
                 });
             }
@@ -226,6 +284,7 @@ impl Layers {
                 self.now.running.insert(layer.clone(), sub_layers);
             }
         }
+        self.now.runs = self.states.iter().filter_map(|(layer, state)| if let State::Running(run) = state { Some((layer.clone(), run.number)) } else { None }).collect();
         self.now.stopped = self.states.iter().filter_map(|(layer, state)| if let State::Stopped(why) = state { Some((layer.clone(), Located::in_error(why.error()).to_string())) } else { None }).collect();
         if self.now != self.told {
             self.told = self.now.clone();
@@ -235,7 +294,7 @@ impl Layers {
 }
 
 fn running(states: &mut BTreeMap<LayerId, State>) -> impl Iterator<Item = (&LayerId, &mut LayerScript)> {
-    states.iter_mut().filter_map(|(layer, state)| if let State::Running(script) = state { Some((layer, &mut **script)) } else { None })
+    states.iter_mut().filter_map(|(layer, state)| Some((layer, &mut state.running()?.script)))
 }
 
 fn unload(layer: &LayerId, script: LayerScript, outside: &dyn Outside) {
@@ -247,7 +306,7 @@ fn unload(layer: &LayerId, script: LayerScript, outside: &dyn Outside) {
 }
 
 /// Running, or Stopped if it can't start.
-fn start(layer: &LayerId, keyboard: Variant, packages: &Path, outside: &dyn Outside) -> State {
+fn start(layer: &LayerId, number: u32, keyboard: Variant, packages: &Path, outside: &dyn Outside) -> State {
     let installed = match installed::open(&layer.0, PackageType::Layer, packages) {
         Ok(installed) => installed,
         Err(e) => {
@@ -261,7 +320,7 @@ fn start(layer: &LayerId, keyboard: Variant, packages: &Path, outside: &dyn Outs
         Some(error) => LayerScript::blocked(installed, &error),
         None => LayerScript::start(installed, keyboard, Some(outside.script_log(&layer.0).printer())),
     };
-    if script.error().is_some() { State::Stopped(Stopped::Failed(Box::new(script))) } else { State::Running(Box::new(script)) }
+    if script.error().is_some() { State::Stopped(Stopped::Failed(Box::new(script))) } else { State::Running(Box::new(Run { number, script })) }
 }
 
 #[cfg(test)]

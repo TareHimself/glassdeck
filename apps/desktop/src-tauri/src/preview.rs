@@ -443,6 +443,7 @@ pub(crate) fn show(
         options: package.options_script()?,
         host: package.host_script()?,
         resources: Some(PackageResources::of(&package)),
+        live: true,
         message_limit: None,
         print: Some(cx.printer(LogSource::Host)),
         messages: package.bridge_script()?,

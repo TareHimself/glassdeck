@@ -22,7 +22,7 @@ use glassdeck_capture::link::{IncompatibleReceiver, Link, Throttled, connect_tcp
 use glassdeck_luau::messages::Sent;
 use glassdeck_platform::preferences::{Locale, Temperature};
 use glassdeck_proto::connection::Connection;
-use glassdeck_proto::{BlockedPackage, CanvasFrame, FileTarget, ScriptKind, Message, Mode, PutFile, RunsOn, ScriptLog, ScriptTarget, StoppedLayer, StreamInfo, VERSION, WidgetSlot};
+use glassdeck_proto::{BlockedPackage, CanvasFrame, FileTarget, LineText, ScriptKind, Message, Mode, PutFile, RunsOn, RunningLayer, ScriptLog, ScriptTarget, StoppedLayer, StreamInfo, VERSION, WidgetSlot};
 
 pub use feed::LinkFeed;
 
@@ -138,8 +138,8 @@ pub enum Heard {
     ScriptLog(ScriptLog),
     /// A frame of the canvas the host draws, from its script on the keyboard
     CanvasFrame(CanvasFrame),
-    /// The layers whose script failed, on connect and when that changes
-    Layers(Vec<StoppedLayer>),
+    /// The layers whose scripts run, and those whose script failed, on connect and when that changes
+    Layers { running: Vec<RunningLayer>, stopped: Vec<StoppedLayer> },
 }
 
 /// Each key's latest value, kept after it's sent so a reconnect brings the keyboard up to date. A new
@@ -547,6 +547,21 @@ impl Uplink {
         queues.forget_script(ScriptTarget::Widget(instance));
     }
 
+    /// For a layer that went off, so what its host half sent isn't sent any more.
+    pub fn forget_layer(&self, run: u32) {
+        self.lock().forget_script(ScriptTarget::Layer(run));
+    }
+
+    /// The host half of a layer's run failed. With no keyboard connected, the run is over anyway.
+    pub fn layer_failed(&self, run: u32, error: LineText) {
+        let mut queues = self.lock();
+        queues.forget_script(ScriptTarget::Layer(run));
+        if queues.connected() {
+            queues.control.push_back(Message::LayerFailed { run, error });
+            self.changed.notify_all();
+        }
+    }
+
     /// The keyboard forgets its background's data and states each time one is selected, even the same one.
     pub fn resend_background(&self) {
         let mut queues = self.lock();
@@ -602,6 +617,17 @@ impl Uplink {
         queues.stream.push_back(message);
         self.changed.notify_all();
         Ok(())
+    }
+
+    /// Takes everything that waits to be sent, except files.
+    #[cfg(test)]
+    pub fn take_waiting(&self) -> Vec<Message> {
+        let mut queues = self.lock();
+        std::iter::from_fn(|| queues.take_next()).filter_map(|outgoing| match outgoing {
+            Outgoing::Control(message) | Outgoing::Stream(message) => Some(message),
+            Outgoing::ScriptMessage { to, sent } => Some(Message::ScriptMessage { to, kind: sent.kind, message: sent.message, payload: sent.payload }),
+            Outgoing::WidgetData { .. } | Outgoing::WidgetResource { .. } | Outgoing::SelectedData(..) | Outgoing::Put(_) => None,
+        }).collect()
     }
 
     #[cfg(test)]
@@ -666,9 +692,9 @@ impl Uplink {
         if let Message::CanvasFrame(frame) = message {
             return (self.on_heard)(Heard::CanvasFrame(frame));
         }
-        if let Message::LayersRunning { stopped } = message {
+        if let Message::LayersRunning { running, stopped } = message {
             self.lock().stopped_layers.clone_from(&stopped);
-            return (self.on_heard)(Heard::Layers(stopped));
+            return (self.on_heard)(Heard::Layers { running, stopped });
         }
         if let Message::ScriptMessage { to, kind, message, payload } = message {
             return match kind {
@@ -1223,8 +1249,9 @@ mod tests {
         let uplink = Uplink::new(move |said| heard.send(said).unwrap());
         reconnect(&uplink);
         let stopped = vec![StoppedLayer { layer: "layer.a.b.c".into(), error: glassdeck_proto::LineText::new("no".into()) }];
-        uplink.answered(Message::LayersRunning { stopped: stopped.clone() });
-        assert_eq!((uplink.stopped_layers(), hear.try_iter().last()), (stopped.clone(), Some(Heard::Layers(stopped))));
+        let running = vec![RunningLayer { layer: "layer.a.b.d".into(), run: 4 }];
+        uplink.answered(Message::LayersRunning { running: running.clone(), stopped: stopped.clone() });
+        assert_eq!((uplink.stopped_layers(), hear.try_iter().last()), (stopped.clone(), Some(Heard::Layers { running, stopped })));
         uplink.apply(DropQueued);
         assert_eq!(uplink.stopped_layers(), []);
     }

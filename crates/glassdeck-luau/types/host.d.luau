@@ -37,16 +37,6 @@ declare keyboard: {
 -- Whether anything in a section of `changed` is `true`, as in `if any(changed.colours) then ... end`.
 declare function any<T>(section: T): boolean
 
--- Sends pictures to `keyboard.luau`, which draws them with `live.resource(name)`. Each name shows the newest
--- picture sent with it.
-declare live: {
-    -- Sends a PNG of at most 1 MB under `name`. `image.fit` and `image.fill` make one.
-    put: (name: string, png: string) -> (),
-    -- Takes the one called `name` off the keyboard, so `live.resource(name)` draws nothing until the next
-    -- `put`.
-    clear: (name: string) -> (),
-}
-
 -- Shrinks pictures for `live.put`. `w` and `h` go up to 2048, and the picture you pass can be up to 4096
 -- pixels on each side.
 declare image: {
