@@ -873,6 +873,8 @@ export type LibraryCopy = { state: "found"; content_hash: string } |
 { state: "missing" };
 
 export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "invalid_id"; reason: string } | { kind: "invalid_size"; reason: string } | { kind: "already_exists"; id: string } | { kind: "not_found"; id: string } | 
+/**  A layer that a setup uses */
+{ kind: "layer_missing"; id: string } | 
 /**  A background's video file that can't be read; the log says why */
 { kind: "bad_video" } | 
 /**  A crop or loop that doesn't fit the video */

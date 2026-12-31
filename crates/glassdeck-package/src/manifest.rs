@@ -255,7 +255,7 @@ impl QualifiedId {
         let (package_type, id) = text.split_once('.').unwrap_or((text, ""));
         let package_type = PackageType::parse(package_type).with_context(|| {
             let types = PackageType::ALL.map(PackageType::as_str).join(", ");
-            format!("{text:?} does not start with what it is and a dot. That is one of {types}")
+            format!("{text:?} must start with a package type ({types}), for example widget.local.user.clock")
         })?;
         Ok(Self::new(package_type, &PackageId::parse(id)?))
     }

@@ -27,6 +27,15 @@ test("while glassdeckd starts, the Overview waits for it instead of saying it is
   await expect(main.getByRole("status")).toHaveCount(0);
 });
 
+test("applying a setup whose layer is gone says which one, and where to remove it", async ({ page }) => {
+  await failing(page, { apply_theme: { kind: "library", error: { kind: "layer_missing", id: "new-layer" } } });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible();
+  await page.evaluate(() => window.glassdeckMock!.setThemeProblem("new-layer is gone"));
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The layer new-layer isn't in your library. Remove it in Key layers, then apply again." })).toBeVisible();
+});
+
 test("a library that can't be listed says so once, and nothing reads as missing", async ({ page }) => {
   const denied = { kind: "io" };
   await failing(page, { list_backgrounds: denied, list_widgets: denied, list_effects: denied });

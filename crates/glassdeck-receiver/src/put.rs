@@ -403,7 +403,7 @@ mod tests {
         Refuse(FileTarget::Package(name.into()), reason.into())
     }
 
-    const BAD_NAME: &str = "\"../widget.a.b.c.board\" is not <qualified id>.board: \"../widget.a.b.c\" does not start with what it is and a dot. That is one of background, widget, effect, key_set, controller, layer";
+    const BAD_NAME: &str = "\"../widget.a.b.c.board\" is not <qualified id>.board: \"../widget.a.b.c\" must start with a package type (background, widget, effect, key_set, controller, layer), for example widget.local.user.clock";
 
     #[test]
     fn walks_the_whole_transition_table() {
