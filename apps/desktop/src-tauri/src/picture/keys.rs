@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc, Placed};
+use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc, Placed, SentLayer};
 use glassdeck_key_layers::{Options, Shown, Slot, active, keyboard_label, view};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel};
@@ -126,7 +126,8 @@ pub fn check_layers(layers: &Layers, scratch: &Path) -> Result<(CheckedDoc, BTre
         key_sets.insert(id.clone(), declare(&installed.package).map_err(|e| package.unbuildable(&e))?);
         sets.insert(id.clone(), installed);
     }
-    let doc = KeyLayersDoc { layers: layers.files.clone(), stacks: layers.stacks.clone(), key_sets, controller: None };
+    let sent = layers.packages.iter().map(|(id, layer)| (id.clone(), SentLayer { title: layer.package.title.clone(), details: layer.details.clone() }));
+    let doc = KeyLayersDoc { layers: sent.collect(), stacks: layers.stacks.clone(), key_sets, controller: None };
     let checked = doc.check().map_err(|e| anyhow!("{e}\nRun `check` on the layer to find every mistake"))?;
     Ok((checked, sets))
 }

@@ -36,7 +36,7 @@ pub enum Ran {
     KeySet(KeySheet),
 }
 
-/// Runs it in real time. Only a controller can't run this way.
+/// Runs it in real time. A controller and a layer can't run this way.
 pub fn run_package(package: &Package, asked: &Asked, studio: &mut Studio) -> Result<Ran> {
     let Asked { width, height, options, keys, run_for } = *asked;
     let given = keys.unwrap_or_default();
@@ -70,6 +70,7 @@ pub fn run_package(package: &Package, asked: &Asked, studio: &mut Studio) -> Res
             Ran::KeySet(played(sheet, &presses, run_for)?)
         }
         Kind::Controller(_) => bail!("{} is a controller. `test_controller` runs one and says which key layers it turns on", package.id),
+        Kind::Layer(_) => bail!("{} is a layer. `keyboard_picture` shows it with its key sets", package.id),
     })
 }
 

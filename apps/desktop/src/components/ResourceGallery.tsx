@@ -6,7 +6,7 @@ import { importsOf, useImportCount } from "../imports";
 import { describeLibraryError, type Answer } from "../library";
 import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
-import { Button, classes, Input, PlainButton, plainClass, Segments } from "../ui";
+import { Button, classes, Input, PlainButton, plainClass, Segments, Toast, useUndoToast } from "../ui";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 import { matchesQuery } from "../search";
@@ -30,14 +30,12 @@ const withoutExtension = (path: string) => path.replace(/\.[^./]+$/, "");
 const IMAGE = /\.(svg|png|jpe?g|gif|webp)$/i;
 const GIF = /\.gif$/i;
 const FONT = /\.(ttf|otf)$/i;
-const TOAST_MS = 6000;
 /** How far the pointer goes before a press on a tile becomes a drag */
 const DRAG_START_PX = 5;
 /** The dragged tile trails the pointer, so the folder under it still shows "Move here" */
 const GHOST_OFFSET_PX = 14;
 
 export type Thumb = { url: string; w: number; h: number };
-type Toast = { text: string; undo: () => Promise<void> };
 
 const baseName = (path: string) => path.split("/").pop() ?? path;
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -188,7 +186,7 @@ export function ResourceGallery({
   const modeRef = useRef<GalleryMode>(BROWSING);
   /** A drag ends in a click on the tile it started on, which mustn't open or pick it */
   const justDragged = useRef(false);
-  const [toast, setToast] = useState<Toast | null>(null);
+  const [toast, setToast] = useUndoToast();
   const [problem, setProblem] = useState<string | null>(null);
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -206,12 +204,6 @@ export function ResourceGallery({
   useEffect(() => {
     void commands.listResources(id).then((result) => (result.status === "ok" ? setList(result.data) : setProblem(describeLibraryError(result.error))));
   }, [id, imports]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
 
   const all = useMemo(() => list?.files ?? [], [list]);
   const thumbs = useThumbs(id, all);
@@ -569,21 +561,7 @@ export function ResourceGallery({
           </div>
         )}
 
-        {toast && (
-          <div role="status" className={styles.toast}>
-            <span>{toast.text}</span>
-            <PlainButton
-              className={styles.undo}
-              onClick={() => {
-                const undo = toast.undo;
-                setToast(null);
-                void undo();
-              }}
-            >
-              Undo
-            </PlainButton>
-          </div>
-        )}
+        <Toast toast={toast} onClose={() => setToast(null)} bottom={14} />
       </div>
 
       {problem && (

@@ -1,7 +1,7 @@
 //! What an AI sees.
 
 use base64::Engine;
-use glassdeck_api::{AppliedLayer, AppliedPackage, AppliedTheme, LayerId};
+use glassdeck_api::{AppliedPackage, AppliedTheme};
 use glassdeck_layout::key_id::KeyId;
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::{Layout, Variant};
@@ -321,6 +321,7 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
     let room = Room::new("picture-refused");
     let filled = changed_sample(&room.library(), "widgets/clock", &FILLED);
     let media = add_sample(&room.library(), "key-sets/media");
+    add_layer(&room.library(), "music", &empty_layer("Music"));
     let effect = add_sample(&room.library(), "effects/sparkle");
     with_ai(&room, async |ai| {
         let made = ai.call("make", json!({ "folder": room.project(), "kind": "controller", "title": "Games" })).await.unwrap();
@@ -343,7 +344,7 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
             (json!({ "target": filled, "seconds": 10.5 }), "0 to 10 seconds"),
             (json!({ "target": filled, "seconds": -1 }), "0 to 10 seconds"),
             (json!({ "target": "widget.local.user.nope" }), "the library has no"),
-            (json!({ "target": "music" }), "only a package can run"),
+            (json!({ "target": "layer.local.user.music" }), "`keyboard_picture` shows it with its key sets"),
         ] {
             let refused = picture(ai, asked.clone()).await.map(|_| ()).unwrap_err();
             assert!(refused.contains(allowed), "{asked} says {refused}");
@@ -428,7 +429,7 @@ impl Seen {
 
 /// A layer called `name` with the media set's play action on `key`.
 pub(super) fn play_on(key: &str, name: &str) -> Value {
-    json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { key: { "set": MEDIA, "id": "play", "type": "action" } } })
+    layer(name, &json!({ MEDIA: {} }), &json!({ key: { "set": MEDIA, "id": "play", "type": "action" } }))
 }
 
 /// The media keys, with a play key that is red, and green while held.
@@ -449,20 +450,17 @@ fn applied_room(name: &str, native: PathBuf) -> Room {
         "format": 1,
         "background": { "package": photo },
         "widgets": [{ "package": filled, "x": 0, "y": 0, "w": 160, "h": 80 }],
-        "stacks": { "base": [{ "layer": "music" }] }
+        "stacks": { "base": [{ "layer": "layer.local.user.music" }] }
     }));
     room
 }
 
 pub(super) fn apply(room: &Room, theme: Value) {
-    let (mut packages, mut layers) = (Vec::new(), Vec::new());
+    let mut packages = Vec::new();
     for entry in fs::read_dir(room.library()).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.join("manifest.json").is_file()) {
         packages.push(AppliedPackage { package: crate::check::project::name_of(&entry), content_hash: content_hash(&entry).unwrap(), on_keyboard: None });
     }
-    for item in crate::key_layers::list_layers(&room.library()).unwrap().layers {
-        layers.push(AppliedLayer { layer: LayerId(item.id), content_hash: item.content_hash });
-    }
-    *room.app.applied.lock().unwrap() = Some(AppliedSetup { theme: serde_json::from_value(theme).unwrap(), copies: AppliedTheme { packages, layers }, problem: None });
+    *room.app.applied.lock().unwrap() = Some(AppliedSetup { theme: serde_json::from_value(theme).unwrap(), copies: AppliedTheme { packages }, problem: None });
 }
 
 #[test]
@@ -478,7 +476,7 @@ fn an_ai_is_told_when_the_library_changed_since_the_user_applied_it() {
         let seen = key_area(ai, json!({})).await.unwrap();
         assert_eq!(seen.about["notes"], json!([
             "widget.local.user.clock can't be 160 x 80: it can be from 200 x 100 to 640 x 256. Glassdeck can't apply it at that size",
-            "music changed since it was applied, so the keyboard still shows it as it was",
+            "layer.local.user.music changed since it was applied, so the keyboard still shows it as it was",
             "widget.local.user.clock changed since it was applied, so the keyboard still shows it as it was",
         ]));
         let named = key_area(ai, json!({ "widgets": [], "layers": [] })).await.unwrap();
@@ -510,8 +508,8 @@ fn an_ai_sees_the_effect_over_the_background_and_widgets_and_keys_over_both() {
         let ring = key_area(ai, ask(true, json!([]), json!([]))).await.unwrap();
         assert!(differing(&plain.key("G"), &ring.key("G")) > 200, "no effect over the background");
         assert_eq!(differing(&plain.key("Escape"), &ring.key("Escape")), 0);
-        let under = key_area(ai, ask(false, json!([widget]), json!(["on-widget"]))).await.unwrap();
-        let over = key_area(ai, ask(true, json!([widget]), json!(["on-widget"]))).await.unwrap();
+        let under = key_area(ai, ask(false, json!([widget]), json!(["layer.local.user.on-widget"]))).await.unwrap();
+        let over = key_area(ai, ask(true, json!([widget]), json!(["layer.local.user.on-widget"]))).await.unwrap();
         let [red, green, blue] = over.at(x + 4, y + 90);
         assert!(red < 40 && green < 40 && blue > 150, "the widget isn't there, darkened by the key over it: {:?}", (red, green, blue));
         assert!(near(over.on_key("H"), RED), "the key is under the widget: {:?}", over.on_key("H"));
@@ -528,14 +526,14 @@ fn an_ai_starts_from_what_the_user_applied_and_replaces_only_what_it_names() {
     add_sample(&room.library(), "effects/ripple");
     add_layer(&room.library(), "more", &play_on("J", "More"));
     let mut cover = play_on("F7", "Cover");
-    cover["slots"]["F7"]["id"] = json!("mute");
+    cover["details"]["sub_layers"][0]["slots"]["F7"]["id"] = json!("mute");
     add_layer(&room.library(), "cover", &cover);
     apply(&room, json!({
         "format": 1,
         "background": { "package": "background.local.user.photo" },
         "effect": { "package": "effect.core.glassdeck.ring" },
         "widgets": [{ "package": "widget.local.user.clock", "x": 0, "y": 0, "w": 160, "h": 80, "options": { "fill": "#0000ff" } }],
-        "stacks": { "base": [{ "layer": "cover" }, { "layer": "music", "priority": "high" }], "fn": [{ "layer": "more" }] }
+        "stacks": { "base": [{ "layer": "layer.local.user.cover" }, { "layer": "layer.local.user.music", "priority": "high" }], "fn": [{ "layer": "layer.local.user.more" }] }
     }));
     with_ai(&room, async |ai| {
         let mut check = async |asked: Value, background: [u8; 3], widget: [u8; 3], f7: bool, fn_j: bool| {
@@ -558,14 +556,14 @@ fn an_ai_starts_from_what_the_user_applied_and_replaces_only_what_it_names() {
         check(json!({ "background": { "package": "background.local.user.other" } }), OTHER_PHOTO, BLUE, true, true).await;
         check(json!({ "widgets": [] }), PHOTO, PHOTO, true, true).await;
         check(json!({ "layers": [] }), PHOTO, BLUE, false, true).await;
-        check(json!({ "layers": ["cover", "music"] }), PHOTO, BLUE, false, true).await;
+        check(json!({ "layers": ["layer.local.user.cover", "layer.local.user.music"] }), PHOTO, BLUE, false, true).await;
         check(json!({ "fn_layers": [] }), PHOTO, BLUE, true, false).await;
         for (asked, told) in [
             (json!({ "background": { "package": "widget.local.user.clock" } }), "isn't the id of a background"),
             (json!({ "background": { "package": "background.local.user.nope" } }), "the library has no"),
             (json!({ "widgets": [{ "package": "widget.local.user.clock", "x": 1800, "y": 0, "w": 320, "h": 160 }] }), "1920 x 1080"),
             (json!({ "widgets": [{ "package": "widget.local.user.clock", "x": 0, "y": 0, "w": 32, "h": 16 }] }), "from 160 x 80"),
-            (json!({ "layers": ["nope"] }), "the library has no layer nope"),
+            (json!({ "layers": ["layer.local.user.nope"] }), "the library has no layer.local.user.nope"),
         ] {
             let refused = key_area(ai, asked).await.map(|_| ()).unwrap_err();
             assert!(refused.contains(told), "{refused}");
@@ -606,7 +604,7 @@ fn an_ai_sees_other_keys_while_fn_or_shift_is_held() {
     add_layer(&room.library(), "music", &play_on("F7", "Music"));
     add_layer(&room.library(), "more", &play_on("J", "More"));
     with_ai(&room, async |ai| {
-        let mut held = async |keys: Value| key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "fn_layers": ["more"], "keys": keys })).await.unwrap();
+        let mut held = async |keys: Value| key_area(ai, json!({ "start_from": "empty", "layers": ["layer.local.user.music"], "fn_layers": ["layer.local.user.more"], "keys": keys })).await.unwrap();
         let plain = held(json!([])).await;
         assert!(near(plain.on_key("F7"), RED) && !near(plain.on_key("J"), RED));
         let with_fn = held(json!([{ "key": "LeftFn" }])).await;
@@ -626,8 +624,45 @@ fn an_ai_sees_other_keys_while_fn_or_shift_is_held() {
         let let_go = held(json!([{ "key": "LeftFn", "up_at": 0.1 }, { "key": "F7", "down_at": 0.15 }])).await;
         assert!(near(let_go.on_key("F7"), GREEN) && !near(let_go.on_key("J"), RED));
         let held_across_fn = json!([{ "key": "F7", "up_at": 0.1 }, { "key": "LeftFn", "down_at": 0.05, "up_at": 0.15 }]);
-        let started_again = key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "keys": held_across_fn })).await.unwrap();
+        let started_again = key_area(ai, json!({ "start_from": "empty", "layers": ["layer.local.user.music"], "keys": held_across_fn })).await.unwrap();
         assert!(near(started_again.on_key("F7"), RED), "the keyboard starts the set again, and it knows of no key: {:?}", started_again.on_key("F7"));
+    });
+}
+
+/// A layer with three sub-layers of which the top one is off.
+fn stacked() -> Value {
+    let on = |id: &str| json!({ "set": MEDIA, "id": id, "type": "action" });
+    let sub_layers = json!([
+        { "name": "off", "type": "fixed", "on_by_default": false, "slots": { "F7": on("mute"), "F10": on("play") } },
+        { "name": "higher", "type": "fixed", "on_by_default": true, "slots": { "F7": on("play") } },
+        { "name": "lower", "type": "fixed", "on_by_default": true, "slots": { "F7": on("mute"), "F8": on("play") } }
+    ]);
+    layer_with("Stacked", &json!({ MEDIA: { "options": {} } }), &sub_layers)
+}
+
+#[test]
+fn the_higher_of_two_sub_layers_that_are_on_has_the_key_and_one_that_is_off_shows_nothing() {
+    let room = Room::new("area-sub-layers");
+    add_pressable(&room.library());
+    add_layer(&room.library(), "stacked", &stacked());
+    with_ai(&room, async |ai| {
+        let seen = key_area(ai, json!({ "start_from": "empty", "layers": ["layer.local.user.stacked"] })).await.unwrap();
+        assert!(near(seen.on_key("F7"), RED), "higher has play on F7, over mute from lower and from the one that is off");
+        assert!(near(seen.on_key("F8"), RED), "higher has nothing on F8, so lower shows");
+        assert!(!near(seen.on_key("F10"), RED), "nothing shows from the one that is off");
+    });
+}
+
+#[test]
+fn a_key_that_no_sub_layer_has_shows_the_layer_below() {
+    let room = Room::new("area-layer-below");
+    add_pressable(&room.library());
+    add_layer(&room.library(), "stacked", &stacked());
+    add_layer(&room.library(), "below", &play_on("F9", "Below"));
+    with_ai(&room, async |ai| {
+        let mut on_f9 = async |layers: Value| key_area(ai, json!({ "start_from": "empty", "layers": layers })).await.unwrap().on_key("F9");
+        assert!(!near(on_f9(json!(["layer.local.user.stacked"])).await, RED));
+        assert!(near(on_f9(json!(["layer.local.user.stacked", "layer.local.user.below"])).await, RED));
     });
 }
 
@@ -646,9 +681,9 @@ fn an_action_knows_the_id_and_label_of_the_key_it_is_on() {
     let room = Room::new("area-key-names");
     changed_sample(&room.library(), "key-sets/media", &[("config.luau", NAMING.0), ("keyboard.luau", NAMING.1)]);
     let action = |id: &str| json!({ "set": MEDIA, "id": id, "type": "action" });
-    add_layer(&room.library(), "names", &json!({ "format": 1, "name": "Names", "sets": { MEDIA: {} }, "slots": { "F7": action("instead"), "F8": action("too") } }));
+    add_layer(&room.library(), "names", &layer("Names", &json!({ MEDIA: {} }), &json!({ "F7": action("instead"), "F8": action("too") })));
     with_ai(&room, async |ai| {
-        let mut held = async |keys: Value| key_area(ai, json!({ "start_from": "empty", "layers": ["names"], "fn_layers": ["names"], "keys": keys })).await.unwrap();
+        let mut held = async |keys: Value| key_area(ai, json!({ "start_from": "empty", "layers": ["layer.local.user.names"], "fn_layers": ["layer.local.user.names"], "keys": keys })).await.unwrap();
         let keymap = Keymap::default_for(Variant::Ansi);
         let label = |layer: usize, id: &str| keymap.label(layer, KeyId::parse(id).unwrap().position(Variant::Ansi).unwrap());
         assert_ne!(label(0, "F7"), label(1, "F7"), "F7 is called something else with Fn");
@@ -693,7 +728,7 @@ fn an_ai_reads_the_error_of_a_key_set_that_fn_hides_at_once() {
         changed_sample(&room.library(), "key-sets/media", &[("keyboard.luau", script)]);
         add_layer(&room.library(), "music", &play_on("F7", "Music"));
         with_ai(&room, async |ai| {
-            let seen = key_area(ai, json!({ "start_from": "empty", "layers": ["music"], "keys": [{ "key": "F7" }, { "key": "LeftFn" }] })).await.unwrap();
+            let seen = key_area(ai, json!({ "start_from": "empty", "layers": ["layer.local.user.music"], "keys": [{ "key": "F7" }, { "key": "LeftFn" }] })).await.unwrap();
             assert!(seen.logged(MEDIA, "error", "no more"), "{script}: {:#}", seen.about);
         });
     }
@@ -707,15 +742,15 @@ fn an_ai_sees_a_controlled_layer_only_when_it_turns_it_on() {
     apply(&room, json!({
         "format": 1,
         "background": { "package": "background.local.user.photo" },
-        "stacks": { "base": [{ "layer": "game", "controlled": true }, { "layer": "music" }] }
+        "stacks": { "base": [{ "layer": "layer.local.user.game", "controlled": true }, { "layer": "layer.local.user.music" }] }
     }));
     with_ai(&room, async |ai| {
         let off = key_area(ai, json!({})).await.unwrap();
         assert!(!near(off.on_key("F3"), RED) && near(off.on_key("F7"), RED));
-        let on = key_area(ai, json!({ "controlled_on": ["game"] })).await.unwrap();
+        let on = key_area(ai, json!({ "controlled_on": ["layer.local.user.game"] })).await.unwrap();
         assert!(near(on.on_key("F3"), RED) && near(on.on_key("F7"), RED));
-        let refused = key_area(ai, json!({ "controlled_on": ["music"] })).await.map(|_| ()).unwrap_err();
-        assert!(refused.contains("they are game"), "{refused}");
+        let refused = key_area(ai, json!({ "controlled_on": ["layer.local.user.music"] })).await.map(|_| ()).unwrap_err();
+        assert!(refused.contains("they are layer.local.user.game"), "{refused}");
     });
 }
 

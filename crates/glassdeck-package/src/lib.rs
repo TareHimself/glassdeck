@@ -346,6 +346,7 @@ impl Deck {
             Kind::Widget(size) => (Kind::Widget(*size), None),
             Kind::KeySet(details) => (Kind::KeySet(details.clone()), None),
             Kind::Controller(details) => (Kind::Controller(*details), None),
+            Kind::Layer(details) => (Kind::Layer(details.clone()), None),
             Kind::Effect(details @ EffectDetails { program: EffectProgram::Shader, .. }) => {
                 let code = compiler.compile_effect(&EffectSource { shader: source(EFFECT_SOURCE)?, scripted })?;
                 (Kind::Effect(*details), Some(BoardCode::Effect(code)))

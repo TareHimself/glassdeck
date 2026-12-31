@@ -40,10 +40,10 @@ test("the Overview says why a layer cannot be opened and offers Apply", async ({
   await page.goto("/");
   const apply = page.getByRole("button", { name: /keyboard up to date|apply to keyboard/i });
   await expect(apply).toHaveText("Keyboard up to date");
-  await page.evaluate(() => window.glassdeckMock?.breakLayer("music"));
+  await page.evaluate(() => window.glassdeckMock?.breakLayer("layer.local.user.music"));
   await page.getByRole("link", { name: "Widgets", exact: true }).click();
   await page.getByRole("link", { name: "Overview" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: 'music can\'t be opened. It has a mistake: on line 5: write "id" instead of "key"' })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: 'layer.local.user.music can\'t be opened. It has a mistake: on line 5: write "id" instead of "key"' })).toBeVisible();
   await expect(apply).toHaveText("Apply to keyboard");
   await expect(apply).toBeEnabled();
   await page.getByRole("link", { name: "Key layers" }).click();

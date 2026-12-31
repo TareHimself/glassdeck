@@ -6,14 +6,15 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use glassdeck_luau_check::LuauChecker;
-use glassdeck_mcp::{Checked, Place, Problem};
+use glassdeck_mcp::{Checked, Place, Problem, Severity};
 use glassdeck_package::{CANVAS_SOURCE, Content, DeckManifest, EFFECT_SOURCE, EffectProgram, Kind, MANIFEST, Manifest, QualifiedId, SourceCanvas, check_api, pack_folder};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{self, CheckedScripts};
 
 use super::Folders;
 use super::problem::{details_problem, failure_problems, manifest_problem, type_problems, unread_manifest};
-use super::project::FoundPackage;
+use super::layers::{layer_problems, set_keys};
+use super::project::{FoundPackage, Project};
 use crate::key_layers::{declared, in_own_folder};
 
 /// Which checker a package's code needs.
@@ -27,7 +28,7 @@ enum Code {
 }
 
 impl Code {
-    /// None for a picture or video.
+    /// None for a picture, a video or a layer.
     fn of(manifest: &Manifest<SourceCanvas>) -> Option<Self> {
         match &manifest.kind {
             Kind::Widget(_) => Some(Self::Widget),
@@ -38,7 +39,7 @@ impl Code {
             Kind::KeySet(_) => Some(Self::KeySet),
             Kind::Controller(_) => Some(Self::Controller),
             Kind::Background(Content::Canvas(_)) => Some(Self::Canvas),
-            Kind::Background(Content::Video { .. } | Content::Image { .. }) => None,
+            Kind::Background(Content::Video { .. } | Content::Image { .. }) | Kind::Layer(_) => None,
         }
     }
 
@@ -52,7 +53,7 @@ impl Code {
 }
 
 /// An error means the check itself couldn't run; the package's mistakes are the problems.
-pub fn check_package(package: &FoundPackage, folders: &Folders) -> Result<(Checked, Vec<Problem>)> {
+pub fn check_package(package: &FoundPackage, project: &Project, folders: &Folders) -> Result<(Checked, Vec<Problem>)> {
     let FoundPackage { id, path } = package;
     let checked = |files| Checked { within: id.clone(), files };
     let text = match fs::read(path.join(MANIFEST)) {
@@ -60,10 +61,19 @@ pub fn check_package(package: &FoundPackage, folders: &Folders) -> Result<(Check
         Err(e) => return Ok((checked(Vec::new()), vec![unread_manifest(id, &e)])),
     };
     let mut files = vec![MANIFEST.to_owned()];
-    let code = match read_manifest(id, &text) {
-        Ok(code) => code,
+    let manifest = match read_manifest(id, &text) {
+        Ok(manifest) => manifest,
         Err(problem) => return Ok((checked(files), vec![problem])),
     };
+    if let Kind::Layer(details) = &manifest.kind {
+        let problems = layer_problems(id, details, |set| set_keys(set, project, folders));
+        if problems.iter().any(|problem| problem.severity == Severity::Error) {
+            return Ok((checked(files), problems));
+        }
+        let packing = packing_problems(package, None, &folders.scratch)?;
+        return Ok((checked(files), problems.into_iter().chain(packing).collect()));
+    }
+    let code = Code::of(&manifest);
     if let Some(code) = &code {
         let found = check_code(id, path, code, &folders.native)?;
         files.extend(found.files);
@@ -74,15 +84,13 @@ pub fn check_package(package: &FoundPackage, folders: &Folders) -> Result<(Check
     Ok((checked(files), packing_problems(package, code.as_ref(), &folders.scratch)?))
 }
 
-/// What the manifest says the package's code is.
-fn read_manifest(id: &str, text: &[u8]) -> Result<Option<Code>, Problem> {
+fn read_manifest(id: &str, text: &[u8]) -> Result<Manifest<SourceCanvas>, Problem> {
     let source = DeckManifest::parse(text).map_err(|e| manifest_problem(id, text, &e))?;
     let manifest = source.manifest().map_err(|e| details_problem(id, text, &e))?;
-    let code = Code::of(&manifest);
-    if code.is_some() {
+    if Code::of(&manifest).is_some() {
         check_api(source.api).map_err(|e| manifest_problem(id, text, &e))?;
     }
-    Ok(code)
+    Ok(manifest)
 }
 
 /// The files the check got to, and what it found in them.

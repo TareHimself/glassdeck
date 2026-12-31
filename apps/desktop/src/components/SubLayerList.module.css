@@ -1,0 +1,93 @@
+.heading {
+  flex: none;
+  padding: var(--space-xs) var(--space-sm) 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
+.rows {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.row {
+  flex: none;
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  border-radius: var(--radius-md);
+}
+
+.row[data-picked] {
+  background: var(--row-selected);
+}
+
+.row[data-moving] {
+  opacity: 0.4;
+}
+
+.row[data-drop="before"] {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.row[data-drop="after"] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.grip {
+  flex: none;
+  width: 24px;
+  height: 40px;
+  color: var(--faint);
+  cursor: grab;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pick {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 var(--space-xs);
+  line-height: 1.25;
+}
+
+.pick > * {
+  line-height: inherit;
+}
+
+.toggle {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring {
+  fill: var(--sunken);
+  stroke: var(--toggle-ring);
+}
+
+.toggle[aria-checked="true"] .ring {
+  stroke: var(--accent);
+}
+
+.dot {
+  fill: var(--accent);
+}

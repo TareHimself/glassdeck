@@ -85,14 +85,14 @@ export function SetRow({ name, count, on, onPick, settings, onRemove }: { name: 
   );
 }
 
-/** A key in the palette, dragged onto the keyboard to place it. */
 /** A palette key as dnd-kit carries it. */
 export type ChipData = { set: string; key: string };
 
-export function KeyChip({ chip, title, setName, face, prevents }: { chip: ChipData; title: string; setName: string; face: Face | null; prevents: boolean }) {
-  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: `${chip.set}/${chip.key}`, data: { ...chip, name: title } });
+/** A key in the palette, dragged onto the keyboard to place it. */
+export function KeyChip({ chip, title, setName, face, prevents, disabled }: { chip: ChipData; title: string; setName: string; face: Face | null; prevents: boolean; disabled: boolean }) {
+  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: `${chip.set}/${chip.key}`, disabled, data: { ...chip, name: title } });
   return (
-    <PlainButton className={styles.chip} ref={setNodeRef} data-held={isDragging || undefined} {...attributes} {...listeners} aria-label={`Drag ${title} onto a key`}>
+    <PlainButton className={styles.chip} ref={setNodeRef} data-held={isDragging || undefined} {...attributes} {...listeners} disabled={disabled} aria-label={`Drag ${title} onto a key`}>
       <KeyIcon face={face} title={title} />
       <div className={styles.chipText}>
         <Text inherit truncate>

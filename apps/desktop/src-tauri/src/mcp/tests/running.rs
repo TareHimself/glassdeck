@@ -137,12 +137,13 @@ fn an_ai_is_told_what_to_use_when_there_is_nothing_to_run() {
     let photo = add_image(&room.library(), "photo", [200, 40, 90]);
     let controller = add_controller(&room, "", "");
     let clock = add_sample(&room.library(), "widgets/clock");
+    add_layer(&room.library(), "music", &empty_layer("Music"));
     with_ai(&room, async |ai| {
         for (tool, target, said) in [
             ("run", photo.as_str(), "it has no scripts to run. `picture` shows it"),
             ("run", &controller, "`test_controller` runs one"),
             ("picture", &controller, "`test_controller` runs one"),
-            ("run", "music", "only a package can run"),
+            ("run", "layer.local.user.music", "`keyboard_picture` shows it with its key sets"),
             ("test_controller", &clock, "isn't a controller. `run` runs the scripts"),
         ] {
             let refused = ai.call(tool, json!({ "target": target })).await.unwrap_err();
@@ -295,7 +296,7 @@ fn a_controller_test_uses_the_applied_controlled_layers() {
         assert_eq!((&tested["steps"], &tested["notes"]), (&json!([{ "at": 0.0, "on": ["star-citizen"] }]), &json!([])));
         add_layer(&room.library(), "star-citizen", &play_on("F8", "Ship"));
         let tested = test_controller(ai, &controller, json!({})).await.unwrap();
-        assert_eq!(tested["notes"], json!(["star-citizen changed since it was applied, so the keyboard still shows it as it was"]));
+        assert_eq!(tested["notes"], json!(["layer.local.user.star-citizen changed since it was applied, so the keyboard still shows it as it was"]));
         assert!(heard(&tested, "error", "it has Ship"), "{tested:#}");
         *room.app.applied.lock().unwrap() = None;
         let refused = test_controller(ai, &controller, json!({})).await.unwrap_err();
@@ -308,12 +309,12 @@ fn every_tool_says_the_same_of_a_layer_whose_applied_copy_is_missing_or_older() 
     let room = full_room("controller-copies");
     let controller = add_controller(&room, "print(\"started\")", "");
     let whole = room.app.applied.lock().unwrap().clone().unwrap();
-    let copy_of = |setup: &AppliedSetup| setup.copies.layers.iter().position(|copy| copy.layer.0 == "star-citizen").unwrap();
+    let copy_of = |setup: &AppliedSetup| setup.copies.packages.iter().position(|copy| copy.package == "layer.local.user.star-citizen").unwrap();
     let (mut older, mut missing) = (whole.clone(), whole.clone());
-    older.copies.layers[copy_of(&whole)].content_hash = "another".into();
-    missing.copies.layers.remove(copy_of(&whole));
+    older.copies.packages[copy_of(&whole)].content_hash = "another".into();
+    missing.copies.packages.remove(copy_of(&whole));
     with_ai(&room, async |ai| {
-        for (setup, says) in [(whole, None), (older, Some("changed since it was applied")), (missing, Some("the keyboard doesn't show star-citizen"))] {
+        for (setup, says) in [(whole, None), (older, Some("changed since it was applied")), (missing, Some("the keyboard doesn't show layer.local.user.star-citizen"))] {
             *room.app.applied.lock().unwrap() = Some(setup);
             let tested = test_controller(ai, &controller, json!({})).await.unwrap()["notes"].clone();
             assert_eq!(tested, ai.call("keyboard", json!({})).await.unwrap()["notes"]);

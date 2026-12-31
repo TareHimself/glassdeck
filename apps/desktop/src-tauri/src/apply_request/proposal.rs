@@ -8,7 +8,7 @@ use glassdeck_api::{RunsOn, Theme, ThemeBackground, ThemeEffect, ThemeWidget};
 use glassdeck_key_layers::{LayerId, LayerPriority, StackEntry, Stacks, on_top_first};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
 use glassdeck_mcp::{ApplyRequest, ChosenBackground, Part as Asked, StackedLayer};
-use glassdeck_package::{Content, DeckManifest, Kind, PackageType, QualifiedId, content_hash, json_hash};
+use glassdeck_package::{Content, DeckManifest, Kind, PackageType, QualifiedId, content_hash};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT};
 use serde::Serialize;
 use specta::Type;
@@ -17,7 +17,7 @@ use super::changes::{Changed, Difference, Unsent, background_changes, layer_chan
 use crate::check::Folders;
 use crate::key_layers::in_own_folder;
 use crate::picture::{Chosen, Layers, Package, Shelf, check_layers};
-use crate::projects::{AppliedSetup, ItemId, RunningApp};
+use crate::projects::{AppliedSetup, RunningApp, find_in_library, package_id};
 
 /// What accepting changes. The page puts `parts` of `wanted` in the setup that is applied then, so
 /// everything else stays.
@@ -70,7 +70,7 @@ impl Proposal {
         let wanted = wanted(asked, applied.theme.clone(), &shelf)?;
         let used = Used::find(&wanted, &shelf, &folders.scratch)?;
         for package in used.packages.values() {
-            app.check_idle(&ItemId::Package(package.id.clone()))?;
+            app.check_idle(&package.id)?;
         }
         let unsent = used.unsent(&applied);
         let changes = changes(&applied.theme, &wanted, &unsent);
@@ -83,7 +83,7 @@ impl Proposal {
 
     /// The packages the keyboard needs for it, with the key sets of its layers.
     pub fn packages(&self) -> BTreeSet<String> {
-        self.versions.keys().filter(|id| QualifiedId::parse(id).is_ok()).cloned().collect()
+        self.versions.keys().cloned().collect()
     }
 }
 
@@ -163,7 +163,7 @@ fn stack(asked: &[StackedLayer], applied: &[StackEntry]) -> Result<Vec<StackEntr
 /// Everything a theme takes from the library, checked.
 struct Used {
     layers: Layers,
-    /// Those the theme names itself, and not the key sets of its layers
+    /// Those the theme names itself, besides its layers
     packages: BTreeMap<String, Package>,
     versions: BTreeMap<String, String>,
 }
@@ -180,19 +180,16 @@ impl Used {
         let packages = named.into_iter().map(|(id, kind)| Ok((id.clone(), shelf.package(id, kind)?))).collect::<Result<BTreeMap<_, _>>>()?;
         check_places(&theme.widgets, &packages)?;
         let mut versions = BTreeMap::new();
-        for (id, package) in packages.iter().chain(&layers.key_sets) {
+        let in_layers = layers.packages.iter().map(|(id, layer)| (id, &layer.package)).chain(&layers.key_sets);
+        for (id, package) in packages.iter().chain(in_layers) {
             versions.insert(id.clone(), content_hash(&package.folder).map_err(|e| package.unbuildable(&e))?);
-        }
-        for (id, layer) in &layers.files {
-            versions.insert(id.clone(), json_hash(layer)?);
         }
         Ok(Self { layers, packages, versions })
     }
 
     /// What has to go to the keyboard. A key set that comes with a new layer isn't one of them, as the layer is.
     fn unsent(&self, AppliedSetup { theme, copies, .. }: &AppliedSetup) -> Unsent {
-        let packages = copies.packages.iter().map(|copy| (copy.package.as_str(), (&copy.content_hash, copy.on_keyboard != Some(false))));
-        let applied: BTreeMap<&str, (&String, bool)> = packages.chain(copies.layers.iter().map(|copy| (copy.layer.0.as_str(), (&copy.content_hash, true)))).collect();
+        let applied: BTreeMap<&str, (&String, bool)> = copies.packages.iter().map(|copy| (copy.package.as_str(), (&copy.content_hash, copy.on_keyboard != Some(false)))).collect();
         let difference = |id: &str| match applied.get(id) {
             None => Some(Difference::NotOnKeyboard),
             Some((hash, _)) if self.versions.get(id) != Some(*hash) => Some(Difference::NewVersion),
@@ -200,7 +197,7 @@ impl Used {
         };
         let stacked = |id: &str| theme.stacks.base.iter().chain(&theme.stacks.fn_).any(|entry| entry.layer.0 == id);
         let comes_with_a_layer = |set: &str| {
-            let mut users = self.layers.files.iter().filter(|(_, layer)| layer.sets.contains_key(set));
+            let mut users = self.layers.packages.iter().filter(|(_, layer)| layer.details.sets().contains_key(set));
             !applied.contains_key(set) && users.all(|(id, _)| !stacked(id) || difference(id).is_some())
         };
         let ids = self.versions.keys().filter(|id| !(self.layers.key_sets.contains_key(*id) && comes_with_a_layer(id)));
@@ -208,12 +205,9 @@ impl Used {
     }
 
     fn row(&self, Changed { id, controlled, differences }: Changed, library: &Path) -> ChangeRow {
-        let package = self.packages.get(&id).or_else(|| self.layers.key_sets.get(&id));
-        let name = match (self.layers.files.get(&id), package) {
-            (Some(layer), _) => Some(layer.name.clone()),
-            (None, Some(package)) => title_of(&package.folder),
-            (None, None) => name_of_removed(&id, library),
-        };
+        let in_layers = || self.layers.packages.get(&id).map(|layer| &layer.package).or_else(|| self.layers.key_sets.get(&id));
+        let package = self.packages.get(&id).or_else(in_layers);
+        let name = package.map(|package| package.title.clone()).or_else(|| name_of_removed(&id, library));
         ChangeRow { name: name.unwrap_or(id), controlled, differences }
     }
 }
@@ -233,10 +227,6 @@ fn is_built_in(id: &str) -> bool {
     [BUILT_IN_BACKGROUND, BUILT_IN_EFFECT].contains(&id)
 }
 
-fn title_of(folder: &Path) -> Option<String> {
-    DeckManifest::read(folder).ok().map(|(manifest, _)| manifest.title)
-}
-
 /// The library may not have it any more, or not in a state that reads.
 fn name_of_removed(id: &str, library: &Path) -> Option<String> {
     match id {
@@ -244,12 +234,8 @@ fn name_of_removed(id: &str, library: &Path) -> Option<String> {
         BUILT_IN_EFFECT => return Some("Ring".to_owned()),
         _ => {}
     }
-    let item = ItemId::parse(id).ok()?;
-    let path = item.find_in_library(library).ok()?;
-    match item {
-        ItemId::Package(_) => title_of(&path),
-        ItemId::Layer { .. } => crate::key_layers::read_layer_file(&path).ok().map(|layer| layer.name),
-    }
+    let folder = package_id(id).and_then(|id| find_in_library(&id, library)).ok()?;
+    DeckManifest::read(&folder).ok().map(|(manifest, _)| manifest.title)
 }
 
 /// Each part that has changes, in the order the dialog shows them.

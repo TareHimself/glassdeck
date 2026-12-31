@@ -1,105 +1,49 @@
 import { DndContext, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core";
-import { usePanelLayout } from "../panelLayout";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { commands, type KeySetOptions, type KeySetSummary, type Layer, type LibraryError, type OptionsPanel, type Placed, type Value } from "../bindings";
-import { OptionControls, type OptionsLayout } from "../components/OptionControls";
+import type { Layer, PanelLayout, Placed, Value } from "../bindings";
 import { ChangedOnDisk } from "../components/ChangedOnDisk";
-import { useBack } from "../components/PageHeader";
+import { announcements, underPointer, useDragSensors } from "../components/Drag";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
+import { DragGhost, KeyIcon, LayerBack, layerClass, LayerName, type ChipData } from "../components/LayerEditorParts";
+import { LayerKeySets } from "../components/LayerKeySets";
+import { useLayerOptions } from "../components/LayerOptions";
+import { useBack } from "../components/PageHeader";
+import { PlacedKeyTab } from "../components/PlacedKeyTab";
 import { Problem } from "../components/Problem";
-import { itemsOf, keyOf, layerDraftOf, optionsOf, placedOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
+import { NewSubLayerDialog, RenameSubLayerDialog } from "../components/SubLayerDialog";
+import { SubLayerList, type SubLayerActions } from "../components/SubLayerList";
+import { itemsOf, keyOf, layerDraftOf, placedOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
 import { useLayerSource } from "../layerSource";
 import { describeLibraryError } from "../library";
-import { Button, Card, Inline, Stack, Text, Title } from "../ui";
-import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, SetSettings, layerClass, type ChipData } from "../components/LayerEditorParts";
-import { announcements, underPointer, useDragSensors } from "../components/Drag";
+import { usePanelLayout } from "../panelLayout";
+import { inserted, moved, newSubLayer, removed, renamed, slotsOf, toggled, withKeys, withoutSet } from "../subLayers";
+import { Button, Card, Inline, Input, SettingLabel, Stack, Tabs, Text, Toast, useUndoToast } from "../ui";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
-const ALL_KEYS = "all";
-const PLUS = (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-    <path d="M12 5v14M5 12h14" />
-  </svg>
-);
 
 /** A key being dragged from the palette, and the key under it that it would land on. */
 type Dragged = ChipData & { over: number | null };
 
+type Asking = { state: "new" } | { state: "rename"; name: string };
+
+type Source = ReturnType<typeof useLayerSource>;
+
 const PLACED = announcements("placed on");
 
-const NO_SECRETS = () => {
-  throw new Error("a key set can't have secrets");
-};
+const TAB_NOTE = "font-regular text-faint";
 
-type Shown = KeySetOptions | LibraryError;
-
-/** Each of the layer's sets' options with this layer's values, and the picked key's with its own. */
-function useLayerOptions(layer: Layer, picked: Placed | undefined): Record<string, Shown> {
-  const [shown, setShown] = useState<Record<string, Shown>>({});
-  const asked = JSON.stringify([layer.sets, picked ?? null]);
-  useEffect(() => {
-    let stale = false;
-    const [sets, key] = JSON.parse(asked) as [Layer["sets"], Placed | null];
-    void Promise.all(
-      Object.entries(sets).map(async ([setId, values]) => {
-        const mine = key?.set === setId ? key : null;
-        const result = await commands.keySetOptions(setId, values, mine?.id ?? null, mine ? optionsOf(mine) : {});
-        return [setId, result.status === "ok" ? result.data : result.error] as const;
-      }),
-    ).then((entries) => {
-      if (!stale) setShown(Object.fromEntries(entries));
-    });
-    return () => {
-      stale = true;
-    };
-  }, [asked]);
-  return shown;
-}
-
-const isOptions = (shown: Shown | undefined): shown is KeySetOptions => !!shown && "set" in shown;
-const shows = (panel: OptionsPanel | undefined) => panel?.state === "failed" || (panel?.state === "ready" && panel.items.length > 0);
-
-function Panel({ panel, layout, chosen, onChange }: { panel: OptionsPanel; layout: OptionsLayout; chosen: Record<string, Value>; onChange: (path: string, value: Value) => void }) {
-  if (panel.state === "failed") return <Problem>{panel.reason}</Problem>;
-  return <OptionControls layout={layout} items={panel.items} chosen={chosen} onChange={onChange} onSecret={NO_SECRETS} />;
-}
-
-function Shown({ shown, panel, chosen, onChange }: { shown: Shown | undefined; panel: "set" | "key"; chosen: Record<string, Value>; onChange: (path: string, value: Value) => void }) {
-  if (!shown) return null;
-  if (!isOptions(shown)) return <Problem>{describeLibraryError(shown)}</Problem>;
-  return shows(shown[panel]) ? <Panel panel={shown[panel]} layout={panel === "key" ? "stacked" : "rows"} chosen={chosen} onChange={onChange} /> : null;
-}
-
-function setTitle(sets: KeySetSummary[], id: string): string {
-  return sets.find((s) => s.id === id)?.title ?? id;
-}
-
-/** One layer: which keys it places where, from the key sets it uses. */
+/** One layer: its sub-layers, and which keys each puts where, from the key sets the layer uses. */
 export function LayerEditor() {
   const back = useBack(LIBRARY);
   const location = useLocation();
   const navigate = useNavigate();
   const { id } = useParams();
   const [handed] = useState(() => layerDraftOf(location.state));
-  const sets = itemsOf(useKeySets());
-  const faceOf = useFaces(sets);
   const layout = usePanelLayout();
-  const { loaded, layer, change, opened, dirty, problem, save, asked } = useLayerSource(id, handed, (made) => void navigate(`/layers/${made}`, { replace: true, state: withoutDraft(location.state) }));
-  const [slot, setSlot] = useState<number | null>(null);
-  const [dragged, setDragged] = useState<Dragged | null>(null);
-  const sensors = useDragSensors();
-  const [filter, setFilter] = useState(handed?.picked ?? ALL_KEYS);
-  const [settingsFor, setSettingsFor] = useState<string | null>(null);
-  const placedFace = usePlacedFaces(sets, [layer]);
-  const pickedName = layout && slot !== null ? (layout.slots[slot] ?? null) : null;
-  const options = useLayerOptions(layer, pickedName ? layer.slots[pickedName] : undefined);
-
-  useEffect(() => {
-    if (!layout || slot !== null || loaded.state !== "ready") return;
-    const first = layout.slots.findIndex((s) => s !== null && s in layer.slots);
-    setSlot(first === -1 ? 0 : first);
-  }, [layout, layer, slot, loaded.state]);
+  const source = useLayerSource(id, handed, (made) => void navigate(`/layers/${made}`, { replace: true, state: withoutDraft(location.state) }));
+  const { loaded, layer, change, opened, dirty, problem } = source;
+  const unsaved = dirty || !id;
 
   if (loaded.state === "failed")
     return (
@@ -110,199 +54,234 @@ export function LayerEditor() {
     );
   if (loaded.state === "loading" || !layout) return null;
 
-  const slotNameAt = (i: number) => layout.slots[i] ?? null;
-  const placedAt = (i: number) => {
-    const name = slotNameAt(i);
-    return name ? layer.slots[name] : undefined;
+  return (
+    <Stack gap="lg" className="relative h-full" style={{ minHeight: 600 }}>
+      <Inline wrap as="header" className="gap-x-lg gap-y-md">
+        <LayerBack to={back.to} label={back.label} />
+        <LayerName value={layer.title} onChange={(title) => change((l) => ({ ...l, title }))} />
+        <Inline gap="sm">
+          <SettingLabel htmlFor="layer-version">Version</SettingLabel>
+          <Input id="layer-version" variant="code" style={{ width: 88 }} spellCheck={false} value={layer.version} onChange={(e) => change((l) => ({ ...l, version: e.target.value }))} />
+        </Inline>
+        <Button onClick={() => void source.pack()}>Pack .deck</Button>
+        <Button variant={unsaved ? "primary" : "done"} onClick={() => void (unsaved && source.save())}>
+          {unsaved ? "Save" : "Saved"}
+        </Button>
+      </Inline>
+      {opened && <ChangedOnDisk title={opened.title} asked={source.asked} />}
+      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      <LayerKeys
+        layer={layer}
+        change={change}
+        layout={layout}
+        addedSet={handed?.picked ?? null}
+        onAddSet={() => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, picked: null, opened }) })}
+      />
+    </Stack>
+  );
+}
+
+/** The sub-layer whose keys are being edited, and the steps that change which there are. */
+function useSubLayers(layer: Layer, change: Source["change"], onPick: () => void) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [toast, setToast] = useUndoToast();
+  const current = layer.sub_layers.find((s) => s.name === picked) ?? layer.sub_layers[0] ?? newSubLayer("main", "fixed");
+  const names = layer.sub_layers.map((s) => s.name);
+
+  const actions: SubLayerActions = {
+    pick: (name) => {
+      setPicked(name);
+      onPick();
+    },
+    toggle: (name) => change((l) => toggled(l, name)),
+    move: (name, to) => change((l) => moved(l, name, to)),
+    add: () => setAsking({ state: "new" }),
+    rename: (name) => setAsking({ state: "rename", name }),
+    remove: (name) => {
+      const at = names.indexOf(name);
+      const gone = layer.sub_layers[at];
+      if (!gone || names.length === 1) return;
+      const left = names.filter((n) => n !== name);
+      change((l) => removed(l, name));
+      setPicked(left[Math.min(at, left.length - 1)] ?? null);
+      setToast({
+        text: `Deleted ${name}.`,
+        undo: () => {
+          change((l) => inserted(l, gone, at));
+          setPicked(name);
+        },
+      });
+    },
   };
+
+  const add = (name: string, type: "fixed" | "dynamic") => {
+    change((l) => inserted(l, newSubLayer(name, type), 0));
+    setPicked(name);
+    setToast(null);
+    setAsking(null);
+  };
+  const rename = (from: string, to: string) => {
+    setAsking(null);
+    if (from === to) return;
+    change((l) => renamed(l, from, to));
+    setPicked(to);
+    setToast({
+      text: `Renamed to ${to}.`,
+      undo: () => {
+        change((l) => renamed(l, to, from));
+        setPicked(from);
+      },
+    });
+  };
+
+  const dialog =
+    asking?.state === "new" ? (
+      <NewSubLayerDialog others={names} onAdd={add} onClose={() => setAsking(null)} />
+    ) : asking ? (
+      <RenameSubLayerDialog name={asking.name} others={names.filter((n) => n !== asking.name)} onRename={(to) => rename(asking.name, to)} onClose={() => setAsking(null)} />
+    ) : null;
+
+  return { current, actions, dialog, toast, closeToast: () => setToast(null) };
+}
+
+type LayerKeysProps = { layer: Layer; change: Source["change"]; layout: PanelLayout; addedSet: string | null; onAddSet: () => void };
+
+/** The keyboard with one sub-layer's keys on it, and what they come from. */
+function LayerKeys({ layer, change, layout, addedSet, onAddSet }: LayerKeysProps) {
+  const sets = itemsOf(useKeySets());
+  const [tab, setTab] = useState<"sub-layers" | "key">("sub-layers");
+  const [slot, setSlot] = useState<number | null>(null);
+  const [dragged, setDragged] = useState<Dragged | null>(null);
+  const sensors = useDragSensors();
+  const faceOf = useFaces(sets);
+  const { current, actions, dialog, toast, closeToast } = useSubLayers(layer, change, () => setTab("sub-layers"));
+
+  const isFixed = current.keys.type === "fixed";
+  const slots = slotsOf(current);
+  const placedFace = usePlacedFaces(sets, [{ sets: layer.sets, slots }]);
+  const pickedKey = slot === null ? null : (layout.slots[slot] ?? null);
+  const placed = pickedKey ? slots[pickedKey] : undefined;
+  const options = useLayerOptions(layer.sets, placed);
+  const setKeys = (next: (slots: Record<string, Placed>) => Record<string, Placed>) => change((l) => withKeys(l, current.name, next));
 
   const press = (i: number) => {
-    const name = slotNameAt(i);
+    const name = layout.slots[i];
     if (!name) return;
     setSlot(i);
+    setTab(slots[name] ? "key" : "sub-layers");
   };
 
-  const keyUnder = (event: DragOverEvent): number | null => {
-    const over = event.over?.data.current as { key: number } | undefined;
-    return over ? over.key : null;
-  };
   const follow = (event: DragOverEvent) => {
-    const { set, key } = event.active.data.current as ChipData;
-    setDragged({ set, key, over: keyUnder(event) });
+    const over = event.over?.data.current as { key: number } | undefined;
+    setDragged({ ...(event.active.data.current as ChipData), over: over?.key ?? null });
   };
-  const place = (event: DragEndEvent) => {
+  const drop = (event: DragEndEvent) => {
     setDragged(null);
     const chip = event.active.data.current as ChipData;
-    const target = keyUnder(event);
-    const name = target === null ? null : slotNameAt(target);
+    const target = (event.over?.data.current as { key: number } | undefined)?.key;
+    const name = target === undefined ? null : layout.slots[target];
     const key = keyOf(sets, chip.set, chip.key)?.key;
-    if (target === null || !name || !key) return;
-    change((l) => ({ ...l, slots: { ...l.slots, [name]: placedOf(chip.set, key) } }));
+    if (target === undefined || !name || !key) return;
+    setKeys((now) => ({ ...now, [name]: placedOf(chip.set, key) }));
     setSlot(target);
+    setTab("key");
   };
 
-  const looks: CapLook[] = layout.keys.map((_, i) => {
-    const placed = placedAt(i);
-    const name = slotNameAt(i);
-    const isFn = name === null;
+  const looks = layout.keys.map((_, i): CapLook => {
+    const name = layout.slots[i] ?? null;
+    const on = name ? slots[name] : undefined;
     return {
-      cap: name && placed ? { kind: "placed", face: placedFace(0, name), title: keyOf(sets, placed.set, placed.id)?.key.title ?? placed.id } : { kind: "plain" },
-      background: isFn ? "var(--fn-dim)" : undefined,
-      border: dragged?.over === i ? "2px dashed var(--slot-ring)" : i === slot ? "2px solid var(--slot-ring)" : placed ? "2px solid var(--accent-soft)" : undefined,
+      cap: name && on ? { kind: "placed", face: placedFace(0, name), title: keyOf(sets, on.set, on.id)?.key.title ?? on.id } : { kind: "plain" },
+      background: name === null ? "var(--fn-dim)" : undefined,
+      border: dragged?.over === i ? "2px dashed var(--slot-ring)" : i === slot && isFixed ? "2px solid var(--slot-ring)" : on ? "2px solid var(--accent-soft)" : undefined,
     };
   });
 
-  const layerSets = Object.keys(layer.sets);
-  const keyCount = (setId: string) => sets.find((s) => s.id === setId)?.keys.length ?? 0;
-  const removeSet = (setId: string) => {
-    const { [setId]: _gone, ...rest } = layer.sets;
-    const slots = Object.fromEntries(Object.entries(layer.slots).filter(([, p]) => p.set !== setId));
-    change({ ...layer, sets: rest, slots });
-    setFilter(ALL_KEYS);
+  const keyOption = (path: string, value: Value) => {
+    if (!pickedKey || placed?.type !== "action") return;
+    setKeys((now) => ({ ...now, [pickedKey]: { ...placed, options: { ...placed.options, [path]: value } } }));
   };
-  const addSet = () => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, picked: null, opened }) });
-  const palette = layerSets
-    .filter((setId) => filter === ALL_KEYS || filter === setId)
-    .flatMap((setId) => (sets.find((s) => s.id === setId)?.keys ?? []).map((key) => ({ setId, key })));
-  const placedCount = Object.keys(layer.slots).length;
-  const current = slot === null ? undefined : placedAt(slot);
-  const currentKey = current ? keyOf(sets, current.set, current.id) : null;
-  const slotLabel = slot === null ? "" : layout.labels[slot] || "Space";
-
-  const removePlaced = () => {
-    const name = slot === null ? null : slotNameAt(slot);
-    if (!name) return;
-    const { [name]: _gone, ...rest } = layer.slots;
-    change({ ...layer, slots: rest });
+  const removeKey = () => {
+    setKeys((now) => Object.fromEntries(Object.entries(now).filter(([key]) => key !== pickedKey)));
+    setTab("sub-layers");
   };
-  const setOptions = (setId: string, path: string, value: Value) => change({ ...layer, sets: { ...layer.sets, [setId]: { ...layer.sets[setId], [path]: value } } });
-  const keyOptions = (path: string, value: Value) => {
-    if (!pickedName || current?.type !== "action") return;
-    change({ ...layer, slots: { ...layer.slots, [pickedName]: { ...current, options: { ...current.options, [path]: value } } } });
-  };
-  const hasSettings = (setId: string) => {
-    const shown = options[setId];
-    return !isOptions(shown) || shows(shown.set);
-  };
-  const openSettings = settingsFor && layerSets.includes(settingsFor) ? settingsFor : null;
+  const count = Object.keys(slots).length;
   const draggedTitle = dragged ? (keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key) : "";
 
   return (
-    <DndContext sensors={sensors} collisionDetection={underPointer} accessibility={{ announcements: PLACED }} onDragStart={follow} onDragOver={follow} onDragEnd={place} onDragCancel={() => setDragged(null)}>
-      <Stack gap="lg" className="h-full" style={{ minHeight: 600 }}>
-        <Inline wrap as="header" className="gap-x-lg gap-y-md">
-          <LayerBack to={back.to} label={back.label} />
-          <LayerName value={layer.name} onChange={(name) => change({ ...layer, name })} />
-          <Button variant={dirty || !id ? "primary" : "done"} onClick={() => void (dirty || !id ? save() : undefined)}>
-            {dirty || !id ? "Save" : "Saved"}
-          </Button>
-        </Inline>
-        {opened && <ChangedOnDisk title={opened.name} asked={asked} />}
-        {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-
-        <Inline gap="xl" align="stretch" className="flex-1 min-h-0">
-          <Stack as="section" gap="md" grow className="min-h-0" aria-label="Layer preview">
-            <div className={layerClass.fit}>
-              <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} takesDrop={(i) => slotNameAt(i) !== null} />
-            </div>
-            <Inline wrap justify="end" className="min-h-control-sm gap-x-md gap-y-sm">
-              <Text size="sm" tone="muted">
-                {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
-              </Text>
-            </Inline>
-          </Stack>
-
-          <Stack as="aside" gap="lg" className="min-h-0 flex-none overflow-y-auto" style={{ width: 320 }}>
-            <Card label={slotLabel}>
-              <Title level={2} className="text-lg font-semibold">
-                {slotLabel}
-              </Title>
-              {current ? (
-                <>
-                  <Inline gap="md">
-                    <KeyIcon face={pickedName ? placedFace(0, pickedName) : null} title={currentKey?.key.title ?? current.id} size="big" />
-                    <div className="flex-1 min-w-0">
-                      <Text weight="medium">{currentKey?.key.title ?? current.id}</Text>
-                      <Text size="xs" tone="muted">
-                        {setTitle(sets, current.set)}
-                      </Text>
-                    </div>
-                  </Inline>
-                  <Inline gap="md" wrap justify="between" className="text-sm">
-                    <Text as="span" inherit tone="muted">
-                      Default action
-                    </Text>
-                    <Text as="span" inherit weight="medium" className={currentKey?.key.prevents_default ? "text-prevents" : undefined}>
-                      {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
-                    </Text>
-                  </Inline>
-                  <Shown shown={options[current.set]} panel="key" chosen={optionsOf(current)} onChange={keyOptions} />
-                  <Button variant="danger" size="compact" onClick={removePlaced}>
-                    Remove from this layer
-                  </Button>
-                </>
-              ) : (
-                <Text size="sm" tone="muted">
-                  Nothing here in this layer. Drag a key here from below.
-                </Text>
-              )}
-            </Card>
-          </Stack>
-        </Inline>
-
-        <section aria-label="Key sets in this layer" className={layerClass.sets}>
-          <div className={layerClass.setList}>
-            <div className={layerClass.setRows}>
-              {[ALL_KEYS, ...layerSets].map((setId) => {
-                const all = setId === ALL_KEYS;
-                return (
-                  <SetRow
-                    key={setId}
-                    name={all ? "All keys" : setTitle(sets, setId)}
-                    count={all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}
-                    on={filter === setId}
-                    onPick={() => setFilter(setId)}
-                    settings={!all && hasSettings(setId) ? { open: openSettings === setId, onToggle: () => setSettingsFor(openSettings === setId ? null : setId) } : null}
-                    onRemove={all ? null : () => removeSet(setId)}
-                  />
-                );
-              })}
-            </div>
-            <div className={layerClass.addSet}>
-              <Button size="sm" onClick={addSet}>
-                {PLUS}
-                Add key set
-              </Button>
-            </div>
+    <DndContext sensors={sensors} collisionDetection={underPointer} accessibility={{ announcements: PLACED }} onDragStart={follow} onDragOver={follow} onDragEnd={drop} onDragCancel={() => setDragged(null)}>
+      <Inline gap="xl" align="stretch" className="flex-1 min-h-0">
+        <Stack as="section" gap="md" grow className="min-h-0" aria-label="Layer preview">
+          <div className={layerClass.fit}>
+            <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} takesDrop={(i) => isFixed && layout.slots[i] !== null} />
           </div>
-          {openSettings ? (
-            <SetSettings name={setTitle(sets, openSettings)} onDone={() => setSettingsFor(null)}>
-              <Shown shown={options[openSettings]} panel="set" chosen={layer.sets[openSettings] ?? {}} onChange={(path, value) => setOptions(openSettings, path, value)} />
-            </SetSettings>
-          ) : (
-            <div className={layerClass.palette}>
-              {palette.map(({ setId, key }) => (
-                <KeyChip key={`${setId}/${key.id}`} chip={{ set: setId, key: key.id }} title={key.title} setName={setTitle(sets, setId)} face={faceOf(setId, key.id)} prevents={key.prevents_default} />
-              ))}
-              {palette.length === 0 && (
-                <Text size="sm" tone="faint" style={{ gridColumn: "1 / -1" }}>
-                  Add a key set to pick its keys.
-                </Text>
-              )}
-            </div>
-          )}
-        </section>
-        <DragGhost>
-          {dragged && (
-            <>
-              <KeyIcon face={faceOf(dragged.set, dragged.key)} title={draggedTitle} />
-              <Text size="sm" truncate>
-                {draggedTitle}
+          <Inline wrap justify="end" className="min-h-control-sm gap-x-md gap-y-sm">
+            {isFixed && (
+              <Text size="sm" tone="muted">
+                {count} {count === 1 ? "key placed" : "keys placed"}
               </Text>
-            </>
-          )}
-        </DragGhost>
-      </Stack>
+            )}
+          </Inline>
+        </Stack>
+
+        <Stack as="aside" className="min-h-0 flex-none" style={{ width: 320 }}>
+          <Card list label="Layer" className="min-h-0">
+            <Tabs
+              label="Layer"
+              value={placed ? tab : "sub-layers"}
+              onChange={setTab}
+              tabs={[
+                {
+                  value: "sub-layers",
+                  name: (
+                    <>
+                      Sub-layers <span className={TAB_NOTE}>{layer.sub_layers.length}</span>
+                    </>
+                  ),
+                  content: <SubLayerList subLayers={layer.sub_layers} picked={current.name} actions={actions} />,
+                },
+                {
+                  value: "key",
+                  name: (
+                    <>
+                      Key {placed && slot !== null && <span className={TAB_NOTE}>{layout.labels[slot] || "Space"}</span>}
+                    </>
+                  ),
+                  disabled: !placed,
+                  content: placed && pickedKey && <PlacedKeyTab placed={placed} sets={sets} face={placedFace(0, pickedKey)} options={options} subLayer={current.name} onOption={keyOption} onRemove={removeKey} />,
+                },
+              ]}
+            />
+          </Card>
+        </Stack>
+      </Inline>
+
+      <LayerKeySets
+        used={layer.sets}
+        sets={sets}
+        options={options}
+        startWith={addedSet}
+        canPlace={isFixed}
+        onAdd={onAddSet}
+        onRemove={(setId) => {
+          change((l) => withoutSet(l, setId));
+          closeToast();
+        }}
+        onOption={(setId, path, value) => change((l) => ({ ...l, sets: { ...l.sets, [setId]: { ...l.sets[setId], [path]: value } } }))}
+      />
+      <DragGhost>
+        {dragged && (
+          <>
+            <KeyIcon face={faceOf(dragged.set, dragged.key)} title={draggedTitle} />
+            <Text size="sm" truncate>
+              {draggedTitle}
+            </Text>
+          </>
+        )}
+      </DragGhost>
+      {dialog}
+      <Toast toast={toast} onClose={closeToast} bottom={256} />
     </DndContext>
   );
 }

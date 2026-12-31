@@ -28,6 +28,7 @@ export function describeLibraryError(error: LibraryError): string {
     case "invalid_version":
     case "invalid_time":
     case "invalid_resource":
+    case "invalid_layer":
     case "invalid_effect":
     case "invalid_secret":
     case "invalid_cut":
@@ -51,6 +52,7 @@ export function describeLibraryError(error: LibraryError): string {
     case "not_a_widget":
     case "not_an_effect":
     case "not_a_background":
+    case "not_a_layer":
       return `That .deck can't be imported: ${error.reason}`;
     case "changed_on_disk":
       return "It changed after you opened it here.";

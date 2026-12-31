@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 12;
+pub const API_FORMAT_VERSION: u32 = 13;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
 /// glassdeckd exits with this when another glassdeckd already runs for the user, so a program that started
@@ -112,15 +112,6 @@ pub struct Status {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AppliedTheme {
     pub packages: Vec<AppliedPackage>,
-    pub layers: Vec<AppliedLayer>,
-}
-
-/// A key layer as the last theme that was applied has it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub struct AppliedLayer {
-    pub layer: LayerId,
-    /// The same as its library file's, until that changes
-    pub content_hash: String,
 }
 
 /// A package as the last theme that was applied has it, the built-in background aside.
@@ -330,10 +321,6 @@ pub struct ThemePush {
     /// Package id to its files
     #[serde(default)]
     pub packages: std::collections::BTreeMap<String, PushedPackage>,
-    /// Layers the stacks use, by id: the path of each `.layer.json`, readable by glassdeckd. One
-    /// left out is taken as glassdeckd last kept it.
-    #[serde(default)]
-    pub layers: std::collections::BTreeMap<String, String>,
 }
 
 /// The paths of one package's files, readable by glassdeckd. The client makes the `.board` from the `.deck`.

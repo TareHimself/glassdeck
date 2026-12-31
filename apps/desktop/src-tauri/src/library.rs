@@ -83,6 +83,7 @@ pub enum LibraryError {
     NotAWidget { reason: String },
     NotAnEffect { reason: String },
     NotABackground { reason: String },
+    NotALayer { reason: String },
     /// A key effect setting out of range, such as its linger
     InvalidEffect { reason: String },
     InvalidVersion { reason: String },
@@ -94,6 +95,8 @@ pub enum LibraryError {
     Unreadable { id: String, why: Unopenable },
     /// Files that changed since the editor opened them; saving over `revision` replaces them as they are now
     ChangedOnDisk { revision: String },
+    /// A layer whose sub-layers can't be saved like that
+    InvalidLayer { reason: String },
     /// A layer deleted since the editor opened it
     DeletedOnDisk,
     /// A resource name, move or file the gallery can't use
@@ -113,7 +116,7 @@ pub enum Unopenable {
     NeedsNewerGlassdeck,
     ManifestMistake,
     FilesUnreadable,
-    /// A layer file that says something Glassdeck can't use; `reason` says what to write
+    /// A layer that says something Glassdeck can't use; `reason` says what to write
     LayerMistake { reason: String },
 }
 
@@ -133,7 +136,7 @@ pub(crate) fn checker_unavailable(e: anyhow::Error) -> LibraryError {
     logged("loading the type checker", &e, LibraryError::CheckerUnavailable)
 }
 
-fn unopenable(folder: &Path, why: Unopenable, e: &anyhow::Error) -> LibraryError {
+pub(crate) fn unopenable(folder: &Path, why: Unopenable, e: &anyhow::Error) -> LibraryError {
     let id = folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned());
     logged(&format!("opening {}", folder.display()), e, LibraryError::Unreadable { id, why })
 }
@@ -399,31 +402,6 @@ pub fn parse_id(id: &str) -> Result<QualifiedId, LibraryError> {
     QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })
 }
 
-/// The `.layer.json` of each of `ids`, by id, which all must be in the library.
-pub fn layer_files(root: &Path, ids: &[String]) -> Result<std::collections::BTreeMap<String, String>, LibraryError> {
-    let folder = root.join(glassdeck_key_layers::doc::LAYERS_FOLDER);
-    let mut files = std::collections::BTreeMap::new();
-    for id in ids {
-        let name = glassdeck_key_layers::doc::layer_file_name(id).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
-        let path = folder.join(name);
-        if !path.is_file() {
-            return Err(LibraryError::NotFound { id: id.clone() });
-        }
-        files.insert(id.clone(), path.display().to_string());
-    }
-    Ok(files)
-}
-
-/// The key set packages that `layers`, which are files by id, use.
-pub fn layer_key_sets(layers: &std::collections::BTreeMap<String, String>) -> Result<std::collections::BTreeSet<String>, LibraryError> {
-    let mut sets = std::collections::BTreeSet::new();
-    for (id, path) in layers {
-        let layer = crate::key_layers::usable_layer(Path::new(path)).map_err(|why| LibraryError::Unreadable { id: id.clone(), why })?;
-        sets.extend(layer.sets.into_keys());
-    }
-    Ok(sets)
-}
-
 pub struct PackageFolder {
     pub id: QualifiedId,
     pub path: PathBuf,
@@ -615,13 +593,17 @@ pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> 
     write_sources_and(folder, edit, names, |_| Ok(()))
 }
 
+pub(crate) fn parse_version(text: &str) -> Result<Version, LibraryError> {
+    Version::parse(text.trim()).map_err(|e| LibraryError::InvalidVersion { reason: e.to_string() })
+}
+
 /// Writes the edit, and `change`s the manifest in the same write.
 pub(crate) fn write_sources_and(folder: &Path, edit: SourceEdit, names: &[&str], change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError>) -> Result<(), LibraryError> {
     let title = edit.title.trim();
     if title.is_empty() {
         return Err(LibraryError::InvalidTitle { reason: "Give it a title".into() });
     }
-    let version = Version::parse(edit.version.trim()).map_err(|e| LibraryError::InvalidVersion { reason: e.to_string() })?;
+    let version = parse_version(&edit.version)?;
     if let Some(stray) = edit.files.iter().find(|f| !names.contains(&f.name.as_str())) {
         return Err(failed("saving a widget")(anyhow!("{} isn't a file the editor writes", stray.name)));
     }

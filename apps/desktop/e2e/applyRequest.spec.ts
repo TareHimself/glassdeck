@@ -7,7 +7,7 @@ const CHANGE: SetupChange = {
   wanted: {
     ...THEME,
     widgets: [...THEME.widgets!, { package: "widget.local.user.weather", x: 400, y: 21, w: 320, h: 160, options: {} }],
-    stacks: { ...THEME.stacks, base: [{ layer: "streaming", priority: "high", controlled: true }, { layer: "music", priority: "high", controlled: false }] },
+    stacks: { ...THEME.stacks, base: [{ layer: "layer.local.user.streaming", priority: "high", controlled: true }, { layer: "layer.local.user.music", priority: "high", controlled: false }] },
   },
   parts: ["key_layers", "widgets"],
   sections: [

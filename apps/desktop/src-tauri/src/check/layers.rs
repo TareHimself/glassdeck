@@ -2,15 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use glassdeck_key_layers::doc::{DeclaredKeys, LayerFile, PlacedKey, declared_as, placeable};
+use glassdeck_key_layers::details::{LayerDetails, SubLayer};
+use glassdeck_key_layers::doc::{DeclaredKeys, declared_as, placeable};
 use glassdeck_layout::Variant;
 use glassdeck_layout::key_id::KeyId;
-use glassdeck_mcp::{Checked, Place, Problem, Severity};
-use glassdeck_package::{PackageType, QualifiedId};
+use glassdeck_mcp::{Place, Problem, Severity};
+use glassdeck_package::{MANIFEST, PackageType, QualifiedId};
 
 use super::Folders;
-use super::problem::{error_at, json_error};
-use super::project::{FoundLayer, Project, name_of};
+use super::problem::error_at;
+use super::project::Project;
 use crate::key_layers::declared_keys;
 use crate::library::typed_folder;
 
@@ -42,25 +43,12 @@ pub fn set_keys(set: &str, project: &Project, folders: &Folders) -> SetKeys {
     }
 }
 
-pub fn check_layer(layer: &FoundLayer, set_keys: impl Fn(&str) -> SetKeys) -> (Checked, Vec<Problem>) {
-    let name = name_of(&layer.path);
-    let checked = Checked { within: layer.id.clone(), files: vec![name.clone()] };
-    let whole_file = || Place::File { file: name.clone(), line: None, column: None };
-    let file = match layer.read() {
-        Ok(file) => file,
-        Err(e) => {
-            let problem = e.downcast_ref().map_or_else(|| error_at(&layer.id, whole_file(), format!("{e:#}")), |json| json_error(&layer.id, &name, json));
-            return (checked, vec![problem]);
-        }
-    };
-    let sets = used_sets(&file).into_iter().map(|set| (set, set_keys(set))).collect();
-    let mut problems = set_problems(&layer.id, &whole_file(), &sets);
-    problems.extend(key_problems(&layer.id, &file, &sets));
-    (checked, problems)
-}
-
-fn used_sets(file: &LayerFile) -> BTreeSet<&str> {
-    file.sets.keys().map(String::as_str).chain(file.slots.values().map(PlacedKey::set)).collect()
+pub fn layer_problems(layer: &str, details: &LayerDetails, set_keys: impl Fn(&str) -> SetKeys) -> Vec<Problem> {
+    let used: BTreeSet<&str> = details.sets().keys().map(String::as_str).chain(details.placed().map(|(_, placed)| placed.set())).collect();
+    let sets = used.into_iter().map(|set| (set, set_keys(set))).collect();
+    let manifest = Place::File { file: MANIFEST.to_owned(), line: None, column: None };
+    let keys = details.sub_layers().iter().flat_map(|sub_layer| key_problems(layer, details, sub_layer, &sets));
+    set_problems(layer, &manifest, &sets).into_iter().chain(keys).collect()
 }
 
 fn set_problems(layer: &str, file: &Place, sets: &BTreeMap<&str, SetKeys>) -> Vec<Problem> {
@@ -72,15 +60,15 @@ fn set_problems(layer: &str, file: &Place, sets: &BTreeMap<&str, SetKeys>) -> Ve
     sets.iter().filter_map(problem).collect()
 }
 
-fn key_problems(layer: &str, file: &LayerFile, sets: &BTreeMap<&str, SetKeys>) -> Vec<Problem> {
+fn key_problems(layer: &str, details: &LayerDetails, sub_layer: &SubLayer, sets: &BTreeMap<&str, SetKeys>) -> Vec<Problem> {
     let mut problems = Vec::new();
-    for (key, placed) in &file.slots {
-        let wrong = |message: String| error_at(layer, Place::Key { key: key.clone() }, message);
+    for (key, placed) in sub_layer.fixed_keys().into_iter().flatten() {
+        let wrong = |message: String| error_at(layer, Place::Key { key: key.clone(), sub_layer: sub_layer.name.to_string() }, message);
         match placeable(key) {
             Err(e) => problems.push(wrong(e.to_string())),
             Ok(key) => problems.extend(missing_on_a_board(key).map(|message| Problem { severity: Severity::Warning, ..wrong(message) })),
         }
-        if !file.sets.contains_key(placed.set()) {
+        if !details.sets().contains_key(placed.set()) {
             problems.push(wrong(format!("the layer's sets don't list {}", placed.set())));
         }
         if let Some(SetKeys::Known(declared)) = sets.get(placed.set())

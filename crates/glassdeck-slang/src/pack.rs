@@ -272,6 +272,7 @@ pub fn check_package_scripts(luau: &LuauChecker, folder: &Path) -> Result<()> {
         PackageType::Effect => effect_problems(luau, folder)?,
         PackageType::KeySet => key_set_problems(luau, folder)?,
         PackageType::Controller => controller_problems(luau, folder)?,
+        PackageType::Layer => return Ok(()),
         PackageType::Widget | PackageType::Background => widget_problems(luau, folder)?,
     };
     refuse_problems(deck.kind.as_str(), deck.api, &checked.check.problems)

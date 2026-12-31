@@ -37,14 +37,17 @@ export const commands = {
 	listWidgets: (options?: InvokeOptions) => typedError<WidgetList, LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
 	listLayers: (options?: InvokeOptions) => typedError<LayerList, LibraryError>(__TAURI_INVOKE("list_layers", undefined, options)),
-	/**  Saves a new layer. Returns its id. */
-	createLayer: (layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("create_layer", { layer }, options)),
+	/**  Saves a new layer, under an id made from its title. */
+	createLayer: (layer: Layer, options?: InvokeOptions) => typedError<CreatedLayer, LibraryError>(__TAURI_INVOKE("create_layer", { layer }, options)),
 	/**
-	 *  Saves over a layer while its content hash is still `opened`, or puts it back when `opened` is null
-	 *  because it was deleted. Returns its new content hash.
+	 *  Saves over a layer while it's still at the revision `opened`, or puts it back when `opened` is null
+	 *  because it was deleted. Returns its new revision.
 	 */
 	saveLayer: (id: string, opened: string | null, layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("save_layer", { id, opened, layer }, options)),
-	deleteLayer: (id: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("delete_layer", { id }, options)),
+	/**  Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled. */
+	importLayer: (options?: InvokeOptions) => typedError<LayerItem | null, LibraryError>(__TAURI_INVOKE("import_layer", undefined, options)),
+	/**  Why `name` can't be a sub-layer's, beside those called `others`. Null when it can. */
+	subLayerNameProblem: (name: string, others: string[], options?: InvokeOptions) => __TAURI_INVOKE<string | null>("sub_layer_name_problem", { name, others }, options),
 	listKeySets: (options?: InvokeOptions) => typedError<KeySetList, LibraryError>(__TAURI_INVOKE("list_key_sets", undefined, options)),
 	createKeySet: (keySet: NewKeySet, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("create_key_set", { keySet }, options)),
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
@@ -301,13 +304,6 @@ export type Applied = {
 	theme: ThemeApplied,
 };
 
-/**  A key layer as the last theme that was applied has it. */
-export type AppliedLayer = {
-	layer: LayerId,
-	/**  The same as its library file's, until that changes */
-	content_hash: string,
-};
-
 /**  A package as the last theme that was applied has it, the built-in background aside. */
 export type AppliedPackage = {
 	package: string,
@@ -320,7 +316,6 @@ export type AppliedPackage = {
 /**  What the last theme that was applied uses. */
 export type AppliedTheme = {
 	packages: AppliedPackage[],
-	layers: AppliedLayer[],
 };
 
 /**  Why Apply didn't reach the keyboard. */
@@ -486,6 +481,12 @@ export type Crash = {
 	id: string,
 	/**  One sentence, such as "Panicked at src/main.rs:120:9, 12 s after starting, build ea909cb". */
 	what: string,
+};
+
+/**  A layer that was just made, with the revision its editor saves over next. */
+export type CreatedLayer = {
+	id: string,
+	revision: string,
 };
 
 /**  How a PNG is cut into frames: `across` by `down` cells, of which the first `frames` play. */
@@ -820,23 +821,25 @@ export type KeyboardLink = { state: "connected" } |
  */
 { state: "incompatible"; keyboard: string | null; host: string; behind: Behind };
 
-/**  A layer as the screens edit it: the file's fields, without its format. */
+/**  A layer as the screens edit it. */
 export type Layer = {
-	name: string,
+	title: string,
+	version: string,
 	/**  Each key set the layer uses, with its settings in this layer */
 	sets: { [key in string]: { [key in string]: Value } },
-	/**  By the id of the key each goes on, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them */
-	slots: { [key in string]: Placed },
+	/**  Topmost first */
+	sub_layers: SubLayer[],
 };
 
-/**  A layer's id in the library, such as `music`. */
+/**  A layer package's qualified id, such as `layer.local.user.music`. */
 export type LayerId = string;
 
 export type LayerItem = {
 	id: string,
 	layer: Layer,
-	/**  The same as the applied layer's, until either changes */
-	content_hash: string,
+	revision: string,
+	/**  What is on each key while only the sub-layers that are on by default are on */
+	shown: { [key in string]: Placed },
 };
 
 export type LayerList = {
@@ -847,7 +850,7 @@ export type LayerList = {
 /**  Ordered from the top of a stack down, so sorting puts High first. */
 export type LayerPriority = "high" | "normal" | "low";
 
-/**  An import put these packages and layers in the library. */
+/**  An import put these packages in the library. */
 export type LibraryChanged = {
 	ids: string[],
 };
@@ -870,7 +873,7 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 /**  A file to import that isn't a `.deck` this build reads; the log says why */
 { kind: "not_a_package" } | 
 /**  A `.deck` to import that holds another type of package */
-{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | { kind: "not_a_background"; reason: string } | 
+{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | { kind: "not_a_background"; reason: string } | { kind: "not_a_layer"; reason: string } | 
 /**  A key effect setting out of range, such as its linger */
 { kind: "invalid_effect"; reason: string } | { kind: "invalid_version"; reason: string } | 
 /**  A preview time that isn't a number of seconds from 0 on */
@@ -881,6 +884,8 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 { kind: "unreadable"; id: string; why: Unopenable } | 
 /**  Files that changed since the editor opened them; saving over `revision` replaces them as they are now */
 { kind: "changed_on_disk"; revision: string } | 
+/**  A layer whose sub-layers can't be saved like that */
+{ kind: "invalid_layer"; reason: string } | 
 /**  A layer deleted since the editor opened it */
 { kind: "deleted_on_disk" } | 
 /**  A resource name, move or file the gallery can't use */
@@ -1352,6 +1357,18 @@ export type Streams = {
 	streams: StreamEntry[],
 };
 
+export type SubLayer = {
+	name: string,
+	on_by_default: boolean,
+	keys: SubLayerKeys,
+};
+
+export type SubLayerKeys = 
+/**  By the id of the key each goes on, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them */
+{ type: "fixed"; slots: { [key in string]: Placed } } | 
+/**  The layer's script fills it */
+{ type: "dynamic" };
+
 /**  What the app has to finish before it quits. */
 export type Task = "keyboard_update" | "backup" | "video_conversion" | "apply";
 
@@ -1424,7 +1441,7 @@ export type TravelRead =
 
 /**  Why a library folder can't be opened as its package. */
 export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable" | 
-/**  A layer file that says something Glassdeck can't use; `reason` says what to write */
+/**  A layer that says something Glassdeck can't use; `reason` says what to write */
 { layer_mistake: {
 	reason: string,
 } };

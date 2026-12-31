@@ -2035,7 +2035,6 @@ dependencies = [
  "glassdeck-api",
  "glassdeck-capture",
  "glassdeck-convert",
- "glassdeck-key-layers",
  "glassdeck-luau",
  "glassdeck-luau-check",
  "glassdeck-mcp",
@@ -2297,6 +2296,7 @@ name = "glassdeck-package"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "glassdeck-key-layers",
  "glassdeck-paths",
  "glassdeck-proto",
  "png",

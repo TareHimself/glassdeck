@@ -32,14 +32,14 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | `run` | What a package's scripts printed, and the error that stopped one |
 | `test_controller` | Which key layers a controller turns on, and when |
 | `script_log` | What the scripts you applied printed, on your PC and on the keyboard, and the errors that stopped them |
-| `make` | A new package or layer in its project folder, the same one the app's New button starts you with |
-| `copy` | A copy of packages and layers from your library in its project folder, pictures and all |
+| `make` | A new package in its project folder, the same one the app's New button starts you with |
+| `copy` | A copy of packages from your library in its project folder, pictures and all |
 | `import` | Everything in its project folder put into your library, or the reason it wasn't |
 | `ask_to_apply` | Your answer to a question in Glassdeck: whether to put its setup on your keyboard |
 
 `make`, `copy` and `import` write files, `ask_to_apply` asks you to change the keyboard, and the rest only read. The first two add files to the project folder and never write over one that's there. `import` is the only one that changes your library, and most AI programs ask you before they use it. The same goes for `ask_to_apply`.
 
-`check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it and their key layers in `layers/`. A layer can use key sets from that folder and from your library.
+`check` takes the id of something in your library, or the full path of a folder on your PC. The folder can be one package, or have several packages in it. A layer can use key sets from that folder and from your library.
 
 A layer names each key by its id, such as `F7` or `PageUp`. `api_types` lists them all. A key that only one kind of keyboard has, such as Insert on ANSI, gives a warning.
 
@@ -53,7 +53,7 @@ A layer names each key by its id, such as `F7` or `PageUp`. `api_types` lists th
 
 The scripts run for real, so a weather widget shows the real weather. A script the AI just wrote can reach the internet too, and some AI programs ask you first. Scripts in a picture never get your secrets, nothing is playing, and they can't press keys on your PC or change its volume.
 
-`keyboard_picture` shows the whole key area: the background, the key effect, the widgets and the keys. It starts from the setup you last applied, and the AI can put other packages and layers in its place, in the picture only. Packages and layers in the AI's project folder are used before the ones in your library. The AI can also hold Fn or Shift, turn on Controlled layers, or look closely at one part. If a live stream is your background, the picture shows the background under it. If you changed something in your library since you applied it, the picture shows it as it is now, and the AI is told.
+`keyboard_picture` shows the whole key area: the background, the key effect, the widgets and the keys. It starts from the setup you last applied, and the AI can put other packages in its place, in the picture only. Packages in the AI's project folder are used before the ones in your library. The AI can also hold Fn or Shift, turn on Controlled layers, or look closely at one part. If a live stream is your background, the picture shows the background under it. If you changed something in your library since you applied it, the picture shows it as it is now, and the AI is told.
 
 Without glassdeckd running, Glassdeck doesn't know what you last applied. The AI is told so, and can start a picture from an empty keyboard instead.
 

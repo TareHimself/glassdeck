@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(read(json!({})), Part::Kept);
         assert_eq!(read(json!({ "controller": null })), Part::Nothing);
         assert_eq!(read(json!({ "controller": "controller.a.b.c" })), Part::Chosen("controller.a.b.c".into()));
-        for asked in [json!({}), json!({ "effect": null }), json!({ "layers": [{ "id": "music", "controlled": true }] })] {
+        for asked in [json!({}), json!({ "effect": null }), json!({ "layers": [{ "id": "layer.local.user.music", "controlled": true }] })] {
             assert_eq!(serde_json::to_value(serde_json::from_value::<ApplyRequest>(asked.clone()).unwrap()).unwrap(), asked);
         }
     }

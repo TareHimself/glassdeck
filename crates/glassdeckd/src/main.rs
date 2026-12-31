@@ -249,7 +249,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     thread::Builder::new().name("link".into()).spawn(move || link::run(&linked, keyboard, rate))?;
     follow_settings(Arc::clone(&uplink))?;
     let held = ActivePackages::open(paths.active.clone())?;
-    let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held, &theme::load_layers(&paths.key_layers)?);
+    let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
     let script_log = Arc::new(ScriptLog::default());
     module_host::start(
@@ -271,11 +271,10 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         uplink,
         keyboard: config.keyboard,
         theme_problem: Mutex::new(current.problem().map(str::to_owned)),
-        applied: Mutex::new(current.applied(&held)?),
+        applied: Mutex::new(current.applied(&held)),
         active: Mutex::new(held),
         large_uploads: Mutex::new(0),
         theme_file: paths.theme.clone(),
-        key_layers_file: paths.key_layers.clone(),
         theme: Mutex::new(current),
         module_host,
         blocked,

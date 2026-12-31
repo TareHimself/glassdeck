@@ -87,7 +87,7 @@ pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "list",
-            description: "List every package and key layer in the user's Glassdeck library: widgets, key effects, backgrounds, key sets, controllers and layers. \
+            description: "List every package in the user's Glassdeck library: widgets, key effects, backgrounds, key sets, controllers and layers. \
                           One that can't be read says why.",
             arguments: arguments(&json!({}), &[]),
             writes: Writes::Nothing,
@@ -95,23 +95,23 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "read",
-            description: "Read a package or layer from the user's Glassdeck library: its text files, and the name and size of the others. A layer's file says what it puts on each key.",
-            arguments: arguments(&json!({ "id": { "type": "string", "description": "An id from `list`, such as widget.local.user.clock, or a layer's, such as music" } }), &["id"]),
+            description: "Read a package from the user's Glassdeck library: its text files, and the name and size of the others. A layer's manifest.json says what it puts on each key.",
+            arguments: arguments(&json!({ "id": { "type": "string", "description": "An id from `list`, such as widget.local.user.clock or layer.local.user.music" } }), &["id"]),
             writes: Writes::Nothing,
             internet: false,
         },
         Tool {
             name: "api_types",
             description: "Get what you need to write a Glassdeck package: the Luau types each of its scripts is checked against, and a small example that passes `check`. \
-                          For a layer, the file format instead. Read this before writing one.",
+                          For a layer, how its manifest.json is written instead. Read this before writing one.",
             arguments: arguments(&json!({ "kind": { "type": "string", "enum": ApiKind::ALL } }), &["kind"]),
             writes: Writes::Nothing,
             internet: false,
         },
         Tool {
             name: "check",
-            description: "Find mistakes in a package or layer, each with its file and line or its key. Checks one from the library, or a project folder: \
-                          one package, or a folder of packages with their layers in layers/. Nothing is changed.",
+            description: "Find mistakes in a package, each with its file and line, or with its key in a layer. Checks one from the library, or a project folder: \
+                          one package, or a folder with packages in it. Nothing is changed.",
             arguments: arguments(
                 &json!({ "target": { "type": "string", "description": "A library id, such as widget.local.user.clock, or a folder's full path, such as C:\\projects\\my-keys" } }),
                 &["target"],
@@ -121,14 +121,14 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "make",
-            description: "Start a package or layer in a project folder: writes the same starter as the app's New button, which passes `check`. The folder is made if it isn't there. \
+            description: "Start a package in a project folder: writes the same starter as the app's New button, which passes `check`. The folder is made if it isn't there. \
                           Nothing is written over, and the user's library isn't changed.",
             arguments: arguments(
                 &json!({
                     "folder": folder_argument(),
                     "kind": { "type": "string", "enum": ApiKind::ALL },
                     "title": { "type": "string", "description": "The name the user sees" },
-                    "id": { "type": "string", "description": "A package's id, such as local.user.clock. Left out, it's made from the title. A layer's always is" }
+                    "id": { "type": "string", "description": "A package's id, such as local.user.clock. Left out, it's made from the title" }
                 }),
                 &["folder", "kind", "title"],
             ),
@@ -137,7 +137,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "copy",
-            description: "Copy packages and layers from the user's library to a project folder with all their files, to change them there. The folder is made if it isn't there. \
+            description: "Copy packages from the user's library to a project folder with all their files, to change them there. The folder is made if it isn't there. \
                           If one is in the folder already, nothing is written. The library isn't changed.",
             arguments: arguments(
                 &json!({ "folder": folder_argument(), "ids": { "type": "array", "items": { "type": "string" }, "description": "Ids from `list`" } }),
@@ -148,7 +148,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "import",
-            description: "Put a project folder's packages and layers in the user's library, all or none. The folder is one package, or has packages in it and their layers in layers/. \
+            description: "Put a project folder's packages in the user's library, all or none. The folder is one package, or has packages in it. \
                           The keyboard only changes once the user applies it, which `ask_to_apply` asks for. If `check` finds mistakes, nothing is imported and you get them. If the user changed or \
                           deleted something since this folder last had it, nothing is imported and you get what differs: put it in your files, then import again with `replace`.",
             arguments: arguments(
@@ -217,11 +217,11 @@ fn keyboard_picture() -> Tool {
         arguments: arguments(
             &json!({
                 "start_from": { "type": "string", "enum": ["keyboard", "empty"], "description": "keyboard: what the user last applied. empty: a dark background and the plain keys. Left out, keyboard" },
-                "folder": { "type": "string", "description": "A project folder's full path. Its packages and layers are used before the library's" },
+                "folder": { "type": "string", "description": "A project folder's full path. Its packages are used before the library's" },
                 "background": chosen_background("Instead of the background", "Where it would run. The picture is the same either way"),
                 "effect": chosen_package("Instead of the key effect"),
                 "widgets": chosen_widgets("Instead of all the widgets, the topmost last. Places and sizes are in keyboard pixels"),
-                "layers": layer_ids("Layer ids, top first, all on, instead of the user's stack"),
+                "layers": layer_ids("Layer ids, such as layer.local.user.music, top first, all on, instead of the user's stack"),
                 "fn_layers": layer_ids("The same for while Fn is held"),
                 "controlled_on": layer_ids("The user's Controlled layers to turn on, by layer id. They are off otherwise"),
                 "keys": keys_argument("Holding Fn or a Shift changes the keys as on the keyboard"),
@@ -310,7 +310,7 @@ fn ask_to_apply() -> Tool {
     let stack = |description: &str| {
         let layer = json!({
             "type": "object",
-            "properties": { "id": { "type": "string", "description": "A layer's id" }, "controlled": { "type": "boolean", "description": "Whether the controller turns it on and off. If not, it's always on" } },
+            "properties": { "id": { "type": "string", "description": "A layer's id, such as layer.local.user.music" }, "controlled": { "type": "boolean", "description": "Whether the controller turns it on and off. If not, it's always on" } },
             "required": ["id", "controlled"],
             "additionalProperties": false
         });

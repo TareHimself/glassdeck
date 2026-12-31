@@ -54,6 +54,8 @@ export function keyOf(sets: KeySetSummary[], set: string, key: string): { set: K
   return found && declared ? { set: found, key: declared } : null;
 }
 
+export const setTitle = (sets: KeySetSummary[], id: string): string => sets.find((s) => s.id === id)?.title ?? id;
+
 /** `key` of `set` as a layer places it: a designed key only changes the look, so it takes no options. */
 export function placedOf(set: string, key: SetKey): Placed {
   return key.design ? { type: "visual", set, id: key.id } : { type: "action", set, id: key.id, options: {} };
@@ -109,14 +111,14 @@ export function layerKeySets(layers: Layer[]): string[] {
  */
 export type LayerDraft = { layer: Layer; editor: string; picked: string | null; opened: OpenedLayer | null };
 
-/** A layer as it was last read or saved, by the content hash a save has to find on disk still. */
-export type OpenedLayer = { name: string; text: string; revision: string };
+/** A layer as it was last read or saved, by the revision a save has to find on disk still. */
+export type OpenedLayer = { title: string; text: string; revision: string };
 
 function openedLayerOf(draft: object): OpenedLayer | null {
   const opened: unknown = "opened" in draft ? draft.opened : null;
-  if (typeof opened !== "object" || opened === null || !("name" in opened) || !("text" in opened) || !("revision" in opened)) return null;
-  const { name, text, revision } = opened;
-  return typeof name === "string" && typeof text === "string" && typeof revision === "string" ? { name, text, revision } : null;
+  if (typeof opened !== "object" || opened === null || !("title" in opened) || !("text" in opened) || !("revision" in opened)) return null;
+  const { title, text, revision } = opened;
+  return typeof title === "string" && typeof text === "string" && typeof revision === "string" ? { title, text, revision } : null;
 }
 
 export function layerDraftOf(state: unknown): LayerDraft | null {
@@ -124,7 +126,7 @@ export function layerDraftOf(state: unknown): LayerDraft | null {
   const draft: unknown = state.layerDraft;
   if (typeof draft !== "object" || draft === null || !("layer" in draft) || !("editor" in draft) || typeof draft.editor !== "string") return null;
   const layer: unknown = draft.layer;
-  if (typeof layer !== "object" || layer === null || !("name" in layer) || typeof layer.name !== "string" || !("sets" in layer) || !("slots" in layer)) return null;
+  if (typeof layer !== "object" || layer === null || !("title" in layer) || typeof layer.title !== "string" || !("sets" in layer) || !("sub_layers" in layer)) return null;
   const picked = "picked" in draft && typeof draft.picked === "string" ? draft.picked : null;
   return { layer: layer as Layer, editor: draft.editor, picked, opened: openedLayerOf(draft) };
 }
@@ -198,10 +200,16 @@ export function useFaces(sets: KeySetSummary[]): (set: string, key: string) => F
 /** Waits out a drag on a colour or a burst of typing before drawing. */
 const REDRAW_MS = 120;
 
+/** The keys to draw at once, by the key each is on, with the options of the sets they are from. */
+export type KeysOnLayer = { sets: Layer["sets"]; slots: Record<string, Placed> };
+
 type PlacedKey = { slot: string; stamp: string; set: KeySetSummary; setOptions: Layer["sets"][string]; placed: Placed; on: OnKey };
 
+/** What is on a layer's keys while only its sub-layers that are on by default are on. */
+export const shownKeys = (item: LayerItem): KeysOnLayer => ({ sets: item.layer.sets, slots: item.shown });
+
 /** The layers' actions. Each draws by itself, because it can look different by its options, its key and that key's label. */
-function placedActions(sets: KeySetSummary[], layers: Layer[], withFn: boolean): PlacedKey[] {
+function placedActions(sets: KeySetSummary[], layers: KeysOnLayer[], withFn: boolean): PlacedKey[] {
   return layers.flatMap((layer, n) =>
     Object.entries(layer.slots).flatMap(([slot, placed]) => {
       const set = sets.find((s) => s.id === placed.set && !s.problem);
@@ -226,7 +234,7 @@ async function drawPlaced({ stamp, set, setOptions, placed, on }: PlacedKey) {
 }
 
 /** The face of the key in a slot of the `n`th layer, drawn with its options and on its key, `withFn` or not. A changed key keeps its last face until the new one is drawn. */
-export function usePlacedFaces(sets: KeySetSummary[], layers: Layer[], withFn = false): (n: number, slot: string) => Face | null {
+export function usePlacedFaces(sets: KeySetSummary[], layers: KeysOnLayer[], withFn = false): (n: number, slot: string) => Face | null {
   const faceOf = useFaces(sets);
   const drawn = useFaceStore((s) => s.drawn);
   const last = useRef(new Map<string, string>());

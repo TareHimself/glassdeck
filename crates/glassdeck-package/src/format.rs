@@ -181,7 +181,7 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
         Kind::Background(Content::Canvas(canvas)) => F::canvas_needs(canvas)?,
         Kind::Widget(_) | Kind::Controller(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => vec![KEYBOARD_SCRIPT.into()],
         // A set of only designed keys has no code
-        Kind::KeySet(_) => Vec::new(),
+        Kind::KeySet(_) | Kind::Layer(_) => Vec::new(),
         Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_needs(),
     })
 }
@@ -190,6 +190,7 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
 pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &EntryName) -> bool {
     match name.kind() {
         EntryKind::Manifest => false,
+        EntryKind::Script(_) if matches!(kind, Kind::Layer(_)) => false,
         EntryKind::Script(script) => F::SCRIPTS.contains(script) || (matches!(kind, Kind::KeySet(_)) && *script == ScriptFile::Options),
         EntryKind::Resource(resource) => holds_resources(kind) && F::RESOURCES.contains(&resource.kind),
         EntryKind::ShaderSource | EntryKind::Other => {
@@ -197,7 +198,7 @@ pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &EntryName) -> b
                 || match kind {
                     Kind::Background(Content::Canvas(canvas)) => F::canvas_may_hold(canvas, name.as_str()),
                     Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_may_hold(name.as_str()),
-                    Kind::Background(Content::Video { .. } | Content::Image { .. }) | Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => false,
+                    Kind::Background(Content::Video { .. } | Content::Image { .. }) | Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) | Kind::Layer(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => false,
                 }
         }
     }

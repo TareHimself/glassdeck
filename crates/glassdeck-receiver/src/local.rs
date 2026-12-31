@@ -63,6 +63,7 @@ impl LocalBackground {
             Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),
             Kind::KeySet(_) => bail!("{} is a key set, not a background", background.id()),
             Kind::Controller(_) => bail!("{} is a controller, not a background", background.id()),
+            Kind::Layer(_) => bail!("{} is a layer, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
             Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, layout, log, stopped).map(Self::Canvas),
             Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, registrar, mailbox, log, stopped).map(Self::Image),

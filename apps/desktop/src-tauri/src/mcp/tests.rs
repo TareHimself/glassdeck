@@ -27,7 +27,7 @@ use glassdeck_api::KeyboardLink;
 use crate::glassdeckd::GlassdeckdError;
 use crate::boards::{Workshop, build_ahead};
 use crate::native::native_for_tests;
-use crate::projects::{AppliedSetup, ItemId, RunningApp};
+use crate::projects::{AppliedSetup, RunningApp};
 
 /// Tests that run together share one queue for pictures.
 const ANSWER_WITHIN: Duration = Duration::from_mins(3);
@@ -73,11 +73,11 @@ struct BuildsIn {
 }
 
 impl RunningApp for App {
-    fn check_idle(&self, _: &ItemId) -> anyhow::Result<()> {
+    fn check_idle(&self, _: &QualifiedId) -> anyhow::Result<()> {
         Ok(())
     }
 
-    fn library_changed(&self, ids: &[ItemId]) {
+    fn library_changed(&self, ids: &[QualifiedId]) {
         self.changed.0.lock().unwrap().extend(ids.iter().map(|id| id.as_str().to_owned()));
     }
 
@@ -168,10 +168,31 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-fn add_layer(into: &Path, id: &str, layer: &Value) {
-    let folder = into.join("layers");
+const MUSIC: &str = "layer.local.user.music";
+
+fn add_layer(into: &Path, name: &str, manifest: &Value) {
+    let folder = into.join(format!("layer.local.user.{name}"));
+    let mut manifest = manifest.clone();
+    manifest["id"] = json!(format!("local.user.{name}"));
     fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join(format!("{id}.layer.json")), serde_json::to_vec_pretty(layer).unwrap()).unwrap();
+    fs::write(folder.join("manifest.json"), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+}
+
+/// A layer whose one sub-layer has `slots`.
+fn layer(title: &str, sets: &Value, slots: &Value) -> Value {
+    let sub_layers = json!([{ "name": "main", "type": "fixed", "on_by_default": true, "slots": slots }]);
+    layer_with(title, sets, &sub_layers)
+}
+
+fn layer_with(title: &str, sets: &Value, sub_layers: &Value) -> Value {
+    json!({
+        "format": 1, "api": glassdeck_package::API, "title": title, "version": "1.0.0", "type": "layer",
+        "details": { "format": 1, "sets": sets, "sub_layers": sub_layers }
+    })
+}
+
+fn empty_layer(title: &str) -> Value {
+    layer(title, &json!({}), &json!({}))
 }
 
 /// Adds a key drawn from a picture to the key set in `folder`.
@@ -254,10 +275,10 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
     let broken = add_sample(&room.library(), "effects/ripple");
     fs::write(room.library().join(&broken).join("manifest.json"), "{ \"format\": 1,").unwrap();
     fs::create_dir(room.library().join("widget.local.user.empty")).unwrap();
-    add_layer(&room.library(), "music", &json!({ "format": 1, "name": "Music" }));
-    add_layer(&room.library(), "Loud", &json!({ "format": 1, "name": "Loud" }));
-    add_layer(&room.library(), "later", &json!({ "format": 99, "name": "Later" }));
-    fs::write(room.library().join("layers/music.json"), "{}").unwrap();
+    add_layer(&room.library(), "music", &empty_layer("Music"));
+    let mut later = empty_layer("Later");
+    later["details"]["format"] = json!(99);
+    add_layer(&room.library(), "later", &later);
     block_on(async {
         let app = open_app(&room).await;
         let mut ai = Ai::start(room.connection_file()).await;
@@ -267,16 +288,13 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
 
         let listed = ai.call("list", json!({})).await.unwrap();
         let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();
-        assert_eq!(listed["items"].as_array().unwrap().len(), 7);
+        assert_eq!(listed["items"].as_array().unwrap().len(), 5);
         assert_eq!((item(&clock)["type"].as_str(), item(&clock)["title"].as_str()), (Some("widget"), Some("Clock")));
         assert!(item(&clock)["version"].is_string());
-        assert_eq!((item("music")["type"].as_str(), item("music")["title"].as_str()), (Some("layer"), Some("Music")));
+        assert_eq!(item(MUSIC), json!({ "id": MUSIC, "type": "layer", "title": "Music", "version": "1.0.0" }));
         assert_eq!(item(&broken)["type"], "effect");
         assert!(item(&broken)["unreadable"].as_str().unwrap().contains("EOF"));
-        for misnamed in ["Loud.layer.json", "music.json"] {
-            assert!(item(misnamed)["unreadable"].as_str().unwrap().contains("named <id>.layer.json"), "{misnamed}");
-        }
-        assert!(item("later")["unreadable"].as_str().unwrap().contains("99"));
+        assert!(item("layer.local.user.later")["unreadable"].as_str().unwrap().contains("99"));
         for listed in listed["items"].as_array().unwrap().iter().filter(|item| item["unreadable"].is_null()) {
             assert!(ai.call("read", json!({ "id": listed["id"] })).await.is_ok(), "listed but not read: {listed}");
         }
@@ -286,7 +304,7 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
 }
 
 #[test]
-fn an_ai_reads_a_packages_and_a_layers_files() {
+fn an_ai_reads_the_files_of_a_package() {
     let room = Room::new("read");
     let clock = add_sample(&room.library(), "widgets/clock");
     let assets = room.library().join(&clock).join("assets/keyboard");
@@ -294,7 +312,7 @@ fn an_ai_reads_a_packages_and_a_layers_files() {
     fs::write(assets.join("dot.png"), [0x89, b'P', b'N', b'G', 0, 1]).unwrap();
     fs::write(assets.join("large.txt"), "x".repeat(256 * 1024 + 1)).unwrap();
     fs::write(assets.join("limit.txt"), "x".repeat(256 * 1024)).unwrap();
-    add_layer(&room.library(), "music", &json!({ "format": 1, "name": "Music" }));
+    add_layer(&room.library(), "music", &empty_layer("Music"));
     block_on(async {
         let app = open_app(&room).await;
         let mut ai = Ai::start(room.connection_file()).await;
@@ -306,7 +324,7 @@ fn an_ai_reads_a_packages_and_a_layers_files() {
         assert_eq!(file("assets/keyboard/large.txt"), json!({ "name": "assets/keyboard/large.txt", "size": 256 * 1024 + 1 }));
         assert!(file("assets/keyboard/limit.txt")["text"].is_string());
 
-        let layer = ai.call("read", json!({ "id": "music" })).await.unwrap();
+        let layer = ai.call("read", json!({ "id": MUSIC })).await.unwrap();
         assert!(layer["files"][0]["text"].as_str().unwrap().contains("Music"));
         for wrong in ["widget.local.user.nope", "nope", "../library", "C:\\Windows"] {
             assert!(ai.call("read", json!({ "id": wrong })).await.is_err(), "{wrong} was read");
@@ -435,22 +453,18 @@ fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
     fs::write(room.project().join(&own).join("config.luau"), "action(\"mine\", \"Mine\")\n").unwrap();
     fs::write(room.project().join(&own).join("keyboard.luau"), "").unwrap();
     let nowhere = "key_set.local.user.nowhere";
-    let wrong = json!({
-        "format": 1, "name": "Wrong",
-        "sets": { &media: {}, nowhere: {} },
-        "slots": {
-            "F7": { "set": media, "id": "plya", "type": "action" },
-            "F8": { "set": nowhere, "id": "a", "type": "action" },
-            "KC_F9": { "set": media, "id": "play", "type": "action" },
-            "Pause": { "set": media, "id": "play", "type": "action" },
-            "F11": { "set": media, "id": "play", "type": "visual" },
-            "F10": { "set": shortcuts, "id": "mine", "type": "action" },
-        }
-    });
-    let right = json!({
-        "format": 1, "name": "Right", "sets": { &media: {}, &own: {} },
-        "slots": { "F7": { "set": media, "id": "play", "type": "action" }, "F3": { "set": own, "id": "mine", "type": "action" } }
-    });
+    let wrong = layer("Wrong", &json!({ &media: {}, nowhere: {} }), &json!({
+        "F7": { "set": media, "id": "plya", "type": "action" },
+        "F8": { "set": nowhere, "id": "a", "type": "action" },
+        "KC_F9": { "set": media, "id": "play", "type": "action" },
+        "Pause": { "set": media, "id": "play", "type": "action" },
+        "F11": { "set": media, "id": "play", "type": "visual" },
+        "F10": { "set": shortcuts, "id": "mine", "type": "action" },
+    }));
+    let right = layer("Right", &json!({ &media: {}, &own: {} }), &json!({
+        "F7": { "set": media, "id": "play", "type": "action" },
+        "F3": { "set": own, "id": "mine", "type": "action" }
+    }));
     add_layer(&room.project(), "wrong", &wrong);
     add_layer(&room.project(), "right", &right);
     add_layer(&room.library(), "right", &right);
@@ -459,7 +473,7 @@ fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
         let mut ai = Ai::start(room.connection_file()).await;
         let report = ai.check(room.project().to_str().unwrap()).await;
         let problems = report["problems"].as_array().unwrap();
-        let found: BTreeMap<String, &Value> = problems.iter().map(|p| (format!("{} {}", p["in"].as_str().unwrap(), p["key"].as_str().unwrap_or("-")), p)).collect();
+        let found: BTreeMap<String, &Value> = problems.iter().map(|p| (format!("{} {}", p["in"].as_str().unwrap().trim_start_matches("layer.local.user."), p["key"].as_str().unwrap_or("-")), p)).collect();
         assert_eq!(found.keys().collect::<Vec<_>>(), ["wrong -", "wrong F10", "wrong F11", "wrong F7", "wrong KC_F9", "wrong Pause"], "{report:#}");
         assert!(found["wrong -"]["message"].as_str().unwrap().contains(nowhere));
         assert!(found["wrong F7"]["message"].as_str().unwrap().contains("no action plya; it has mute"));
@@ -467,7 +481,7 @@ fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
         assert!(found["wrong KC_F9"]["message"].as_str().unwrap().contains("write F9"));
         assert_eq!(found["wrong Pause"]["severity"], "warning");
 
-        let library = ai.check("right").await;
+        let library = ai.check("layer.local.user.right").await;
         assert_eq!(library["problems"].as_array().unwrap().len(), 1, "the library's own set has no key mine: {library:#}");
         assert_eq!(library["problems"][0]["key"], "F3");
         app.abort();
@@ -504,7 +518,7 @@ fn the_tools_that_read_change_no_file() {
         add_sample(&folder, "widgets/clock");
         add_sample(&folder, "canvases/gradient");
         add_sample(&folder, "key-sets/media");
-        add_layer(&folder, "music", &json!({ "format": 1, "name": "Music" }));
+        add_layer(&folder, "music", &empty_layer("Music"));
     }
     let before = [files_of(&room.library()), files_of(&room.project())];
     block_on(async {

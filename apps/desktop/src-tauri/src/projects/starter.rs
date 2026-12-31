@@ -1,4 +1,4 @@
-//! Starts packages and layers with what the app's New buttons write.
+//! Starts packages with what the app's New buttons write.
 
 use std::path::Path;
 
@@ -7,12 +7,12 @@ use glassdeck_mcp::{ApiKind, Made};
 use glassdeck_package::{PackageId, PackageType, QualifiedId};
 use glassdeck_paths::DataFolder;
 
-use super::{ItemId, ProjectFolder, alone};
+use super::{ProjectFolder, alone};
 use crate::backgrounds::{NewBackground, NewContent, create_background};
 use crate::check::Folders;
 use crate::controllers::write_controller;
 use crate::effects::{NewEffect, Program, create_effect};
-use crate::key_layers::{Layer, NewKeySet, create_key_set, create_layer, in_own_folder};
+use crate::key_layers::{Layer, NewKeySet, create_key_set, in_own_folder, write_layer};
 use crate::library::{Dims, LibraryError, NewPackage, NewWidget, Sizing, create_widget};
 
 /// Writes a starter into the project folder `folder`.
@@ -21,25 +21,17 @@ pub fn make(folder: &str, kind: ApiKind, title: &str, id: Option<&str>, folders:
     let _alone = alone();
     in_own_folder(&folders.scratch, |made_in| {
         let id = write_starter(made_in, kind, title, id, &folders.scratch)?;
-        ensure!(!id.place_in(&folders.library).exists(), "the library has {id} already, so nothing was written. Use `copy` to change that one, or give this another {}", names_it(kind));
+        ensure!(!folders.library.join(id.as_str()).exists(), "the library has {id} already, so nothing was written. Use `copy` to change that one, or give this another id");
         project.check_free(std::slice::from_ref(&id))?;
-        let from = id.place_in(made_in);
+        let from = made_in.join(id.as_str());
         let files = project.add(&[(id.clone(), from)])?;
         Ok(Made { id: id.as_str().to_owned(), files })
     })
 }
 
-fn names_it(kind: ApiKind) -> &'static str {
-    if kind == ApiKind::Layer { "title" } else { "id" }
-}
-
 /// Writes one in `root`, which is laid out like a library.
-pub fn write_starter(root: &Path, kind: ApiKind, title: &str, id: Option<&str>, scratch: &Path) -> Result<ItemId> {
-    let Some(package_type) = package_type(kind) else {
-        ensure!(id.is_none(), "a layer's id is made from its title, so leave `id` out");
-        let layer = Layer { name: title.trim().to_owned(), sets: Default::default(), slots: Default::default() };
-        return ItemId::parse(&create_layer(root, layer).map_err(plain)?);
-    };
+pub fn write_starter(root: &Path, kind: ApiKind, title: &str, id: Option<&str>, scratch: &Path) -> Result<QualifiedId> {
+    let package_type = package_type(kind);
     let package = package_id(package_type, title, id)?;
     let (title, id) = (title.to_owned(), package.id().to_string());
     match kind {
@@ -49,21 +41,20 @@ pub fn write_starter(root: &Path, kind: ApiKind, title: &str, id: Option<&str>, 
         ApiKind::Canvas => create_background(root, NewBackground { title, id, content: NewContent::Canvas }).map(drop),
         ApiKind::KeySet => create_key_set(root, NewKeySet { title, id }, scratch).map(drop),
         ApiKind::Controller => NewPackage::parse(package_type, &title, &id).and_then(|new| write_controller(root, &new)).map(drop),
-        ApiKind::Layer => unreachable!("it has no package type"),
+        ApiKind::Layer => NewPackage::parse(package_type, &title, &id).and_then(|new| write_layer(root, &new, &Layer::starting(&title))).map(drop),
     }
     .map_err(plain)?;
-    Ok(ItemId::Package(package))
+    Ok(package)
 }
 
-/// None for a layer, which isn't a package.
-fn package_type(kind: ApiKind) -> Option<PackageType> {
+fn package_type(kind: ApiKind) -> PackageType {
     match kind {
-        ApiKind::Widget => Some(PackageType::Widget),
-        ApiKind::ScriptEffect | ApiKind::ShaderEffect => Some(PackageType::Effect),
-        ApiKind::Canvas => Some(PackageType::Background),
-        ApiKind::KeySet => Some(PackageType::KeySet),
-        ApiKind::Controller => Some(PackageType::Controller),
-        ApiKind::Layer => None,
+        ApiKind::Widget => PackageType::Widget,
+        ApiKind::ScriptEffect | ApiKind::ShaderEffect => PackageType::Effect,
+        ApiKind::Canvas => PackageType::Background,
+        ApiKind::KeySet => PackageType::KeySet,
+        ApiKind::Controller => PackageType::Controller,
+        ApiKind::Layer => PackageType::Layer,
     }
 }
 

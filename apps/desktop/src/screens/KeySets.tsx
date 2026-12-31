@@ -137,7 +137,7 @@ export function ChooseKeySet() {
     <Stack gap="lg">
       <Inline gap="lg" wrap as="header">
         <div className="flex-1">
-          <QuietButton onClick={() => backTo({ ...draft, picked: null })}>← {layer.name}</QuietButton>
+          <QuietButton onClick={() => backTo({ ...draft, picked: null })}>← {layer.title}</QuietButton>
           <Title>Add a key set</Title>
         </div>
         {box}

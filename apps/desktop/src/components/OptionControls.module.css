@@ -176,8 +176,12 @@
   font-weight: 600;
 }
 
-.list[data-layout="stacked"] .choiceRow {
+.list[data-layout="stacked"] :is(.choiceRow, .textRow) {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-sm);
+}
+
+.list[data-layout="stacked"] .textRow .field {
+  width: 100%;
 }

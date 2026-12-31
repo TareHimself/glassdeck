@@ -1,4 +1,4 @@
-//! Finds mistakes in packages and layers, from the library or from a project folder that is laid out like it.
+//! Finds mistakes in packages, from the library or from a project folder that is laid out like it.
 
 mod layers;
 mod package;
@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use glassdeck_mcp::{CheckReport, Place, Problem};
-use glassdeck_package::MANIFEST;
+use glassdeck_package::{MANIFEST, QualifiedId};
 
 use problem::error_at;
-use project::{FoundPackage, Project, name_of};
+use project::{FoundPackage, LAYERS_FOLDER, OLD_LAYER_EXTENSION, Project, name_of};
 
-use crate::projects::ItemId;
+use crate::projects::{find_in_library, package_id};
 
 /// The folders a check reads, and `scratch`, the only one it writes in.
 pub struct Folders {
@@ -27,7 +27,7 @@ pub struct Folders {
 /// What to check, as an AI names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    Item(ItemId),
+    Package(QualifiedId),
     Folder(PathBuf),
 }
 
@@ -36,32 +36,36 @@ impl Target {
         if Path::new(text).is_absolute() {
             return Ok(Self::Folder(text.into()));
         }
-        ItemId::parse(text).map(Self::Item).map_err(|_| anyhow!("{text:?} is neither a library id, such as widget.local.user.clock, nor a folder's full path"))
+        package_id(text).map(Self::Package).map_err(|e| anyhow!("{e}. A project folder is named by its full path"))
     }
 }
 
 /// Checks `target`: a library id, or a folder's full path.
 pub fn check(target: &str, folders: &Folders) -> Result<CheckReport> {
     let project = match Target::parse(target)? {
-        Target::Item(id) => Project::library_item(&folders.library, &id)?,
+        Target::Package(id) => Project::one(find_in_library(&id, &folders.library)?),
         Target::Folder(folder) => Project::folder(&folder)?,
     };
     check_project(&project, folders)
 }
 
 pub fn check_project(project: &Project, folders: &Folders) -> Result<CheckReport> {
-    let mut report = CheckReport { problems: repeated_ids(&project.packages), checked: Vec::new() };
+    let mut report = CheckReport { problems: project.old_layers.iter().map(|file| old_layer(file)).chain(repeated_ids(&project.packages)).collect(), checked: Vec::new() };
     for package in &project.packages {
-        let (checked, problems) = package::check_package(package, folders)?;
-        report.checked.push(checked);
-        report.problems.extend(problems);
-    }
-    for layer in &project.layers {
-        let (checked, problems) = layers::check_layer(layer, |set| layers::set_keys(set, project, folders));
+        let (checked, problems) = package::check_package(package, project, folders)?;
         report.checked.push(checked);
         report.problems.extend(problems);
     }
     Ok(report)
+}
+
+/// A layer from before layers were packages.
+fn old_layer(file: &Path) -> Problem {
+    let name = name_of(file);
+    let id = name.strip_suffix(OLD_LAYER_EXTENSION).unwrap_or(&name).to_owned();
+    let place = Place::File { file: format!("{LAYERS_FOLDER}/{name}"), line: None, column: None };
+    let message = "a layer is a package now. Use `make` with kind \"layer\", put this file's `sets` under `details` in the new manifest.json and its `slots` in the sub-layer main, then delete this file";
+    error_at(&id, place, message.to_owned())
 }
 
 /// Glassdeck keeps one package per id, so of two with the same one, only one could be in the library.
@@ -80,10 +84,9 @@ mod tests {
 
     #[test]
     fn a_target_is_a_library_id_or_a_full_path() {
-        assert_eq!(Target::parse("widget.local.user.clock").unwrap(), Target::Item(ItemId::parse("widget.local.user.clock").unwrap()));
-        assert_eq!(Target::parse("music").unwrap(), Target::Item(ItemId::parse("music").unwrap()));
+        assert_eq!(Target::parse("widget.local.user.clock").unwrap(), Target::Package(QualifiedId::parse("widget.local.user.clock").unwrap()));
         assert_eq!(Target::parse("C:\\projects\\keys").unwrap(), Target::Folder("C:\\projects\\keys".into()));
-        for wrong in ["", "projects\\keys", "../music", "C:keys"] {
+        for wrong in ["", "music", "projects\\keys", "../music", "C:keys"] {
             assert!(Target::parse(wrong).is_err(), "{wrong:?} was taken");
         }
     }

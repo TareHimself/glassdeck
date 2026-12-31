@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { StackEntry } from "../src/bindings";
+import type { Layer, StackEntry } from "../src/bindings";
 import { dropped } from "../src/keyLayers";
+import { slotsOf } from "../src/subLayers";
 
 const entry = (layer: string, priority: StackEntry["priority"]): StackEntry => ({ layer, priority, controlled: false });
 
@@ -11,6 +12,9 @@ test("a dropped layer takes the priority of where it lands, before or after a ro
   expect(dropped(stack, "music", { over: null, priority: "low", after: true }).at(-1)).toEqual(entry("music", "low"));
   expect(dropped(stack, "desk", { over: "desk", priority: "normal", after: true })).toBe(stack);
 });
+
+/** What a layer with one sub-layer has on its keys. */
+const mainSlots = (layer: Layer | undefined) => layer?.sub_layers.map(slotsOf)[0];
 
 const toKeyLayers = async (page: Page) => {
   await page.goto("/");
@@ -32,12 +36,12 @@ test("the Key layers tab shows each stack's layers by priority and applies the c
   await page.getByRole("button", { name: "Add Streaming" }).click();
   await expect(page.getByRole("heading", { name: "Fn layers" })).toBeVisible();
   await page.getByRole("radiogroup", { name: "How Streaming turns on" }).getByRole("radio", { name: "Controlled" }).click();
-  await expect(page.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/layers/streaming");
+  await expect(page.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/layers/layer.local.user.streaming");
 
   await page.getByRole("button", { name: "Apply to keyboard" }).click();
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible();
   const applied = await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.fn);
-  expect(applied).toEqual([entry("fn-tools", "normal"), { layer: "streaming", priority: "normal", controlled: true }]);
+  expect(applied).toEqual([entry("layer.local.user.fn-tools", "normal"), { layer: "layer.local.user.streaming", priority: "normal", controlled: true }]);
 
   await page.getByRole("button", { name: "Remove Streaming from Fn" }).click();
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeVisible();
@@ -70,7 +74,7 @@ test("a layer's grip drags it to another priority, by mouse or by keyboard", asy
   await page.mouse.up();
   await expect(page.getByText("Drag a layer here")).toBeVisible();
   await applyAfterDrop(page);
-  expect(await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.base)).toEqual([entry("music", "high"), entry("desk", "low")]);
+  expect(await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.base)).toEqual([entry("layer.local.user.music", "high"), entry("layer.local.user.desk", "low")]);
 
   await grip.focus();
   await page.keyboard.press("Space");
@@ -82,7 +86,7 @@ test("a layer's grip drags it to another priority, by mouse or by keyboard", asy
   await expect(page.getByRole("status").filter({ hasText: "Desk moved to Normal priority." })).toBeAttached();
   await expect(page.getByText("Drag a layer here")).toBeVisible();
   await applyAfterDrop(page);
-  expect(await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.base)).toEqual([entry("music", "high"), entry("desk", "normal")]);
+  expect(await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.base)).toEqual([entry("layer.local.user.music", "high"), entry("layer.local.user.desk", "normal")]);
 });
 
 test("an edited layer the theme uses needs applying again", async ({ page }) => {
@@ -126,17 +130,18 @@ test("the Layer editor places a key dragged onto the keyboard", async ({ page })
   await expect(page.getByText("Prevented")).toBeVisible();
   await expect(async () => {
     await page.getByRole("button", { name: "Save" }).click({ timeout: 1000 });
-    await expect(page).toHaveURL(/\/layers\/keys$/, { timeout: 1000 });
+    await expect(page).toHaveURL(/\/layers\/layer\.local\.user\.keys$/, { timeout: 1000 });
   }).toPass();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
 
   const media = "key_set.local.user.media";
-  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "keys")?.layer);
+  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "layer.local.user.keys")?.layer);
   expect(saved?.sets).toEqual({ [media]: {} });
-  expect(saved?.slots).toEqual({ F8: { type: "action", set: media, id: "play", options: {} }, F9: { type: "action", set: media, id: "next", options: {} } });
+  expect(mainSlots(saved)).toEqual({ F8: { type: "action", set: media, id: "play", options: {} }, F9: { type: "action", set: media, id: "next", options: {} } });
 
-  await page.getByRole("button", { name: "Remove from this layer" }).click();
-  await expect(page.getByText("Nothing here in this layer. Drag a key here from below.")).toBeVisible();
+  await page.getByRole("button", { name: "Remove from main" }).click();
+  await expect(page.getByRole("tab", { name: "Key" })).toBeDisabled();
+  await expect(page.getByText("1 key placed")).toBeVisible();
   await page.getByRole("button", { name: "Take Media out of this layer" }).click();
   await expect(page.getByText("0 keys placed")).toBeVisible();
 });
@@ -228,7 +233,7 @@ test("saving a key set draws its actions on layers again", async ({ page }) => {
 
 test("the Layer editor saves scripted keys as actions and designed keys as visuals", async ({ page }) => {
   const obs = "key_set.local.user.obs";
-  await page.goto("/layers/streaming");
+  await page.goto("/layers/layer.local.user.streaming");
   await page.getByRole("button", { name: "Drag Record onto a key" }).dragTo(page.getByRole("button", { name: "1", exact: true }), { steps: 6 });
   await page.getByRole("button", { name: "Drag Clip onto a key" }).dragTo(page.getByRole("button", { name: "PgUp", exact: true }), { steps: 6 });
   await expect(page.getByText("Sent", { exact: true })).toBeVisible();
@@ -237,14 +242,14 @@ test("the Layer editor saves scripted keys as actions and designed keys as visua
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("button", { name: "Saved" })).toBeVisible({ timeout: 500 });
   }).toPass();
-  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "streaming")?.layer);
-  expect(saved?.slots.Digit1).toEqual({ type: "action", set: obs, id: "record", options: {} });
-  expect(saved?.slots.PageUp).toEqual({ type: "visual", set: obs, id: "clip" });
+  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "layer.local.user.streaming")?.layer);
+  expect(mainSlots(saved)?.Digit1).toEqual({ type: "action", set: obs, id: "record", options: {} });
+  expect(mainSlots(saved)?.PageUp).toEqual({ type: "visual", set: obs, id: "clip" });
 });
 
 test("a layer sets its key sets' options from the gear, and each placed key's on its card", async ({ page }) => {
   const obs = "key_set.local.user.obs";
-  await page.goto("/layers/streaming");
+  await page.goto("/layers/layer.local.user.streaming");
   await page.getByRole("button", { name: "F2, Scene" }).click();
   await expect(page.getByRole("spinbutton", { name: "Scene" })).toHaveValue("1");
   const face = page.getByRole("button", { name: "F2, Scene" }).locator("img");
@@ -264,12 +269,12 @@ test("a layer sets its key sets' options from the gear, and each placed key's on
 
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
-  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "streaming")?.layer);
-  expect(saved?.slots.F2).toEqual({ type: "action", set: obs, id: "scene", options: { number: 5 } });
+  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "layer.local.user.streaming")?.layer);
+  expect(mainSlots(saved)?.F2).toEqual({ type: "action", set: obs, id: "scene", options: { number: 5 } });
 });
 
 test("a key set without options has no gear in a layer", async ({ page }) => {
-  await page.goto("/layers/desk");
+  await page.goto("/layers/layer.local.user.desk");
   await expect(page.getByRole("button", { name: "Media 6" })).toBeVisible();
   await expect(page.getByRole("button", { name: /settings$/ })).toHaveCount(0);
 });

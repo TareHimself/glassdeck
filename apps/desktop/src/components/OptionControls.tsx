@@ -80,7 +80,7 @@ function Control({ option, changed, segmented, onChange }: { option: OptionView;
       );
     case "text":
       return (
-        <label className={styles.row}>
+        <label className={`${styles.row} ${styles.textRow}`}>
           <Label option={option} changed={changed} />
           <Input
             id={id}

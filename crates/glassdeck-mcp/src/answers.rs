@@ -8,11 +8,11 @@ pub struct Listing {
     pub items: Vec<Listed>,
 }
 
-/// A package or layer in the library.
+/// A package in the library.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Listed {
     pub id: String,
-    /// `layer`, or the package's type
+    /// The package's type
     #[serde(rename = "type")]
     pub kind: &'static str,
     #[serde(flatten)]
@@ -23,8 +23,6 @@ pub struct Listed {
 #[serde(untagged)]
 pub enum ListedState {
     Package { title: String, version: String },
-    /// Layers have no version
-    Layer { title: String },
     Unreadable { unreadable: String },
 }
 
@@ -84,7 +82,7 @@ pub struct CheckReport {
     pub checked: Vec<Checked>,
 }
 
-/// A package or layer that was checked, and the files the check got to.
+/// A package that was checked, and the files the check got to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Checked {
     #[serde(rename = "in")]
@@ -94,7 +92,7 @@ pub struct Checked {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Problem {
-    /// The package's or layer's id
+    /// The package's id
     #[serde(rename = "in")]
     pub within: String,
     #[serde(flatten)]
@@ -114,8 +112,8 @@ pub enum Place {
         #[serde(skip_serializing_if = "Option::is_none")]
         column: Option<u32>,
     },
-    /// The id of the key a layer puts something on, such as `F7`
-    Key { key: String },
+    /// The id of the key a layer puts something on, such as `F7`, and the sub-layer it does that in
+    Key { key: String, sub_layer: String },
     Unknown {},
 }
 

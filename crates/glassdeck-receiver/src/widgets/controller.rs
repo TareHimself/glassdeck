@@ -126,9 +126,9 @@ mod tests {
 
     const DOC: &str = r#"{
         "layers": {
-            "game": { "format": 1, "name": "Game", "sets": { "key_set.local.user.shortcuts": {} },
-                "slots": { "F8": { "set": "key_set.local.user.shortcuts", "id": "lock", "type": "action" } } } },
-        "stacks": { "base": [ { "layer": "game", "controlled": true } ] },
+            "layer.local.user.game": { "title": "Game", "details": { "sets": { "key_set.local.user.shortcuts": {} },
+                "sub_layers": [ { "name": "main", "type": "fixed", "on_by_default": true, "slots": { "F8": { "set": "key_set.local.user.shortcuts", "id": "lock", "type": "action" } } } ] } } },
+        "stacks": { "base": [ { "layer": "layer.local.user.game", "controlled": true } ] },
         "key_sets": { "key_set.local.user.shortcuts": { "lock": { "type": "action", "title": "Lock", "prevents_default": true } } },
         "controller": "controller.local.user.keys"
     }"#;

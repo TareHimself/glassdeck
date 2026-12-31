@@ -9,8 +9,10 @@ use glassdeck_layout::keymap::Keymap;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+pub mod details;
 pub mod doc;
 pub mod preview;
+pub mod sub_layers;
 
 /// The key scanner's keymap and masks both have room for this many keys per firmware layer.
 pub const MAX_SLOTS: usize = 96;
@@ -73,7 +75,7 @@ pub struct SetId(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SetKeyId(pub String);
 
-/// A layer's id in the library, such as `music`.
+/// A layer package's qualified id, such as `layer.local.user.music`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 pub struct LayerId(pub String);
@@ -93,7 +95,7 @@ pub struct Placement {
 /// A library layer's keys, on slots.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
-    pub name: String,
+    pub title: String,
     pub slots: BTreeMap<Slot, Placement>,
 }
 
@@ -158,14 +160,14 @@ pub fn active<'a>(stack: &[StackEntry], library: &'a Library, controlled_on: &BT
     on_top_first(stack, controlled_on).into_iter().map(|e| library.get(&e.layer).ok_or_else(|| MissingLayer(e.layer.clone()))).collect()
 }
 
-/// The names a controller switches Controlled layers by, from either stack.
+/// The titles a controller switches Controlled layers by, from either stack.
 pub fn controlled_names(stacks: &Stacks, library: &Library) -> BTreeSet<String> {
-    controlled(stacks, library).map(|(_, layer)| layer.name.clone()).collect()
+    controlled(stacks, library).map(|(_, layer)| layer.title.clone()).collect()
 }
 
-/// The Controlled layers a controller turned on, by name: one name turns on every Controlled layer called that.
+/// The Controlled layers a controller turned on, by title: one title turns on every Controlled layer called that.
 pub fn controlled_on(stacks: &Stacks, library: &Library, names: &BTreeSet<String>) -> BTreeSet<LayerId> {
-    controlled(stacks, library).filter(|(_, layer)| names.contains(&layer.name)).map(|(id, _)| id.clone()).collect()
+    controlled(stacks, library).filter(|(_, layer)| names.contains(&layer.title)).map(|(id, _)| id.clone()).collect()
 }
 
 fn controlled<'a>(stacks: &'a Stacks, library: &'a Library) -> impl Iterator<Item = (&'a LayerId, &'a Layer)> {
@@ -246,7 +248,7 @@ mod tests {
     }
 
     fn layer(slots: &[(usize, Placement)]) -> Layer {
-        Layer { name: String::new(), slots: slots.iter().map(|(i, p)| (slot(*i), p.clone())).collect() }
+        Layer { title: String::new(), slots: slots.iter().map(|(i, p)| (slot(*i), p.clone())).collect() }
     }
 
     fn entry(name: &str, priority: LayerPriority, controlled: bool) -> StackEntry {
@@ -297,9 +299,9 @@ mod tests {
     #[test]
     fn a_controller_turns_layers_on_by_name_in_both_stacks() {
         let mut library = library();
-        library.get_mut(&id("music")).unwrap().name = "Music".into();
-        library.get_mut(&id("game")).unwrap().name = "Music".into();
-        library.get_mut(&id("desk")).unwrap().name = "Desk".into();
+        library.get_mut(&id("music")).unwrap().title = "Music".into();
+        library.get_mut(&id("game")).unwrap().title = "Music".into();
+        library.get_mut(&id("desk")).unwrap().title = "Desk".into();
         let stacks = Stacks { base: vec![entry("music", LayerPriority::Normal, true), entry("desk", LayerPriority::Normal, false)], fn_: vec![entry("game", LayerPriority::High, true)] };
         assert_eq!(controlled_names(&stacks, &library), BTreeSet::from(["Music".to_owned()]), "Desk is Always");
         let on = controlled_on(&stacks, &library, &BTreeSet::from(["Music".to_owned(), "Desk".to_owned()]));

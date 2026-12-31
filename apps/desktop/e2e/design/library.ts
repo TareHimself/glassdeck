@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { BackgroundSummary, EffectSummary, KeySetSummary, OptionKind, PanelItem, SetKey, Theme, Value, WidgetSummary } from "../../src/bindings";
 import { BUILT_IN_BACKGROUND } from "../../src/bindings";
 import type { MockLibrary } from "../../src/mock/backend";
-import { OBS_RESOURCES, PANEL_LAYOUT, type StoredLayer } from "../../src/mock/fixtures";
+import { OBS_RESOURCES, PANEL_LAYOUT, plainLayer, type StoredLayer } from "../../src/mock/fixtures";
 
 const set = (name: string, title: string, keys: [string, string, boolean?][]): KeySetSummary => ({
   id: `key_set.local.user.${name}`,
@@ -15,14 +15,13 @@ const set = (name: string, title: string, keys: [string, string, boolean?][]): K
 
 const ids = (name: string) => `key_set.local.user.${name}`;
 
-const layer = (id: string, name: string, sets: string[], slots: Record<number, [string, string]>): StoredLayer => ({
-  id,
-  layer: {
-    name,
-    sets: Object.fromEntries(sets.map((s) => [ids(s), {}])),
-    slots: Object.fromEntries(Object.entries(slots).map(([key, [of, id]]) => [PANEL_LAYOUT.slots[Number(key)], { type: "action", set: ids(of), id, options: {} }])),
-  },
-});
+const layer = (id: string, title: string, sets: string[], slots: Record<number, [string, string]>): StoredLayer =>
+  plainLayer(
+    id,
+    title,
+    Object.fromEntries(sets.map((s) => [ids(s), {}])),
+    Object.fromEntries(Object.entries(slots).map(([key, [of, id]]) => [PANEL_LAYOUT.slots[Number(key)], { type: "action", set: ids(of), id, options: {} }])),
+  );
 
 const choice = (path: string, label: string, choices: [string, string][], value: string): PanelItem => ({
   item: "option",
@@ -59,9 +58,9 @@ const OBS_IN_EDITOR: KeySetSummary = {
 };
 
 const STACK: NonNullable<NonNullable<Theme["stacks"]>["base"]> = [
-  { layer: "game", priority: "high", controlled: true },
-  { layer: "music", priority: "normal", controlled: true },
-  { layer: "desk", priority: "normal", controlled: false },
+  { layer: "layer.local.user.game", priority: "high", controlled: true },
+  { layer: "layer.local.user.music", priority: "normal", controlled: true },
+  { layer: "layer.local.user.desk", priority: "normal", controlled: false },
 ];
 
 const BOARD_LABELS: Record<string, string> = { Delete: "Del", End: "PgUp", PageUp: "PgDn", PageDown: "End", Space: "" };
@@ -100,7 +99,7 @@ const OBS_FILES = [
 
 export const EDITOR_LIBRARY: MockLibrary = { ...BOARD_LIBRARY, keySets: [...SETS, OBS_IN_EDITOR], resources: { [ids("obs")]: OBS_FILES } };
 
-export const ADD_LAYER_LIBRARY: MockLibrary = { ...BOARD_LIBRARY, stacks: { ...BOARD_LIBRARY.stacks, base: STACK.filter((entry) => entry.layer !== "desk") } };
+export const ADD_LAYER_LIBRARY: MockLibrary = { ...BOARD_LIBRARY, stacks: { ...BOARD_LIBRARY.stacks, base: STACK.filter((entry) => entry.layer !== "layer.local.user.desk") } };
 
 const widget = (name: string, title: string, w: number, h: number, runs_on_host = false): WidgetSummary => ({
   id: `widget.local.user.${name}`,

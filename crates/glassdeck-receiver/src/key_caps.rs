@@ -271,13 +271,13 @@ pub(crate) mod tests {
 
     const DOC: &str = r#"{
         "layers": {
-            "music": { "format": 1, "name": "Music", "sets": { "key_set.local.user.media": {}, "key_set.local.user.shortcuts": {} },
-                "slots": { "F8": { "set": "key_set.local.user.media", "id": "play", "type": "action" }, "F9": { "set": "key_set.local.user.shortcuts", "id": "blank", "type": "action" } } },
-            "game": { "format": 1, "name": "Game", "sets": { "key_set.local.user.shortcuts": {} },
-                "slots": { "F8": { "set": "key_set.local.user.shortcuts", "id": "lock", "type": "action" } } } },
+            "layer.local.user.music": { "title": "Music", "details": { "sets": { "key_set.local.user.media": {}, "key_set.local.user.shortcuts": {} },
+                "sub_layers": [ { "name": "main", "type": "fixed", "on_by_default": true, "slots": { "F8": { "set": "key_set.local.user.media", "id": "play", "type": "action" }, "F9": { "set": "key_set.local.user.shortcuts", "id": "blank", "type": "action" } } } ] } },
+            "layer.local.user.game": { "title": "Game", "details": { "sets": { "key_set.local.user.shortcuts": {} },
+                "sub_layers": [ { "name": "main", "type": "fixed", "on_by_default": true, "slots": { "F8": { "set": "key_set.local.user.shortcuts", "id": "lock", "type": "action" } } } ] } } },
         "stacks": {
-            "base": [ { "layer": "music" }, { "layer": "game", "controlled": true } ],
-            "fn": [ { "layer": "game" } ] },
+            "base": [ { "layer": "layer.local.user.music" }, { "layer": "layer.local.user.game", "controlled": true } ],
+            "fn": [ { "layer": "layer.local.user.game" } ] },
         "key_sets": {
             "key_set.local.user.media": { "play": { "type": "action", "title": "Play", "prevents_default": true } },
             "key_set.local.user.shortcuts": { "blank": { "type": "action", "title": "Blank", "prevents_default": true }, "lock": { "type": "action", "title": "Lock", "prevents_default": true } } }
@@ -295,10 +295,9 @@ pub(crate) mod tests {
 
     pub(crate) const PLUGIN_DOC: &str = r#"{
         "layers": {
-            "keys": { "format": 1, "name": "Keys",
-                "sets": { "key_set.local.user.test": { "options": { "account": "a" } } },
-                "slots": { "F8": { "set": "key_set.local.user.test", "id": "play", "type": "action", "options": { "color": "red" } } } } },
-        "stacks": { "base": [{ "layer": "keys" }] },
+            "layer.local.user.keys": { "title": "Keys", "details": { "sets": { "key_set.local.user.test": { "options": { "account": "a" } } },
+                "sub_layers": [ { "name": "main", "type": "fixed", "on_by_default": true, "slots": { "F8": { "set": "key_set.local.user.test", "id": "play", "type": "action", "options": { "color": "red" } } } } ] } } },
+        "stacks": { "base": [{ "layer": "layer.local.user.keys" }] },
         "key_sets": { "key_set.local.user.test": { "play": { "type": "action", "title": "Play", "prevents_default": true } } }
     }"#;
 
@@ -314,7 +313,7 @@ pub(crate) mod tests {
     fn a_key_set_hears_what_its_key_is_called_with_and_without_fn() {
         let folder = scratch("called");
         let (mut caps, inputs) = labelled_caps(&folder);
-        let both = PLUGIN_DOC.replace(r#""stacks": { "base": [{ "layer": "keys" }] }"#, r#""stacks": { "base": [{ "layer": "keys" }], "fn": [{ "layer": "keys" }] }"#);
+        let both = PLUGIN_DOC.replace(r#""stacks": { "base": [{ "layer": "layer.local.user.keys" }] }"#, r#""stacks": { "base": [{ "layer": "layer.local.user.keys" }], "fn": [{ "layer": "layer.local.user.keys" }] }"#);
         caps.set_layers(both.as_bytes()).unwrap();
         let keymap = Keymap::default_for(Variant::Ansi);
         let f8 = slot_of("F8");

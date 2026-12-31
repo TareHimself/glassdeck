@@ -101,9 +101,8 @@ pub async fn apply_theme(
     for id in &used {
         conversions.check_done(id).map_err(|error| ApplyError::Library { error })?;
     }
-    let stacked: Vec<String> = theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| entry.layer.0.clone()).collect();
-    let layers = in_library(move |root| library::layer_files(root, &stacked)).await.map_err(|error| ApplyError::Library { error })?;
-    used.extend(library::layer_key_sets(&layers).map_err(|error| ApplyError::Library { error })?);
+    let layers: Vec<String> = theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| entry.layer.0.clone()).collect();
+    used.extend(in_library(move |root| key_layers::key_sets_of(root, &layers)).await.map_err(|error| ApplyError::Library { error })?);
     let copies = copies.inner().clone();
     let used: Vec<_> = used.into_iter().map(|id| (runs_on(&theme, &id), id)).collect();
     let packages = in_library(move |root| {
@@ -116,7 +115,7 @@ pub async fn apply_theme(
     .await
     .map_err(|error| ApplyError::Library { error })?;
     secrets.store_chosen().map_err(|e| logged("keeping the chosen secrets", &e, ApplyError::Secrets))?;
-    let theme = glassdeckd.put_theme(&ThemePush { theme, packages, layers }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
+    let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
     busy.completed();
     Ok(Applied { theme })
 }

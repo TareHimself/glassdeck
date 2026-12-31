@@ -15,10 +15,6 @@ use crate::check::Folders;
 const CLOCK: &str = "widget.local.user.clock";
 const CONTROLLER: &str = "controller.local.user.games";
 
-fn layer(name: &str) -> Value {
-    json!({ "format": 1, "name": name })
-}
-
 /// A room where the user applied a photo, the clock and three layers. The library has more.
 fn asking_room(name: &str) -> Room {
     let room = Room::new(name);
@@ -32,7 +28,7 @@ fn asking_room(name: &str) -> Room {
     copy(Path::new(&add_controller(&room, "", "")), &library.join(CONTROLLER));
     add_layer(&library, "music", &play_on("F7", "Music"));
     for (id, name) in [("shortcuts", "Shortcuts"), ("desk", "Desk"), ("star-citizen", "Star Citizen")] {
-        add_layer(&library, id, &layer(name));
+        add_layer(&library, id, &empty_layer(name));
     }
     *room.app.link.lock().unwrap() = Some(KeyboardLink::Connected);
     apply(&room, json!({
@@ -40,7 +36,7 @@ fn asking_room(name: &str) -> Room {
         "background": { "package": "background.local.user.photo" },
         "stream": "desk",
         "widgets": [{ "package": CLOCK, "x": 0, "y": 0, "w": 320, "h": 160 }],
-        "stacks": { "base": [{ "layer": "shortcuts", "priority": "high" }, { "layer": "music" }, { "layer": "desk" }] }
+        "stacks": { "base": [{ "layer": "layer.local.user.shortcuts", "priority": "high" }, { "layer": "layer.local.user.music" }, { "layer": "layer.local.user.desk" }] }
     }));
     room
 }
@@ -88,8 +84,8 @@ fn the_user_sees_which_layers_an_ai_adds_moves_removes_and_makes_controlled() {
     let room = asking_room("asking-layers");
     with_ai(&room, async |ai| {
         let change = shown_for(&room, ai, json!({
-            "layers": [{ "id": "star-citizen", "controlled": true }, { "id": "desk", "controlled": false }, { "id": "music", "controlled": true }],
-            "fn_layers": [{ "id": "desk", "controlled": false }],
+            "layers": [{ "id": "layer.local.user.star-citizen", "controlled": true }, { "id": "layer.local.user.desk", "controlled": false }, { "id": "layer.local.user.music", "controlled": true }],
+            "fn_layers": [{ "id": "layer.local.user.desk", "controlled": false }],
             "controller": CONTROLLER
         })).await;
         assert_eq!(change["sections"], json!([
@@ -100,7 +96,7 @@ fn the_user_sees_which_layers_an_ai_adds_moves_removes_and_makes_controlled() {
         assert_eq!(change["parts"], json!(["key_layers", "fn_layers", "controller"]));
         assert_eq!(change["wanted"]["stream"], "desk", "the stream stays");
 
-        let raised = shown_for(&room, ai, json!({ "layers": [{ "id": "desk", "controlled": false }, { "id": "shortcuts", "controlled": false }, { "id": "music", "controlled": false }] })).await;
+        let raised = shown_for(&room, ai, json!({ "layers": [{ "id": "layer.local.user.desk", "controlled": false }, { "id": "layer.local.user.shortcuts", "controlled": false }, { "id": "layer.local.user.music", "controlled": false }] })).await;
         let priorities: Vec<&Value> = raised["wanted"]["stacks"]["base"].as_array().unwrap().iter().map(|entry| &entry["priority"]).collect();
         assert_eq!(priorities, ["high", "high", "normal"], "Desk gets the priority of the one it's put above");
         assert_eq!(raised["sections"], json!([section("key_layers", &[row("Desk", &["moved"])])]));
@@ -152,15 +148,15 @@ fn an_ai_asks_to_apply_the_new_versions_of_what_is_on_the_keyboard() {
 #[test]
 fn what_cant_be_applied_is_refused_and_the_user_isnt_asked() {
     let room = asking_room("asking-refused");
-    add_layer(&room.library(), "broken", &json!({ "format": 1, "name": "Broken", "slots": { "F7": { "set": "key_set.local.user.gone", "id": "play", "type": "action" } } }));
+    add_layer(&room.library(), "broken", &layer("Broken", &json!({ "key_set.local.user.gone": {} }), &json!({ "F7": { "set": "key_set.local.user.gone", "id": "play", "type": "action" } })));
     let at = |package: &str, x: u32| json!({ "package": package, "x": x, "y": 0, "w": 320, "h": 160 });
     with_ai(&room, async |ai| {
         let refused = [
             (json!({ "widgets": [at(CLOCK, 0), at("widget.local.user.weather", 100)] }), "overlap"),
             (json!({ "widgets": [at(CLOCK, 1800)] }), "outside the key area"),
             (json!({ "widgets": [at("widget.local.user.tides", 0)] }), "the library has no"),
-            (json!({ "layers": [{ "id": "broken", "controlled": false }] }), "key_set.local.user.gone"),
-            (json!({ "layers": [{ "id": "music", "controlled": false }, { "id": "music", "controlled": true }] }), "twice"),
+            (json!({ "layers": [{ "id": "layer.local.user.broken", "controlled": false }] }), "key_set.local.user.gone"),
+            (json!({ "layers": [{ "id": "layer.local.user.music", "controlled": false }, { "id": "layer.local.user.music", "controlled": true }] }), "twice"),
             (json!({ "controller": CLOCK }), "isn't the id of a controller"),
             (json!({ "effect": { "package": "effect.local.user.ripple", "options": { "wings": 2 } } }), "wings"),
             (json!({ "background": { "package": "background.local.user.other", "runs_on": "pc" } }), "only a canvas"),
@@ -440,7 +436,7 @@ fn the_same_question_waits_for_the_answer_and_another_is_refused() {
         let mut third = Ai::start(room.connection_file()).await;
         let answers = async {
             let shown = tokio::task::spawn_blocking(move || user.join().unwrap()).await.unwrap();
-            let refused = third.call("ask_to_apply", json!({ "fn_layers": [] , "layers": [{ "id": "desk", "controlled": false }] })).await.unwrap_err();
+            let refused = third.call("ask_to_apply", json!({ "fn_layers": [] , "layers": [{ "id": "layer.local.user.desk", "controlled": false }] })).await.unwrap_err();
             assert!(refused.contains("already asking"), "{refused}");
             let later = room.app.question.clone();
             tokio::time::sleep(Duration::from_millis(200)).await;

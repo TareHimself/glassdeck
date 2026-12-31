@@ -2,13 +2,16 @@
 
 use std::path::PathBuf;
 
+use glassdeck_package::Deck;
+use tauri::AppHandle;
+
 use crate::controllers;
 use crate::key_layers;
 use crate::library::{self, LibraryError, SourceEdit};
 use crate::options;
 use crate::resources;
 use crate::revision::Saved;
-use super::in_library;
+use super::{in_library, pick};
 
 /// Where the declarations pass packs key sets to run them.
 pub(crate) fn key_set_scratch() -> PathBuf {
@@ -21,25 +24,37 @@ pub async fn list_layers() -> Result<key_layers::LayerList, LibraryError> {
     in_library(key_layers::list_layers).await
 }
 
-/// Saves a new layer. Returns its id.
+/// Saves a new layer, under an id made from its title.
 #[tauri::command]
 #[specta::specta]
-pub async fn create_layer(layer: key_layers::Layer) -> Result<String, LibraryError> {
-    in_library(move |root| key_layers::create_layer(root, layer)).await
+pub async fn create_layer(layer: key_layers::Layer) -> Result<key_layers::CreatedLayer, LibraryError> {
+    in_library(move |root| key_layers::create_layer(root, &layer)).await
 }
 
-/// Saves over a layer while its content hash is still `opened`, or puts it back when `opened` is null
-/// because it was deleted. Returns its new content hash.
+/// Saves over a layer while it's still at the revision `opened`, or puts it back when `opened` is null
+/// because it was deleted. Returns its new revision.
 #[tauri::command]
 #[specta::specta]
 pub async fn save_layer(id: String, opened: Option<String>, layer: key_layers::Layer) -> Result<String, LibraryError> {
-    in_library(move |root| key_layers::save_layer(root, &id, opened.as_deref(), layer)).await
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::save_layer(root, &id, opened.as_deref(), &layer)).await
 }
 
+/// Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_layer(id: String) -> Result<(), LibraryError> {
-    in_library(move |root| key_layers::delete_layer(root, &id)).await
+pub async fn import_layer(app: AppHandle) -> Result<Option<key_layers::LayerItem>, LibraryError> {
+    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+        return Ok(None);
+    };
+    in_library(move |root| key_layers::import_layer(root, &deck).map(Some)).await
+}
+
+/// Why `name` can't be a sub-layer's, beside those called `others`. Null when it can.
+#[tauri::command]
+#[specta::specta]
+pub fn sub_layer_name_problem(name: String, others: Vec<String>) -> Option<String> {
+    key_layers::sub_layer_name_problem(&name, &others)
 }
 
 #[tauri::command]

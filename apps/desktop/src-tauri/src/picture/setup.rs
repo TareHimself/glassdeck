@@ -1,21 +1,21 @@
 //! Which parts the key area has: what was last applied, with the parts the AI names in their place.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use glassdeck_api::{AppliedTheme, Theme, ThemeBackground, ThemeEffect, ThemeStacks, ThemeWidget};
-use glassdeck_key_layers::doc::LayerFile;
+use glassdeck_key_layers::details::LayerDetails;
 use glassdeck_key_layers::{LayerId, LayerPriority, Options, StackEntry, Stacks};
 use glassdeck_luau::placement::Placement;
 use glassdeck_mcp::{Area, ChosenWidget, KeyboardPictureRequest, StartFrom};
-use glassdeck_package::{Kind, PackageType, QualifiedId, SourceCanvas, WidgetSize, content_hash, json_hash};
+use glassdeck_package::{Kind, PackageType, QualifiedId, SourceCanvas, WidgetSize, content_hash};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT};
 
 use super::request::{Package, widget_size};
-use crate::check::project::{FoundLayer, Project};
+use crate::check::project::Project;
 use crate::images::PANEL;
-use crate::projects::{AppliedSetup, ItemId, RunningApp};
+use crate::projects::{AppliedSetup, RunningApp, find_in_library};
 
 /// Every part of the key area, found and checked.
 pub struct Setup {
@@ -41,9 +41,14 @@ pub struct PlacedWidget {
 
 /// The layers that are on, and the key sets they use, by id.
 pub struct Layers {
-    pub files: BTreeMap<String, LayerFile>,
+    pub packages: BTreeMap<String, LayerPackage>,
     pub stacks: Stacks,
     pub key_sets: BTreeMap<String, Package>,
+}
+
+pub struct LayerPackage {
+    pub package: Package,
+    pub details: LayerDetails,
 }
 
 impl Setup {
@@ -90,7 +95,7 @@ impl Setup {
             Chosen::Package(package, _) => Some(package),
             Chosen::BuiltIn => None,
         });
-        chosen.chain(self.widgets.iter().map(|widget| &widget.package)).chain(self.layers.key_sets.values())
+        chosen.chain(self.widgets.iter().map(|widget| &widget.package)).chain(self.layers.packages.values().map(|layer| &layer.package)).chain(self.layers.key_sets.values())
     }
 }
 
@@ -177,21 +182,20 @@ pub fn not_shown(setup: &AppliedSetup) -> Vec<String> {
     left_out(setup).into_iter().map(|id| format!("the keyboard doesn't show {id}, because glassdeckd can't use the copy that was applied any more. {until}")).collect()
 }
 
-/// The packages and layers the setup names that the keyboard has no copy of. The built-in ones need none.
+/// The packages the setup names that the keyboard has no copy of. The built-in ones need none.
 pub fn left_out(AppliedSetup { theme, copies, .. }: &AppliedSetup) -> BTreeSet<String> {
     let StartingParts { background, effect, widgets, stacks: ThemeStacks { base, fn_, controller }, stream: _ } = StartingParts::of(theme.clone());
     let packages = background.into_iter().chain(effect).map(|(id, _)| id).chain(widgets.into_iter().map(|widget| widget.package)).chain(controller);
-    let without_copy = packages.filter(|id| ![BUILT_IN_BACKGROUND, BUILT_IN_EFFECT].contains(&id.as_str()) && !copies.packages.iter().any(|copy| copy.package == *id));
-    let layers = base.into_iter().chain(fn_).map(|entry| entry.layer.0).filter(|id| !copies.layers.iter().any(|copy| copy.layer.0 == *id));
-    without_copy.chain(layers).collect()
+    let packages = packages.chain(base.into_iter().chain(fn_).map(|entry| entry.layer.0));
+    packages.filter(|id| ![BUILT_IN_BACKGROUND, BUILT_IN_EFFECT].contains(&id.as_str()) && !copies.packages.iter().any(|copy| copy.package == *id)).collect()
 }
 
-/// What an AI is told of a package or layer whose copy in the library isn't the applied one.
+/// What an AI is told of a package whose copy in the library isn't the applied one.
 pub fn changed_since_applied(id: &str) -> String {
     format!("{id} changed since it was applied, so the keyboard still shows it as it was")
 }
 
-/// Finds packages and layers in the project folder first, then in the library.
+/// Finds packages in the project folder first, then in the library.
 pub(crate) struct Shelf<'a> {
     project: Option<Project>,
     library: &'a Path,
@@ -211,20 +215,19 @@ impl<'a> Shelf<'a> {
         let parsed = QualifiedId::parse(id).ok().filter(|id| id.package_type() == wanted);
         let parsed = parsed.with_context(|| format!("{id} isn't the id of a {wanted}, such as {wanted}.local.user.name"))?;
         let in_project = self.project.as_ref().and_then(|project| project.package(id)).map(|package| package.path.clone());
-        Package::open(self.place(in_project, &ItemId::Package(parsed))?)
+        let folder = match (in_project, &self.project) {
+            (Some(folder), _) => folder,
+            (None, None) => find_in_library(&parsed, self.library)?,
+            (None, Some(_)) => find_in_library(&parsed, self.library).context("the project folder doesn't have it either")?,
+        };
+        Package::open(folder)
     }
 
-    fn layer(&self, id: &str) -> Result<LayerFile> {
-        let in_project = self.project.as_ref().and_then(|project| project.layers.iter().find(|layer| layer.id == id)).map(|layer| layer.path.clone());
-        let item = ItemId::parse(id).ok().filter(|item| matches!(item, ItemId::Layer { .. })).with_context(|| format!("{id:?} isn't a layer's id"))?;
-        FoundLayer::at(self.place(in_project, &item)?).read().map_err(|e| anyhow!("the layer {id} can't be read: {e:#}\nRun `check` on it to find every mistake"))
-    }
-
-    fn place(&self, in_project: Option<PathBuf>, item: &ItemId) -> Result<PathBuf> {
-        match (in_project, &self.project) {
-            (Some(path), _) => Ok(path),
-            (None, None) => item.find_in_library(self.library),
-            (None, Some(_)) => item.find_in_library(self.library).context("the project folder doesn't have it either"),
+    fn layer(&self, id: &str) -> Result<LayerPackage> {
+        let package = self.package(id, PackageType::Layer)?;
+        match &package.kind {
+            Kind::Layer(details) => Ok(LayerPackage { details: details.clone(), package }),
+            _ => bail!("{id} isn't a layer"),
         }
     }
 
@@ -292,12 +295,6 @@ impl<'a> Shelf<'a> {
                 changed.push(package.id.as_str());
             }
         }
-        for (id, layer) in setup.layers.files.iter().filter(|(id, _)| project.is_none_or(|project| project.layers.iter().all(|own| own.id != **id))) {
-            let applied = copies.layers.iter().find(|copy| copy.layer.0 == *id);
-            if let Some(copy) = applied && copy.content_hash != json_hash(layer)? {
-                changed.push(id);
-            }
-        }
         changed.sort_unstable();
         changed.dedup();
         Ok(changed.into_iter().map(changed_since_applied).collect())
@@ -305,10 +302,10 @@ impl<'a> Shelf<'a> {
 
     pub(crate) fn layers(&self, stacks: Stacks) -> Result<Layers> {
         let ids: BTreeSet<&str> = stacks.base.iter().chain(&stacks.fn_).map(|entry| entry.layer.0.as_str()).collect();
-        let files = ids.into_iter().map(|id| Ok((id.to_owned(), self.layer(id)?))).collect::<Result<BTreeMap<_, _>>>()?;
-        let sets: BTreeSet<&str> = files.values().flat_map(|layer| layer.sets.keys()).map(String::as_str).collect();
+        let packages = ids.into_iter().map(|id| Ok((id.to_owned(), self.layer(id)?))).collect::<Result<BTreeMap<_, _>>>()?;
+        let sets: BTreeSet<&str> = packages.values().flat_map(|layer| layer.details.sets().keys()).map(String::as_str).collect();
         let key_sets = sets.into_iter().map(|set| Ok((set.to_owned(), self.package(set, PackageType::KeySet)?))).collect::<Result<BTreeMap<_, _>>>()?;
-        Ok(Layers { files, stacks, key_sets })
+        Ok(Layers { packages, stacks, key_sets })
     }
 }
 

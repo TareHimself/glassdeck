@@ -70,10 +70,11 @@ impl Workshop {
     }
 }
 
-/// The packages a theme names itself, without the built-in ones. Its layers name more.
+/// The packages a theme names itself, without the built-in ones. Its layers use key sets besides.
 pub fn packages_of(theme: &Theme) -> BTreeSet<String> {
     let named = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|widget| &widget.package));
     let named = named.chain(theme.effect.iter().map(|effect| &effect.package)).chain(&theme.stacks.controller);
+    let named = named.chain(theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| &entry.layer.0));
     named.filter(|id| ![BUILT_IN_BACKGROUND, BUILT_IN_EFFECT].contains(&id.as_str())).cloned().collect()
 }
 

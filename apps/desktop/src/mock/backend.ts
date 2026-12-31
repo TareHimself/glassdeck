@@ -62,8 +62,9 @@ import type {
   WidgetSummary,
 } from "../bindings";
 import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES,
-  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, OBS_RESOURCES, RIPPLE_SHADER, type StoredLayer, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
+  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, plainLayer, OBS_RESOURCES, RIPPLE_SHADER, type StoredLayer, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
 import { optionsOf, stackedLayers } from "../keyLayers";
+import { slotsOf } from "../subLayers";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -141,25 +142,33 @@ const ofPackage = (id: string) => (key: string) => key.startsWith(`${id}/`);
 type Args = Record<string, unknown>;
 
 function libraryCopy(id: string): LibraryCopy {
+  const layer = state.layers.find((l) => l.id === id);
+  if (state.brokenLayers.has(id)) return { state: "unusable" };
+  if (layer) return { state: "found", content_hash: JSON.stringify(layer.layer) };
   if (![...state.widgets, ...state.backgrounds, ...state.effects].some((p) => p.id === id)) return { state: "missing" };
   const files = state.backgrounds.some((b) => b.id === id && b.kind === "canvas") ? canvasFiles(id) : [];
   return { state: "found", content_hash: state.contents.get(id) ?? JSON.stringify(files) };
 }
 
 /** A layer as `list_layers` gives it. */
-const layerItem = (stored: StoredLayer): LayerItem => ({ ...stored, content_hash: JSON.stringify(stored.layer) });
+const layerItem = (stored: StoredLayer): LayerItem => ({ ...stored, revision: JSON.stringify(stored.layer), shown: Object.assign({}, ...stored.layer.sub_layers.filter((s) => s.on_by_default).map(slotsOf).reverse()) as LayerItem["shown"] });
+
+/** As `key_layers::sub_layer_name_problem` answers, for the names a test types. */
+function subLayerNameProblem(name: string, others: string[]): string | null {
+  if (!/^[a-z_][a-z0-9_]*$/.test(name)) return "Use a to z, 0 to 9 and _, and don't start with a digit.";
+  if (["and", "end", "for", "if", "local", "not", "or", "then"].includes(name)) return `"${name}" is a word in Luau, so a script can't use it as a name.`;
+  return others.includes(name) ? `This layer already has "${name}".` : null;
+}
 
 /** Everything in the theme, as the library has it now. */
 function appliedNow(): AppliedTheme {
   const effect = state.theme.effect?.package;
-  const used = new Set([state.theme.background.package, ...(state.theme.widgets ?? []).map((w) => w.package), ...(effect ? [effect] : [])]);
+  const used = new Set([state.theme.background.package, ...(state.theme.widgets ?? []).map((w) => w.package), ...(effect ? [effect] : []), ...stackedLayers(state.theme)]);
   const packages = [...used].flatMap((id) => {
     const copy = libraryCopy(id);
     return copy.state === "found" ? [{ package: id, content_hash: copy.content_hash, on_keyboard: true }] : [];
   });
-  const stacked = stackedLayers(state.theme);
-  const layers = state.layers.filter((l) => stacked.includes(l.id)).map((l) => ({ layer: l.id, content_hash: layerItem(l).content_hash }));
-  return { packages, layers };
+  return { packages };
 }
 
 function setApplied(applied: AppliedTheme) {
@@ -207,7 +216,7 @@ function mockFace(set: string, key: SetKey, options: Args = {}): string {
   if (key.id === "live") return tile("#16181d", text("LIVE", 20, "#5b6270"));
   if (SAMPLE_SETS.includes(set)) return key.id === "blank" ? tile("#16181d", "") : tile("#16181d", stroked(SAMPLE_ICONS[key.id] ?? "", "#e6e8ee", 1.2));
   if (SAMPLE_ICONS[key.id]) return tile("hsl(140 45% 24%)", stroked(SAMPLE_ICONS[key.id] ?? "", "#fff", 1.4));
-  return tile("#16181d", text(key.title, 11));
+  return tile("#16181d", text(typeof options.text === "string" ? options.text : key.title, 11));
 }
 
 function effect(id: string): EffectSummary {
@@ -319,15 +328,18 @@ function saveOver<S extends EditablePackage>(summary: S, revision: unknown, { ti
   return { summary, revision: opened(summary.id).revision };
 }
 
-/** As when another program changes a layer's file, or deletes it. */
+/** As when another program changes a layer's package, or deletes it. */
 function changeLayer(id: string, layer: Layer | null) {
   state.layers = [...state.layers.filter((l) => l.id !== id), ...(layer ? [{ id, layer: structuredClone(layer) }] : [])];
 }
 
-/** As when another program writes something into a layer's file that isn't a layer. */
+/** As when another program puts a layer called `title` where `id` is. */
+const replaceLayer = (id: string, title: string) => changeLayer(id, plainLayer("other", title).layer);
+
+/** As when another program writes something into a layer's manifest that isn't a layer. */
 function breakLayer(id: string) {
   state.brokenLayers.add(id);
-  changeLayer(id, { name: "broken", sets: {}, slots: {} });
+  replaceLayer(id, "broken");
 }
 
 /** As when another program changes one of a package's source files. */
@@ -912,27 +924,25 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
-  list_layers: () => ({ layers: state.layers.filter((l) => !state.brokenLayers.has(l.id)).map(layerItem).sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [...state.brokenLayers].map((id) => ({ id, why: { layer_mistake: { reason: 'on line 5: write "id" instead of "key"' } } })) }),
+  list_layers: () => ({ layers: state.layers.filter((l) => !state.brokenLayers.has(l.id)).map(layerItem).sort((a, b) => a.layer.title.toLowerCase().localeCompare(b.layer.title.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [...state.brokenLayers].map((id) => ({ id, why: { layer_mistake: { reason: 'on line 5: write "id" instead of "key"' } } })) }),
   create_layer: ({ layer }) => {
     const saved = layer as Layer;
-    if (saved.name.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;
+    if (saved.title.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;
     const taken = (slug: string) => state.layers.some((l) => l.id === slug);
-    const base = saved.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "layer";
-    let id = base;
-    for (let n = 2; taken(id); n++) id = `${base}-${n}`;
+    const base = saved.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "layer";
+    let id = `layer.local.user.${base}`;
+    for (let n = 2; taken(id); n++) id = `layer.local.user.${base}-${n}`;
     state.layers.push({ id, layer: structuredClone(saved) });
-    return id;
+    return { id, revision: JSON.stringify(saved) };
   },
+  import_layer: () => null,
+  sub_layer_name_problem: ({ name, others }) => subLayerNameProblem(name as string, others as string[]),
   save_layer: ({ id, opened, layer }) => {
     const found = state.layers.find((l) => l.id === id);
-    const revision = found ? layerItem(found).content_hash : null;
+    const revision = found ? layerItem(found).revision : null;
     if (revision !== opened) throw (revision === null ? { kind: "deleted_on_disk" } : { kind: "changed_on_disk", revision }) satisfies LibraryError;
     changeLayer(id as string, layer as Layer);
     return JSON.stringify(layer);
-  },
-  delete_layer: ({ id }) => {
-    state.layers = state.layers.filter((l) => l.id !== id);
-    return null;
   },
   list_key_sets: () => ({ sets: [...state.keySets].sort((a, b) => a.title.localeCompare(b.title)), unreadable: [] }),
   create_key_set: ({ keySet: created }) => {
@@ -1036,6 +1046,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   delete_package: ({ id }) => {
     state.widgets = state.widgets.filter((w) => w.id !== id);
     state.backgrounds = state.backgrounds.filter((b) => b.id !== id);
+    state.layers = state.layers.filter((l) => l.id !== id);
     for (const keys of [state.secrets.stored, state.secrets.waiting]) {
       for (const key of [...keys].filter(ofPackage(id as string))) keys.delete(key);
     }
@@ -1372,7 +1383,7 @@ function setKeyboard(connection: KeyboardLink) {
 
 /** As when glassdeckd has just started and can't use the packages it kept. */
 function setThemeProblem(theme_problem: string) {
-  state.status = { ...state.status, theme_problem, applied: { packages: [], layers: [] } };
+  state.status = { ...state.status, theme_problem, applied: { packages: [] } };
   glassdeckd({ state: "message", event: { type: "status", status: state.status } });
 }
 
@@ -1511,7 +1522,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; askToApply: typeof askToApply; changeWhatIsAsked: typeof changeWhatIsAsked; pressed: () => Pressed[]; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; sendImported: typeof sendImported; importWidget: typeof importWidget; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; savedFiles: (id: string) => SourceFile[] | undefined; changeSource: typeof changeSource; changeLayer: typeof changeLayer; breakLayer: typeof breakLayer; importProgram: typeof importProgram; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; sendSetup: typeof sendSetup; missSetup: typeof missSetup; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; askToApply: typeof askToApply; changeWhatIsAsked: typeof changeWhatIsAsked; pressed: () => Pressed[]; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; sendImported: typeof sendImported; importWidget: typeof importWidget; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; savedFiles: (id: string) => SourceFile[] | undefined; changeSource: typeof changeSource; changeLayer: typeof changeLayer; replaceLayer: typeof replaceLayer; breakLayer: typeof breakLayer; importProgram: typeof importProgram; holdCommand: typeof holdCommand; releaseCommand: typeof releaseCommand; stopHolding: typeof stopHolding; heldCalls: (command: string) => number; commandCalls: (command: string) => number };
   }
 }
 
@@ -1565,5 +1576,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, askToApply, changeWhatIsAsked, pressed: () => state.pressed, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, sendImported, importWidget, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, savedFiles: (id) => state.savedFiles.get(id), changeSource, changeLayer, breakLayer, importProgram, holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, sendSetup, missSetup, askedUpdates: () => keyboard.asked, setQuit, askToApply, changeWhatIsAsked, pressed: () => state.pressed, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, sendImported, importWidget, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, savedFiles: (id) => state.savedFiles.get(id), changeSource, changeLayer, replaceLayer, breakLayer, importProgram, holdCommand, releaseCommand, stopHolding, heldCalls: (command) => heldCalls.get(command)?.length ?? 0, commandCalls: (command) => commandCalls.get(command) ?? 0 };
 }

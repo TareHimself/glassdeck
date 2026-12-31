@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use anyhow::{Result, anyhow};
 use glassdeck_api::{KeyboardLink, ScriptLog, Theme};
 use glassdeck_mcp::Call;
+use glassdeck_package::QualifiedId;
 use glassdeck_paths::DataFolder;
 use serde::Serialize;
 use serde_json::Value;
@@ -31,20 +32,20 @@ use crate::controller_test::test_controller;
 use crate::copies::LibraryCopies;
 use crate::library::{LibraryError, data};
 use crate::picture::{keyboard_picture, picture, run};
-use crate::projects::{self, AppliedSetup, ItemId, RunningApp};
+use crate::projects::{self, AppliedSetup, RunningApp};
 use script_log::applied_log;
 use crate::stills::Stills;
 use crate::tray;
 use crate::videos::Conversions;
 
-/// An import put these packages and layers in the library.
+/// An import put these packages in the library.
 #[derive(Clone, Debug, Serialize, Type, Event)]
 pub struct LibraryChanged {
     pub ids: Vec<String>,
 }
 
 impl RunningApp for AppHandle {
-    fn check_idle(&self, id: &ItemId) -> Result<()> {
+    fn check_idle(&self, id: &QualifiedId) -> Result<()> {
         self.state::<Conversions>().check_done(id.as_str()).map_err(|_| anyhow!("Glassdeck is still converting the video of {id}. Try again when it's done"))
     }
 
@@ -89,8 +90,8 @@ impl RunningApp for AppHandle {
         tray::show(self);
     }
 
-    fn library_changed(&self, ids: &[ItemId]) {
-        for id in ids.iter().filter(|id| matches!(id, ItemId::Package(_))) {
+    fn library_changed(&self, ids: &[QualifiedId]) {
+        for id in ids {
             self.state::<Stills>().request(id.as_str().to_owned());
         }
         if let Err(e) = (LibraryChanged { ids: ids.iter().map(|id| id.as_str().to_owned()).collect() }).emit(self) {

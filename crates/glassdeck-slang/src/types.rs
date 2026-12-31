@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use glassdeck_luau::keyboard::key_id_definitions;
 use glassdeck_luau::standard::Standard;
 use glassdeck_luau_check::LuauFile;
@@ -140,6 +140,7 @@ impl ScriptTypes {
             PackageType::Controller => Self::controller(ANY_OPTIONS.into(), halves, folder),
             PackageType::Effect if folder.join(EFFECT_SOURCE).is_file() => Self::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
             PackageType::Effect => Self::effect(ANY_OPTIONS.into(), halves, folder),
+            PackageType::Layer => bail!("a layer has no scripts"),
             PackageType::Background => Self::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
         })
     }
