@@ -1,11 +1,12 @@
 //! What keys show, and their pixels.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use glassdeck_key_layers::doc::{KeyLayersDoc, Placed};
+use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc, Placed};
 use glassdeck_key_layers::{Options, Shown, Slot, active, keyboard_label, view};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel};
@@ -116,17 +117,23 @@ pub struct LayeredKeys {
     pressed: BTreeMap<usize, String>,
 }
 
+/// The layers with the keys of their sets, which are built in `scratch`, or why the keyboard can't use them.
+pub fn check_layers(layers: &Layers, scratch: &Path) -> Result<(CheckedDoc, BTreeMap<String, Installed>)> {
+    let mut sets = BTreeMap::new();
+    let mut key_sets = BTreeMap::new();
+    for (id, package) in &layers.key_sets {
+        let installed = package.installed(&package.deck(scratch)?, scratch)?;
+        key_sets.insert(id.clone(), declare(&installed.package).map_err(|e| package.unbuildable(&e))?);
+        sets.insert(id.clone(), installed);
+    }
+    let doc = KeyLayersDoc { layers: layers.files.clone(), stacks: layers.stacks.clone(), key_sets, controller: None };
+    let checked = doc.check().map_err(|e| anyhow!("{e}\nRun `check` on the layer to find every mistake"))?;
+    Ok((checked, sets))
+}
+
 impl LayeredKeys {
     pub fn start(layers: &Layers, studio: &mut Studio) -> Result<Self> {
-        let mut sets = BTreeMap::new();
-        let mut key_sets = BTreeMap::new();
-        for (id, package) in &layers.key_sets {
-            let installed = package.installed(&package.deck(studio.scratch)?, studio.scratch)?;
-            key_sets.insert(id.clone(), declare(&installed.package).map_err(|e| package.unbuildable(&e))?);
-            sets.insert(id.clone(), installed);
-        }
-        let doc = KeyLayersDoc { layers: layers.files.clone(), stacks: layers.stacks.clone(), key_sets, controller: None };
-        let checked = doc.check().map_err(|e| anyhow!("there is no picture, because {e}\nRun `check` on the layer to find every mistake"))?;
+        let (checked, sets) = check_layers(layers, studio.scratch).context("there is no picture")?;
         let labels = labels();
         let layers = checked.place(LAYOUT);
         if !layers.unplaced.is_empty() {

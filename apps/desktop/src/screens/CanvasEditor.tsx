@@ -173,7 +173,7 @@ export function CanvasEditor({ id }: { id: string }) {
         title={background.title}
         id={`${background.id} ${background.version}, canvas background`}
         actions={
-          <EditorActions editor={editor} apply={<ApplyToKeyboard place="background" id={id} unsaved={editor.dirty} save={editor.save} apply={applying} converting={null} />} />
+          <EditorActions editor={editor} apply={<ApplyToKeyboard place="canvas" id={id} unsaved={editor.dirty} save={editor.save} apply={applying} converting={null} />} />
         }
       />
 

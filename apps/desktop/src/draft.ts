@@ -8,12 +8,20 @@ import { freeSpot, wholeArea } from "./placement";
  * The theme the Overview shows and edits. Edits change only this; Apply to keyboard sends it. It starts as
  * a copy of the active theme and lasts while the app runs.
  */
-type DraftStore = { draft: Theme | null };
+type DraftStore = { draft: Theme | null; widgetLists: number };
 
-export const useDraft = create<DraftStore>(() => ({ draft: null }));
+export const useDraft = create<DraftStore>(() => ({ draft: null, widgetLists: 0 }));
 
 export function setDraft(change: (draft: Theme) => Theme) {
   useDraft.setState(({ draft }) => ({ draft: draft && change(draft) }));
+}
+
+/** The same for a change from outside the Overview: with other widgets, one that is selected there isn't any more. */
+export function replaceDraft(change: (draft: Theme | null) => Theme | null) {
+  useDraft.setState(({ draft, widgetLists }) => {
+    const changed = change(draft);
+    return { draft: changed, widgetLists: changed?.widgets === draft?.widgets ? widgetLists : widgetLists + 1 };
+  });
 }
 
 /** Starts the draft from the active theme the first time there is one. */

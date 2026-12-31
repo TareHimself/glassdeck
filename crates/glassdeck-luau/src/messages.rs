@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
 use anyhow::{Context, Result, bail};
-use glassdeck_messages::{Half, ScriptKind, Messages, Shape, Value as Carried, decode, encode};
+use glassdeck_messages::{check_size, Half, ScriptKind, Messages, Shape, Value as Carried, decode, encode};
 use mlua::{Function, Lua, Table, Value, Vector};
 
 use crate::{CopyBudget, LuaResultExt, ON_PREFIX, Vm, strict, strict_prefix};
@@ -142,11 +142,8 @@ impl ScriptMessages {
                 .create_function(move |_, value: Value| {
                     let carried = carried(&message.shape, &value, &message.name, &mut CopyBudget::new()).map_err(mlua::Error::runtime)?;
                     let payload = encode(&message.shape, &carried);
-                    if let Some(limit) = limit
-                        && payload.len() > limit
-                    {
-                        let len = payload.len();
-                        return Err(mlua::Error::runtime(format!("{}: {len} bytes is more than the {limit} one message may be", message.name)));
+                    if let Some(limit) = limit {
+                        check_size(&message.name, &payload, limit).map_err(mlua::Error::runtime)?;
                     }
                     let sent = Sent { message: number, kind: message.kind, payload };
                     outbox.borrow_mut().add(sent).map_err(|e| mlua::Error::runtime(format!("{}: {e}", message.name)))

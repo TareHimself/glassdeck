@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 
+mod apply_request;
 mod awake;
 mod backgrounds;
+mod boards;
 mod canvas_preview;
 mod check;
 mod commands;
@@ -50,6 +52,7 @@ use glassdeckd::{Glassdeckd, GlassdeckdUpdate};
 use native::native_libraries;
 use effect_preview::{EffectPreview, EffectPreviewUpdate};
 use preview::{Preview, PreviewUpdate};
+use apply_request::{ApplyQuestion, OpenQuestion};
 use quit::{Quit, QuitState};
 use secrets::ChosenSecrets;
 use settings::{OnClose, Settings};
@@ -74,6 +77,8 @@ fn bindings() -> Builder<tauri::Wry> {
             commands::app::quit_state,
             commands::app::quit_app,
             commands::app::keep_open,
+            commands::app::open_apply_question,
+            commands::app::press_in_apply_question,
             commands::theme::status,
             commands::theme::theme,
             commands::theme::streams,
@@ -198,7 +203,7 @@ fn bindings() -> Builder<tauri::Wry> {
             commands::app::reveal_app_log,
             commands::keyboard::save_keyboard_logs,
         ])
-        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, WidgetLayerUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, mcp::LibraryChanged, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
+        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, WidgetLayerUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, mcp::LibraryChanged, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState, ApplyQuestion])
         .constant("PANEL_SIZE", library::panel_size())
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
@@ -280,6 +285,7 @@ fn main() {
         })
         .manage(Settings::open(&data.app()))
         .manage(Quit::default())
+        .manage(OpenQuestion::default())
         .manage(tray::Minimized::default())
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())

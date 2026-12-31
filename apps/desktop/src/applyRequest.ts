@@ -1,0 +1,108 @@
+import { create } from "zustand";
+import { sendTheme } from "./applying";
+import { commands, events, type ApplyQuestion, type ChangeRow, type Difference, type Pressed, type SetupChange, type Theme, type ThemePart } from "./bindings";
+import { replaceDraft } from "./draft";
+import { activeTheme, useGlassdeckd } from "./glassdeckd";
+
+/** What an AI asks to apply, as the app last told it: only the app decides how far that is. */
+export const useApplyRequest = create<{ question: ApplyQuestion | null }>(() => ({ question: null }));
+
+/** Of the newest question so far. The app counts up, so a lower one is late news. */
+let newest = -1;
+
+function show(question: ApplyQuestion) {
+  if (question.id < newest) return;
+  newest = question.id;
+  useApplyRequest.setState({ question });
+}
+
+/** The next question may be there already. */
+function hide(id: number) {
+  if (useApplyRequest.getState().question?.id === id) useApplyRequest.setState({ question: null });
+}
+
+export async function followApplyRequests() {
+  await events.applyQuestion.listen(({ payload }) => {
+    if (payload.id > newest) show(payload);
+  });
+  const open = await commands.openApplyQuestion();
+  if (open) show(open);
+}
+
+function withPart(theme: Theme, part: ThemePart, wanted: Theme): Theme {
+  switch (part) {
+    case "key_layers":
+      return { ...theme, stacks: { ...theme.stacks, base: wanted.stacks?.base } };
+    case "fn_layers":
+      return { ...theme, stacks: { ...theme.stacks, fn: wanted.stacks?.fn } };
+    case "controller":
+      return { ...theme, stacks: { ...theme.stacks, controller: wanted.stacks?.controller } };
+    case "background":
+      return { ...theme, background: wanted.background };
+    case "key_effect":
+      return { ...theme, effect: wanted.effect };
+    case "widgets":
+      return { ...theme, widgets: wanted.widgets };
+  }
+}
+
+/** `theme` with the parts that the AI changes. */
+function withChange(theme: Theme, { wanted, parts }: SetupChange): Theme {
+  return parts.reduce((changed, part) => withPart(changed, part, wanted), theme);
+}
+
+/** Shows what the app makes of it. False if it wasn't taken, and then nothing may be done with the question. */
+async function press({ id }: ApplyQuestion, pressed: Pressed): Promise<boolean> {
+  const { taken, open } = await commands.pressInApplyQuestion(id, pressed);
+  if (open) show(open);
+  else hide(id);
+  return taken;
+}
+
+export async function accept(question: ApplyQuestion) {
+  if (!(await press(question, { pressed: "apply" }))) return;
+  const { change } = question;
+  const theme = withChange(activeTheme(useGlassdeckd.getState()) ?? change.wanted, change);
+  const why = await sendTheme(theme).catch((error: unknown) => String(error));
+  if (why === null) replaceDraft((draft) => draft && withChange(draft, change));
+  await press(question, why === null ? { pressed: "applied" } : { pressed: "apply_failed", why });
+}
+
+export const refuse = (question: ApplyQuestion) => press(question, { pressed: "close" });
+
+export async function showInOverview(question: ApplyQuestion, toOverview: () => void) {
+  if (!(await press(question, { pressed: "show_in_overview" }))) return;
+  const { change } = question;
+  replaceDraft((draft) => withChange(draft ?? activeTheme(useGlassdeckd.getState()) ?? change.wanted, change));
+  toOverview();
+}
+
+const HEADINGS: Record<ThemePart, string> = {
+  key_layers: "Key layers, top first",
+  fn_layers: "Fn layers, top first",
+  controller: "Controller",
+  background: "Background",
+  key_effect: "Key effect",
+  widgets: "Widgets",
+};
+
+export const headingOf = (part: ThemePart | null): string => (part === null ? "Key sets" : HEADINGS[part]);
+
+const DIFFERENCES: Record<Difference, string> = {
+  added: "Added",
+  removed: "Removed",
+  moved: "Moved",
+  resized: "Resized",
+  new_options: "New options",
+  now_controlled: "Set to Controlled",
+  now_always_on: "Set to always on",
+  now_on_pc: "Now on this device",
+  now_on_keyboard: "Now on the keyboard",
+  new_version: "New version",
+  not_on_keyboard: "Not on the keyboard",
+};
+
+/** Such as "Moved, new version". */
+export function differencesOf({ differences }: ChangeRow): string {
+  return differences.map((difference, at) => (at === 0 ? DIFFERENCES[difference] : DIFFERENCES[difference].charAt(0).toLowerCase() + DIFFERENCES[difference].slice(1))).join(", ");
+}

@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Result;
-use glassdeck_api::{AppliedTheme, Theme, ThemeBackground, ThemeEffect, ThemeStacks, ThemeWidget};
+use glassdeck_api::{AppliedTheme, RunsOn, Theme, ThemeBackground, ThemeEffect, ThemeStacks, ThemeWidget};
 use glassdeck_key_layers::{StackEntry, on_top_first};
-use glassdeck_mcp::{AppliedKeyboard, ChosenPackage, ChosenWidget, StackedLayer};
+use glassdeck_mcp::{AppliedKeyboard, ChosenBackground, ChosenPackage, ChosenWidget, StackedLayer};
 use glassdeck_package::{content_hash, json_hash};
 
 use crate::check::project::FoundLayer;
@@ -25,9 +25,13 @@ pub fn applied_keyboard(library: &Path, app: &dyn RunningApp) -> Result<AppliedK
 
 /// Names every part of a theme, so one that is left out doesn't compile.
 fn listed(Theme { format: _, background, stream, widgets, effect, stacks: ThemeStacks { base, fn_, controller } }: Theme) -> AppliedKeyboard {
-    let ThemeBackground { package, options, runs_on: _ } = background;
+    let ThemeBackground { package, options, runs_on } = background;
+    let runs_on = match runs_on {
+        RunsOn::Keyboard => glassdeck_mcp::RunsOn::Keyboard,
+        RunsOn::Host => glassdeck_mcp::RunsOn::Pc,
+    };
     AppliedKeyboard {
-        background: ChosenPackage { package, options },
+        background: ChosenBackground { package, options, runs_on: Some(runs_on) },
         effect: effect.map(|ThemeEffect { package, options }| ChosenPackage { package, options }),
         widgets: widgets.into_iter().map(|ThemeWidget { package, x, y, w, h, options }| ChosenWidget { package, x, y, w, h, options }).collect(),
         layers: topmost_first(&base),

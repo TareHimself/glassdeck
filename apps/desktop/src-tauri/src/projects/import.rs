@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_api::{AppliedTheme, ScriptLog, Theme};
+use glassdeck_api::{AppliedTheme, KeyboardLink, ScriptLog, Theme};
 use glassdeck_key_layers::doc::LAYERS_FOLDER;
 use glassdeck_mcp::{Imported, LibraryItem, Problem, Severity, WhyKept};
 use glassdeck_paths::DataFolder;
@@ -14,6 +14,7 @@ use super::plan::{DELETED, Decision, decide};
 use super::record::Record;
 use super::swap::{self, Move};
 use super::{GIT, ItemId, ProjectFolder, alone, copy_files};
+use crate::apply_request::{ApplyQuestion, OpenQuestion};
 use crate::check::project::{FoundLayer, FoundPackage, Project, name_of};
 use crate::check::{Folders, check_project};
 use crate::library::editing;
@@ -27,6 +28,14 @@ pub trait RunningApp: Send + Sync {
     fn applied(&self) -> Result<AppliedSetup>;
     /// What the applied scripts printed, and why they stopped
     fn script_log(&self) -> Result<ScriptLog>;
+    /// Fails while the keyboard has no Glassdeck, or is being updated.
+    fn check_can_apply(&self) -> Result<()>;
+    fn keyboard_link(&self) -> Result<KeyboardLink>;
+    /// Builds what the keyboard would get of `packages` for `theme`. Fails for one that applying would fail for.
+    fn build(&self, theme: &Theme, packages: &std::collections::BTreeSet<String>) -> Result<()>;
+    fn open_question(&self) -> &OpenQuestion;
+    /// Brings the window to the front with the question in it.
+    fn show_question(&self, question: &ApplyQuestion);
 }
 
 /// What the keyboard was last told to show.

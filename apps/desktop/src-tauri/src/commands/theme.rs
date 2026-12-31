@@ -3,26 +3,22 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
-use glassdeck_package::{Board, Deck};
-use glassdeck_slang::compile::{AstcPictures, build_board, Compilers};
+use glassdeck_api::{Status, Streams, Theme, ThemeApplied, ThemePush};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, State};
 
-use crate::backgrounds;
+use crate::boards::{Workshop, packages_of, runs_on};
 use crate::copies::{LibraryCopies, LibraryCopy};
 use crate::glassdeckd::{self, Glassdeckd, GlassdeckdError};
 use crate::key_layers;
 use crate::library::{self, LibraryError};
 use crate::logged::logged;
 use crate::native::native_libraries;
-use crate::outbox::{self, Inputs, Outbox};
 use crate::quit::{Busy, Task};
 use crate::secrets::ChosenSecrets;
 use crate::videos::Conversions;
 use super::in_library;
-use super::packages::export;
 
 #[tauri::command]
 #[specta::specta]
@@ -101,18 +97,7 @@ pub async fn apply_theme(
     theme: Theme,
 ) -> Result<Applied, ApplyError> {
     let busy = Busy::start(&app, Task::Apply);
-    let background = theme.background.package.clone();
-    let background_runs_on = match theme.background.runs_on {
-        glassdeck_api::RunsOn::Keyboard => glassdeck_proto::RunsOn::Keyboard,
-        glassdeck_api::RunsOn::Host => glassdeck_proto::RunsOn::Host,
-    };
-    let effect = theme.effect.as_ref().map(|effect| effect.package.clone()).filter(|id| id != glassdeck_proto::BUILT_IN_EFFECT);
-    let mut used = std::iter::once(theme.background.package.clone())
-        .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
-        .chain(theme.widgets.iter().map(|w| w.package.clone()))
-        .chain(effect)
-        .chain(theme.stacks.controller.clone())
-        .collect::<std::collections::BTreeSet<String>>();
+    let mut used = packages_of(&theme);
     for id in &used {
         conversions.check_done(id).map_err(|error| ApplyError::Library { error })?;
     }
@@ -120,37 +105,13 @@ pub async fn apply_theme(
     let layers = in_library(move |root| library::layer_files(root, &stacked)).await.map_err(|error| ApplyError::Library { error })?;
     used.extend(library::layer_key_sets(&layers).map_err(|error| ApplyError::Library { error })?);
     let copies = copies.inner().clone();
+    let used: Vec<_> = used.into_iter().map(|id| (runs_on(&theme, &id), id)).collect();
     let packages = in_library(move |root| {
-        let failed = |e: anyhow::Error| library::failed("applying the theme")(e);
-        let native = native_libraries()?;
-        let mut outbox = Outbox::open(outbox()?).map_err(failed)?;
-        let builder = outbox::builder(&native).map_err(failed)?;
-        let mut pictures = None;
-        let mut paths = std::collections::BTreeMap::new();
-        for id in used {
-            let package = library::package_folder(root, &library::parse_id(&id)?)?;
-            backgrounds::save_converted_details(&package.path)?;
-            let deck = outbox.folder().join(Deck::file_name(&package.id));
-            let board = outbox.folder().join(Board::file_name(&package.id));
-            let inputs = Inputs { content_hash: copies.hash(&id, &package.path).map_err(failed)?, builder: builder.clone() };
-            let runs_on = if id == background { background_runs_on } else { glassdeck_proto::RunsOn::Keyboard };
-            // A board built for the host may lack what the keyboard needs to draw it.
-            let current = outbox.is_current(&id, &inputs, &deck, &board).map_err(failed)?
-                && !(runs_on == glassdeck_proto::RunsOn::Keyboard && id == background && Board::open(&board).map_err(failed)?.host_only());
-            if !current {
-                let pictures = match &mut pictures {
-                    Some(loaded) => loaded,
-                    None => pictures.insert(AstcPictures::load(&native).map_err(library::failed("loading the picture encoder"))?),
-                };
-                let packed = export(&package, &deck, &native)?;
-                // Most of these are in the package's own shaders, which the user has to see to fix.
-                build_board(&packed, &board, || Compilers::load(&native), pictures, runs_on).map_err(|e| LibraryError::NotBuilt { reason: format!("{e:#}") })?;
-                outbox.record(&id, inputs, &deck, &board).map_err(failed)?;
-            }
-            paths.insert(id, PushedPackage { deck: deck.display().to_string(), board: board.display().to_string() });
-        }
-        outbox.save().map_err(failed)?;
-        Ok(paths)
+        let mut workshop = Workshop::open(root, outbox()?, native_libraries()?, copies)?;
+        let built = used.into_iter().map(|(runs_on, id)| Ok((workshop.build(&id, runs_on)?, id)));
+        let built = built.map(|built| built.map(|(package, id)| (id, package))).collect::<Result<_, LibraryError>>()?;
+        workshop.save()?;
+        Ok(built)
     })
     .await
     .map_err(|error| ApplyError::Library { error })?;

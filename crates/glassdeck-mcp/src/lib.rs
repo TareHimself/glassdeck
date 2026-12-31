@@ -2,6 +2,7 @@
 //! the file that says how to reach the app.
 
 mod answers;
+mod asking;
 mod keyboard;
 mod pictures;
 mod running;
@@ -11,9 +12,10 @@ pub use answers::{
     ApiTypes, CheckReport, Checked, Copied, ExampleFile, FileChange, FileDifference, FoundFile, Imported, LibraryItem, Listed, ListedState, Listing, Made, PackageFiles, Place, Problem,
     ScriptTypeFiles, Severity, TypeFile, WhyKept,
 };
+pub use asking::{Answer, ApplyAnswer, ApplyRequest, Part};
 pub use keyboard::{AppliedKeyboard, StackedLayer};
 pub use pictures::{
-    AboutPicture, Area, ChosenPackage, ChosenWidget, KeyboardPictureRequest, LogKind, LogLine, OptionValues, Picture, PictureRequest, PressedKey, StartFrom,
+    AboutPicture, Area, ChosenBackground, ChosenPackage, ChosenWidget, KeyboardPictureRequest, LogKind, LogLine, OptionValues, Picture, PictureRequest, PressedKey, RunsOn, StartFrom,
 };
 pub use running::{AppliedLog, AppliedLogLine, ControllerStep, ControllerTest, ControllerTested, RunLog, RunRequest, TestMessage};
 pub use tools::{ApiKind, Call, Tool, Writes, tools};

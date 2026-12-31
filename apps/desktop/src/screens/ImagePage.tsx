@@ -48,7 +48,7 @@ export function ImagePage({ id }: { id: string }) {
         back={back}
         title={background.title}
         id={`${background.id} ${background.version}, image background`}
-        actions={<ApplyToKeyboard place="background" id={id} unsaved={false} save={() => Promise.resolve(true)} apply={applying} converting={null} />}
+        actions={<ApplyToKeyboard place="picture" id={id} unsaved={false} save={() => Promise.resolve(true)} apply={applying} converting={null} />}
       />
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
