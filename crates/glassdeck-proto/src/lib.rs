@@ -2,6 +2,7 @@
 
 pub mod compositor;
 pub mod connection;
+mod script_log;
 mod session;
 pub mod usb;
 
@@ -11,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use glassdeck_messages::ScriptKind;
 
+pub use script_log::{CUT, LineText, MOST_CHARACTERS, MOST_TEXT_BYTES, ScriptLine, ScriptLineKind, ScriptLog};
 pub use session::{Action, SessionError, SessionState, step};
 
 /// The Link's version: the release it last shipped in, then, as semver build metadata, its wire
@@ -48,7 +50,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0xb44c_3004;
+pub const WIRE: u32 = 0x8b07_ca0d;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -134,10 +136,11 @@ pub enum MessageKind {
     HostLocale = 22,
     CanvasFrame = 23,
     SetKeyLayers = 24,
+    ScriptLog = 25,
 }
 
 impl MessageKind {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::StreamStart,
         Self::Frame,
         Self::StreamEnd,
@@ -162,6 +165,7 @@ impl MessageKind {
         Self::HostLocale,
         Self::CanvasFrame,
         Self::SetKeyLayers,
+        Self::ScriptLog,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -449,6 +453,8 @@ pub enum Message {
     },
     /// Keyboard to host: a frame for the host to draw, of the canvas background that runs on it.
     CanvasFrame(CanvasFrame),
+    /// Keyboard to host, at most once a second: what a `keyboard.luau` printed, and why it stopped.
+    ScriptLog(ScriptLog),
 }
 
 /// A script message's first bytes: whose it is, how it travels, and its number in `bridge.luau`.
@@ -494,6 +500,7 @@ pub enum ProtoError {
     BadWidgetList,
     BadList,
     BadScriptKind,
+    BadScriptLog,
     TextNotUtf8,
     Io(io::Error),
 }
@@ -512,6 +519,7 @@ impl fmt::Display for ProtoError {
             Self::BadWidgetList => write!(f, "malformed widget list"),
             Self::BadList => write!(f, "malformed package list"),
             Self::BadScriptKind => write!(f, "a script message of no known kind"),
+            Self::BadScriptLog => write!(f, "malformed script log"),
             Self::TextNotUtf8 => write!(f, "text is not UTF-8"),
             Self::Io(e) => write!(f, "{e}"),
         }
@@ -598,6 +606,7 @@ impl Message {
             Self::ClockReply { .. } => MessageKind::ClockReply,
             Self::SelectBackground { .. } => MessageKind::SelectBackground,
             Self::CanvasFrame(_) => MessageKind::CanvasFrame,
+            Self::ScriptLog(_) => MessageKind::ScriptLog,
             Self::SelectEffect { .. } => MessageKind::SelectEffect,
             Self::WidgetData { .. } => MessageKind::WidgetData,
             Self::BackgroundData { .. } => MessageKind::BackgroundData,
@@ -637,6 +646,7 @@ impl Message {
                 out.extend_from_slice(name.as_bytes());
             }
             Self::CanvasFrame(frame) => frame.write(out),
+            Self::ScriptLog(log) => log.write(out),
             Self::SelectEffect { name } => out.extend_from_slice(name.as_deref().unwrap_or_default().as_bytes()),
             Self::WidgetData { instance, payload } => {
                 out.extend_from_slice(&instance.to_le_bytes());
@@ -747,6 +757,7 @@ impl Message {
             }
             MessageKind::SelectBackground => decode_background(&body, bad_length),
             MessageKind::CanvasFrame => CanvasFrame::read(&body).ok_or_else(bad_length).map(Self::CanvasFrame),
+            MessageKind::ScriptLog => ScriptLog::read(&body).map(Self::ScriptLog),
             MessageKind::SelectEffect => {
                 let name = String::from_utf8(body).map_err(|_| ProtoError::TextNotUtf8)?;
                 Ok(Self::SelectEffect { name: Some(name).filter(|name| !name.is_empty()) })
@@ -1108,7 +1119,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, (1..=24).collect::<Vec<u8>>());
+        assert_eq!(numbers, (1..=25).collect::<Vec<u8>>());
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -1211,6 +1222,9 @@ mod tests {
         round_trip(Message::SetKeyLayers { payload: br#"{"layers":{},"stacks":{}}"#.to_vec() });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: ScriptKind::KeyboardState, message: 4, payload: vec![5] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Controller, kind: ScriptKind::KeyboardEvent, message: 1, payload: vec![6] });
+        let line = |kind, ago_ms, text: &str| ScriptLine { kind, ago_ms, text: LineText::new(text.into()) };
+        let lines = vec![line(ScriptLineKind::Print, 1500, "ready"), line(ScriptLineKind::Error, 0, "keyboard.luau:3: no"), line(ScriptLineKind::Failure, 2, "no picture")];
+        round_trip(Message::ScriptLog(ScriptLog { from: "widget.local.user.clock".into(), lines, left_out: 7 }));
         samples
     }
 
@@ -1284,11 +1298,16 @@ mod tests {
             Message::HostLocale { language: "en-US".into(), hour24: false, fahrenheit: true, decimal: ".".into() },
             Message::CanvasFrame(CanvasFrame { seconds: 12.5, delta: 0.25, index: 750, inputs: vec![InputWords { input: 3, words: vec![7] }] }),
             Message::SetKeyLayers { payload: b"{}".to_vec() },
+            Message::ScriptLog(ScriptLog {
+                from: "a.b".into(),
+                lines: vec![ScriptLine { kind: ScriptLineKind::Error, ago_ms: 258, text: LineText::new("no".into()) }],
+                left_out: 3,
+            }),
         ]
     }
 
     /// What each of `one_of_each_kind` is on the wire, byte for byte.
-    const GOLDEN: [&str; 24] = [
+    const GOLDEN: [&str; 25] = [
         "c7010000140000000400000001010000800738047e51efffffffffff",
         "c702000019000000030000000900000087d6120000000000010000000000000165",
         "c70300000400000003000000",
@@ -1313,6 +1332,7 @@ mod tests {
         "c7160000080000000205656e2d55532e",
         "c717000018000000000048410000803eee020000010000000300010007000000",
         "c7180000020000007b7d",
+        "c7190000110000000300000003612e62010201000002006e6f" ,
     ];
 
     #[test]

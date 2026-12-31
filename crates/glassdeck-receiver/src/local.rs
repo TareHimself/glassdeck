@@ -16,6 +16,7 @@ use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::mp4::{ReadAt, VideoTrack};
 use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, KeySink, Registrar};
 use crate::playout::{PlayoutClock, steady_micros, wait_until_or_stopped};
+use crate::script_log::PackageLog;
 
 /// Local files need no network buffer, only enough lead for the decoder's first pictures.
 const LOCAL_PLAYOUT_DELAY_US: u64 = 100_000;
@@ -54,6 +55,7 @@ impl LocalBackground {
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         layout: Variant,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let entry = match &background.manifest().kind {
@@ -62,8 +64,8 @@ impl LocalBackground {
             Kind::KeySet(_) => bail!("{} is a key set, not a background", background.id()),
             Kind::Controller(_) => bail!("{} is a controller, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
-            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, layout, stopped).map(Self::Canvas),
-            Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, registrar, mailbox, stopped).map(Self::Image),
+            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, layout, log, stopped).map(Self::Canvas),
+            Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, registrar, mailbox, log, stopped).map(Self::Image),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let asked = Arc::clone(&stop);

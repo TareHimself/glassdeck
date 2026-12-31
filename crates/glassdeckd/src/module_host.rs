@@ -18,15 +18,19 @@ use glassdeck_luau::PackageResources;
 use glassdeck_luau::is_crash;
 use glassdeck_package::{API, Blocked, Deck, QualifiedId, Unpromised};
 use glassdeck_platform::secrets::{self, SecretStore};
-use glassdeck_api::KeyboardLink;
+use glassdeck_api::{KeyboardLink, ScriptOutput};
 use glassdeck_proto::{BlockedPackage, ScriptTarget};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use crate::blocked::BlockedPackages;
+use crate::known_secrets::KnownSecrets;
 use crate::link::{Selected, Uplink};
 use crate::restarts::Restarts;
+use crate::script_log::ScriptLog;
 use crate::theme::{self, ActiveTheme, Chosen};
+
+const NOT_KEPT: &str = "(not shown, as this package's secrets can't be read to hide them)";
 
 /// What the API tells the module host.
 #[expect(clippy::large_enum_variant, reason = "only a few are ever waiting")]
@@ -39,6 +43,8 @@ pub enum HostCommand {
     Message(ScriptTarget, Sent),
     /// What the keyboard has blocked
     Blocked(Vec<BlockedPackage>),
+    /// What a keyboard script printed, or why it stopped
+    ScriptLog(glassdeck_proto::ScriptLog),
     /// A `net` answer arrived for some host side
     Answered,
     /// The keyboard came or went, for every host side's `script.on_keyboard`
@@ -60,16 +66,20 @@ pub struct Parts {
     pub theme: ActiveTheme,
     pub uplink: Arc<Uplink>,
     pub blocked: Arc<BlockedPackages>,
+    pub script_log: Arc<ScriptLog>,
     pub media: Media,
 }
 
 /// `commands` is the sender of `inbox`, for `net` answers to wake the loop.
 pub fn start(parts: Parts, commands: Sender<HostCommand>, inbox: Receiver<HostCommand>) -> Result<()> {
-    let Parts { packages, stores, theme, uplink, blocked, media } = parts;
+    let Parts { packages, stores, theme, uplink, blocked, script_log, media } = parts;
     let wake: Wake = Arc::new(move || drop(commands.send(HostCommand::Answered)));
     thread::Builder::new()
         .name("module host".into())
-        .spawn(move || Host::new(packages, theme, uplink, blocked, Services::new(media, Stores::kept_in(stores)), Arc::from(secrets::system()), wake).run(&inbox))?;
+        .spawn(move || {
+            let services = Services::new(media, Stores::kept_in(stores));
+            Host { script_log, ..Host::new(packages, theme, uplink, blocked, services, Arc::from(secrets::system()), wake) }.run(&inbox);
+        })?;
     Ok(())
 }
 
@@ -80,6 +90,10 @@ struct Host {
     blocked: Arc<BlockedPackages>,
     /// Something was blocked since the last sync, so every copy of it has to stop.
     newly_blocked: bool,
+    script_log: Arc<ScriptLog>,
+    /// What was applied at the last sync, once there was one
+    synced: Option<Synced>,
+    known_secrets: KnownSecrets,
     services: Services,
     secrets: Arc<dyn SecretStore>,
     wake: Wake,
@@ -88,6 +102,20 @@ struct Host {
     /// Whether the keyboard is there, for host sides started later; it isn't until the Link says so.
     keyboard: bool,
     restarts: Restarts,
+}
+
+struct Synced {
+    /// Before it looked at the packages, so what came later than this may not be in `versions`
+    at: Instant,
+    versions: Versions,
+}
+
+/// What's applied, each with when its copy here was made
+type Versions = BTreeMap<QualifiedId, Option<SystemTime>>;
+
+/// What was applied, taken off, or given another version between `before` and `now`.
+fn changed_versions(before: &Versions, now: &Versions) -> BTreeSet<QualifiedId> {
+    before.keys().chain(now.keys()).filter(|id| before.get(*id) != now.get(*id)).cloned().collect()
 }
 
 /// A running host side, and what it was started from.
@@ -184,6 +212,9 @@ impl Host {
             uplink,
             blocked,
             newly_blocked: false,
+            script_log: Arc::default(),
+            synced: None,
+            known_secrets: KnownSecrets::default(),
             services,
             secrets,
             wake,
@@ -227,6 +258,7 @@ impl Host {
                 Ok(HostCommand::BackgroundSelected) => self.background_selected(Instant::now()),
                 Ok(HostCommand::Message(from, sent)) => self.deliver(from, &sent),
                 Ok(HostCommand::Blocked(packages)) => self.blocked_on_keyboard(&packages),
+                Ok(HostCommand::ScriptLog(log)) => self.keyboard_logged(log),
                 Ok(HostCommand::Keyboard(connected)) => {
                     self.keyboard = connected;
                     self.run_each(Instant::now(), |side| side.set_keyboard(connected));
@@ -239,21 +271,58 @@ impl Host {
         }
     }
 
+    /// The log is about the versions that are applied, so the lines of the ones before go. What the keyboard
+    /// said goes as it gets the new version, which is before the whole setup is applied. It doesn't while it's away.
+    fn forget_old_lines(&mut self, now: Synced) {
+        if let Some(before) = &self.synced {
+            for package in changed_versions(&before.versions, &now.versions) {
+                self.script_log.host_starts_over(package.as_str());
+                let taken_off = !now.versions.contains_key(&package);
+                let missed = !self.keyboard && before.versions.contains_key(&package) && !self.script_log.keyboard_started_over_after(package.as_str(), before.at);
+                if taken_off || missed {
+                    self.script_log.keyboard_starts_over(package.as_str(), Instant::now());
+                }
+            }
+        }
+        self.synced = Some(now);
+    }
+
     /// Runs `step` on every host side. One that fails stops, and the others keep running.
     fn run_each(&mut self, now: Instant, step: impl Fn(&HostSide) -> Result<()>) {
         let mut failures = Vec::new();
         let mut keeps_running = |target, running: &Running| match step(&running.side) {
             Ok(()) => true,
             Err(e) => {
-                failures.push((target, running.side.label.clone(), running.unpromised.clone(), e));
+                failures.push((target, running.entry.package.clone(), running.side.label.clone(), running.unpromised.clone(), e));
                 false
             }
         };
         self.widgets.retain(|&number, widget| keeps_running(ScriptTarget::Widget(number), widget));
         self.selected.retain(|selected, running| keeps_running(selected.target(), running));
-        for (target, label, unpromised, error) in failures {
+        for (target, package, label, unpromised, error) in failures {
+            self.log_error(&package, &error);
             self.failed(target, &label, unpromised.as_ref(), &error, now);
         }
+    }
+
+    /// A script failed, and its side keeps running.
+    fn failed_but_runs(&mut self, package: &QualifiedId, label: &str, unpromised: Option<&Unpromised>, error: &anyhow::Error) {
+        eprintln!("error: {label}: {error:#}");
+        self.log_error(package, error);
+        self.block(unpromised, error);
+    }
+
+    fn log_error(&self, package: &QualifiedId, error: &anyhow::Error) {
+        self.script_log.add_from_host(package.as_str(), ScriptOutput::Error, format!("{error:#}"));
+    }
+
+    fn keyboard_logged(&mut self, log: glassdeck_proto::ScriptLog) {
+        let package = log.from.clone();
+        if let Err(e) = self.known_secrets.read(self.secrets.as_ref(), &package) {
+            eprintln!("error: {e:#}; what its keyboard.luau printed isn't kept");
+            return self.script_log.add_from_keyboard(log, |_| NOT_KEPT.to_owned());
+        }
+        self.script_log.add_from_keyboard(log, |text| self.known_secrets.hide(&package, text));
     }
 
     /// Something stopped, or couldn't start. It starts again later, unless that blocks it.
@@ -319,11 +388,10 @@ impl Host {
             ScriptTarget::Effect => self.selected.get(&Selected::Effect),
             ScriptTarget::Controller => self.selected.get(&Selected::Controller),
         };
-        let Some(Running { side, unpromised, .. }) = running else { return };
+        let Some(Running { side, unpromised, entry, .. }) = running else { return };
         if let Err(e) = side.deliver_message(sent.message, &sent.payload) {
-            eprintln!("error: {}: {e:#}", side.label);
-            let unpromised = unpromised.clone();
-            self.block(unpromised.as_ref(), &e);
+            let (package, label, unpromised) = (entry.package.clone(), side.label.clone(), unpromised.clone());
+            self.failed_but_runs(&package, &label, unpromised.as_ref(), &e);
         }
     }
 
@@ -363,6 +431,7 @@ impl Host {
     /// Brings the running host sides in line with the theme and the installed packages. Reports
     /// whether it could read the packages; if not, nothing changes.
     fn sync(&mut self, now: Instant) -> bool {
+        let started = Instant::now();
         let installed: HashMap<QualifiedId, (Rc<Deck>, SystemTime)> = match theme::installed(&self.packages) {
             Ok(installed) => installed.into_iter().map(|(id, found)| (id, (Rc::new(found.package), found.modified))).collect(),
             Err(e) => {
@@ -370,6 +439,9 @@ impl Host {
                 return false;
             }
         };
+        let copied_at = |id: &QualifiedId| installed.get(id).map(|(_, modified)| *modified);
+        let versions = self.theme.package_ids().into_iter().map(|id| (id.clone(), copied_at(&id))).collect();
+        self.forget_old_lines(Synced { at: started, versions });
         let blocked = Arc::clone(&self.blocked);
         let wanted_for = |entry: &theme::Entry| -> Option<Wanted> {
             let (package, modified) = installed.get(&entry.package).filter(|(package, _)| package.runs_on_host())?;
@@ -439,14 +511,14 @@ impl Host {
                 running.secrets.clone()
             }
         };
+        self.known_secrets.add(running.entry.package.as_str(), secrets.values());
         changed.extend(changed_secrets(&running.secrets, &secrets));
         if changed.is_empty() {
             return;
         }
         let chosen = read_values(&label, running.side.first(), running.entry.options.iter());
         if let Err(e) = running.side.apply_options(&chosen, &secrets, Some(&changed)) {
-            eprintln!("error: {label}'s options: {e:#}");
-            self.block(running.unpromised.as_ref(), &e);
+            self.failed_but_runs(&running.entry.package, &label, running.unpromised.as_ref(), &e);
         }
         running.secrets = secrets;
     }
@@ -482,35 +554,41 @@ impl Host {
             ScriptTarget::Effect => format!("key effect ({})", entry.package),
             ScriptTarget::Controller => format!("controller ({})", entry.package),
         };
-        let started = (|| -> Result<Option<(HostSide, Secrets)>> {
+        let mut start = || -> Result<Option<(HostSide, Secrets)>> {
             let (resources, message_limit) = match target {
                 ScriptTarget::Background | ScriptTarget::Effect | ScriptTarget::Controller => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
                 ScriptTarget::Widget(_) => (Some(PackageResources::of(&package)), None),
             };
+            let (log, from, printing) = (Arc::clone(&self.script_log), entry.package.clone(), label.clone());
             let sources = Sources {
                 label: label.clone(),
                 options: package.options_script()?,
                 host: package.host_script()?,
                 resources,
                 message_limit,
-                print: None,
+                print: Some(Rc::new(move |text: String| {
+                    println!("{printing}: {text}");
+                    log.add_from_host(from.as_str(), ScriptOutput::Print, text);
+                })),
                 messages: package.bridge_script()?,
                 wake: Some(Arc::clone(&self.wake)),
                 package: Some(entry.package.clone()),
             };
             let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
             let secrets = read_secrets(self.secrets.as_ref(), entry.package.as_str(), side.first())?;
+            self.known_secrets.add(entry.package.as_str(), secrets.values());
             side.apply_options(&read_values(&label, side.first(), entry.options.iter()), &secrets, None)?;
             side.set_keyboard(self.keyboard)?;
             Ok(Some((side, secrets)))
-        })();
-        match started {
+        };
+        match start() {
             Ok(side) => {
                 println!("Module host: started {label}");
                 self.restarts.started(target, now);
                 side.map(|(side, secrets)| Running { entry, side, unpromised, secrets })
             }
             Err(e) => {
+                self.log_error(&entry.package, &e);
                 self.failed(target, &label, unpromised.as_ref(), &e, now);
                 None
             }
@@ -571,10 +649,185 @@ mod tests {
             controller: None,
             key_layers: Default::default(),
         };
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});
         let secrets = Arc::new(glassdeck_platform::secrets::MemorySecrets::default());
         (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Services::new(Media::nothing(), Stores::in_memory()), secrets, Arc::new(|| {})), folder)
+    }
+
+    fn logged(host: &Host) -> Vec<(String, Option<glassdeck_api::ScriptFile>, ScriptOutput, String)> {
+        host.script_log.read().lines.into_iter().map(|line| (line.from, line.script, line.kind, line.text)).collect()
+    }
+
+    #[test]
+    fn what_host_scripts_print_and_why_they_stop_goes_in_the_log_with_their_package() {
+        use glassdeck_api::ScriptFile::Host;
+        let printing = "print('ready', 3)\nscript.every(1, function() error('gone') end)";
+        let (mut running, folder) = host("script-log", &[("prints", printing), ("broken", "error('never started')")]);
+        let now = Instant::now();
+        assert!(running.sync(now));
+        let later = now + Duration::from_secs(2);
+        running.run_each(later, |side| side.run_timers(later));
+        let lines = logged(&running);
+        assert_eq!(lines[0], ("widget.local.user.prints".into(), Some(Host), ScriptOutput::Print, "ready\t3".into()));
+        let errors = [("widget.local.user.broken", "host.luau\"]:1: never started"), ("widget.local.user.prints", "host.luau\"]:2: gone")];
+        for ((from, script, kind, text), (package, error)) in lines[1..].iter().zip(errors) {
+            assert_eq!((from.as_str(), *script, *kind), (package, Some(Host), ScriptOutput::Error));
+            assert!(text.contains(error), "{text}");
+        }
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn from_keyboard(package: &QualifiedId, kind: glassdeck_proto::ScriptLineKind, ago_ms: u32, text: &str) -> glassdeck_proto::ScriptLog {
+        let line = glassdeck_proto::ScriptLine { kind, ago_ms, text: glassdeck_proto::LineText::new(text.into()) };
+        glassdeck_proto::ScriptLog { from: package.to_string(), lines: vec![line], left_out: 0 }
+    }
+
+    #[test]
+    fn the_log_has_nothing_of_a_package_from_before_its_new_version_or_after_its_taken_off() {
+        use glassdeck_proto::ScriptLineKind::Print;
+        let (mut host, folder) = host("script-log-versions", &[("other", "print('other')"), ("clock", "print('old')")]);
+        let texts = |host: &Host| logged(host).into_iter().map(|(.., text)| text).collect::<Vec<_>>();
+        let clock = QualifiedId::parse("widget.local.user.clock").unwrap();
+        assert!(host.sync(Instant::now()));
+        host.keyboard_logged(from_keyboard(&clock, Print, 0, "old, on the keyboard"));
+        assert!(host.sync(Instant::now()));
+        assert_eq!(texts(&host), ["other", "old", "old, on the keyboard"], "applying the same again keeps them");
+
+        thread::sleep(Duration::from_millis(20));
+        pack_widget(&folder, &host.packages, "clock", &[("host.luau", "print('new')")]);
+        assert!(host.sync(Instant::now()));
+        host.keyboard_logged(from_keyboard(&clock, Print, 60_000, "old, and late"));
+        host.keyboard_logged(from_keyboard(&clock, Print, 0, "new, on the keyboard"));
+        assert_eq!(texts(&host), ["other", "new", "new, on the keyboard"]);
+
+        host.theme.widgets.pop();
+        assert!(host.sync(Instant::now()));
+        assert_eq!(texts(&host), ["other"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_the_old_version_printed_while_the_keyboard_was_away_isnt_in_the_log() {
+        use glassdeck_proto::ScriptLineKind::Print;
+        let (mut host, folder) = host("script-log-away", &[("clock", "print('old')")]);
+        let texts = |host: &Host| logged(host).into_iter().map(|(.., text)| text).collect::<Vec<_>>();
+        let clock = QualifiedId::parse("widget.local.user.clock").unwrap();
+        assert!(host.sync(Instant::now()));
+        host.keyboard_logged(from_keyboard(&clock, Print, 0, "old, before it went"));
+        thread::sleep(Duration::from_millis(20));
+        pack_widget(&folder, &host.packages, "clock", &[("host.luau", "print('new')")]);
+        assert!(host.sync(Instant::now()));
+        assert_eq!(texts(&host), ["new"]);
+
+        host.keyboard_logged(from_keyboard(&clock, Print, 0, "old, while away"));
+        host.script_log.keyboard_starts_over(clock.as_str(), Instant::now());
+        host.keyboard_logged(from_keyboard(&clock, Print, 0, "new, on the keyboard"));
+        assert_eq!(texts(&host), ["new", "new, on the keyboard"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_a_new_version_says_before_the_rest_is_applied_stays_in_the_log() {
+        use glassdeck_proto::ScriptLineKind::{Error, Print};
+        let (mut host, folder) = host("script-log-early", &[("clock", "print('old')")]);
+        let clock = QualifiedId::parse("widget.local.user.clock").unwrap();
+        assert!(host.sync(Instant::now()));
+        host.keyboard_logged(from_keyboard(&clock, Print, 0, "old, on the keyboard"));
+        thread::sleep(Duration::from_millis(20));
+        pack_widget(&folder, &host.packages, "clock", &[("host.luau", "print('new')")]);
+        host.script_log.keyboard_starts_over(clock.as_str(), Instant::now());
+        host.keyboard_logged(from_keyboard(&clock, Error, 0, "why the new one stopped"));
+        assert!(host.sync(Instant::now()));
+        let texts: Vec<String> = logged(&host).into_iter().map(|(.., text)| text).collect();
+        assert_eq!(texts, ["why the new one stopped", "new"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_an_added_package_says_before_the_rest_is_applied_stays_in_the_log() {
+        let (mut host, folder) = host("script-log-added", &[("clock", "")]);
+        host.keyboard = true;
+        let entry = host.theme.widgets.pop().unwrap();
+        assert!(host.sync(Instant::now()));
+        host.script_log.keyboard_starts_over(entry.1.package.as_str(), Instant::now());
+        thread::sleep(Duration::from_millis(20));
+        assert!(host.sync(Instant::now()), "such as for another package that failed and starts again");
+        host.keyboard_logged(from_keyboard(&entry.1.package, glassdeck_proto::ScriptLineKind::Error, 0, "why it stopped"));
+        host.theme.widgets.push(entry);
+        assert!(host.sync(Instant::now()));
+        assert_eq!(logged(&host).len(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_the_keyboard_said_before_it_first_connected_is_in_the_log() {
+        let (mut host, folder) = host("script-log-first", &[("clock", "")]);
+        let clock = QualifiedId::parse("widget.local.user.clock").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert!(host.sync(Instant::now()));
+        host.keyboard_logged(from_keyboard(&clock, glassdeck_proto::ScriptLineKind::Error, 50, "why it stopped"));
+        assert_eq!(logged(&host).len(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_package_that_fails_without_a_script_is_in_the_log_with_no_script() {
+        let (mut host, folder) = host("script-log-failure", &[]);
+        let aurora = QualifiedId::parse("background.local.user.aurora").unwrap();
+        host.keyboard_logged(from_keyboard(&aurora, glassdeck_proto::ScriptLineKind::Failure, 0, "no picture"));
+        assert_eq!(logged(&host), [(aurora.to_string(), None, ScriptOutput::Error, "no picture".into())]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn every_way_a_host_script_fails_goes_in_the_log() {
+        let (mut host, folder) = host("every-failure", &[]);
+        let scripts = [
+            ("start", "error('at its start')"),
+            ("timer", "script.every(1, function() error('in a timer') end)"),
+            ("options", "script.on_options(function() error('in its options') end)"),
+            ("message", "bridge.on_poke(function() error('in a message') end)"),
+        ];
+        for (id, script) in scripts {
+            let bridge = ("bridge.luau", "export type poke = HostEvent<boolean>");
+            let package = pack_widget(&folder, &host.packages, id, &[("config.luau", r#"option("city", field.text("London"))"#), bridge, ("host.luau", script)]);
+            let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
+            host.theme.widgets.push((placement, theme::Entry { package, options: Chosen::default() }));
+        }
+        let now = Instant::now();
+        assert!(host.sync(now));
+        host.deliver(ScriptTarget::Widget(3), &Sent { message: 0, kind: glassdeck_proto::ScriptKind::HostEvent, payload: vec![1] });
+        host.run_each(now + Duration::from_secs(2), |side| side.run_timers(now + Duration::from_secs(2)));
+        let lines = logged(&host);
+        for (id, error) in [("start", "at its start"), ("timer", "in a timer"), ("options", "in its options"), ("message", "in a message")] {
+            let said: Vec<&String> = lines.iter().filter(|(from, ..)| *from == format!("widget.local.user.{id}")).map(|(.., text)| text).collect();
+            assert!(said.len() == 1 && said[0].contains(error), "{id}: {said:?}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_secret_that_an_applied_script_prints_is_hidden_in_the_log() {
+        let (mut host, folder) = host("script-log-secrets", &[]);
+        let store = Arc::new(glassdeck_platform::secrets::MemorySecrets::default());
+        host.secrets = store.clone();
+        let script = "script.on_options(function(options) print('using ' .. options.token) error('refused ' .. options.token) end)";
+        let package = pack_widget(&folder, &host.packages, "weather", &[("config.luau", TOKEN_OPTIONS), ("host.luau", script)]);
+        let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
+        host.theme.widgets.push((placement, theme::Entry { package: package.clone(), options: Chosen::default() }));
+        let name = glassdeck_platform::secrets::SecretName::new(package.as_str(), "token").unwrap();
+        store.write(&name, &glassdeck_platform::secrets::Secret::new("hunter2".into()).unwrap()).unwrap();
+
+        assert!(host.sync(Instant::now()));
+        host.keyboard_logged(from_keyboard(&package, glassdeck_proto::ScriptLineKind::Print, 0, "the PC sent hunter2"));
+
+        let texts: Vec<String> = logged(&host).into_iter().map(|(.., text)| text).collect();
+        assert_eq!(texts[0], "using ***");
+        assert!(texts[1].contains("refused ***"), "{texts:?}");
+        assert_eq!(texts[2], "the PC sent ***", "a keyboard.luau can print what its host.luau sent it");
+        fs::remove_dir_all(folder).unwrap();
     }
 
     /// Packs a widget with these files besides its manifest and an empty `keyboard.luau`.
@@ -770,7 +1023,7 @@ mod tests {
 
     #[test]
     fn selecting_another_key_effect_forgets_what_the_old_ones_host_half_sent() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}, |_| {});
         let state = || Sent { message: 3, kind: glassdeck_proto::ScriptKind::KeyboardState, payload: vec![2] };
         uplink.select_effect(Some("effect.local.user.a".into()));
         uplink.put_selected_data(Selected::Effect, vec![1]);

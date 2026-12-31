@@ -3,6 +3,7 @@
 mod keyboard;
 mod pictures;
 mod running;
+mod script_log;
 mod writing;
 
 use std::collections::BTreeMap;
@@ -44,6 +45,8 @@ struct App {
     changed: Changed,
     /// None while glassdeckd isn't running
     applied: Arc<Mutex<Option<AppliedSetup>>>,
+    /// The same
+    script_log: Arc<Mutex<Option<glassdeck_api::ScriptLog>>>,
 }
 
 impl RunningApp for App {
@@ -56,7 +59,11 @@ impl RunningApp for App {
     }
 
     fn applied(&self) -> anyhow::Result<AppliedSetup> {
-        self.applied.lock().unwrap().clone().ok_or_else(|| super::not_known(&GlassdeckdError::NotRunning))
+        self.applied.lock().unwrap().clone().ok_or_else(|| super::not_known("what the keyboard shows", &GlassdeckdError::NotRunning))
+    }
+
+    fn script_log(&self) -> anyhow::Result<glassdeck_api::ScriptLog> {
+        self.script_log.lock().unwrap().clone().ok_or_else(|| super::not_known("what the applied scripts printed", &GlassdeckdError::NotRunning))
     }
 }
 
@@ -210,7 +217,7 @@ fn an_ai_lists_the_library_and_sees_why_something_cant_be_read() {
         let mut ai = Ai::start(room.connection_file()).await;
         let tools = ai.ask("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "keyboard", "picture", "keyboard_picture", "run", "test_controller"]);
+        assert_eq!(names, ["list", "read", "api_types", "check", "make", "copy", "import", "keyboard", "picture", "keyboard_picture", "run", "test_controller", "script_log"]);
 
         let listed = ai.call("list", json!({})).await.unwrap();
         let item = |id: &str| listed["items"].as_array().unwrap().iter().find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id} in {listed:#}")).clone();

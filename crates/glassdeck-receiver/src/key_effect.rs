@@ -15,6 +15,7 @@ use glassdeck_proto::{BUILT_IN_EFFECT, ScriptKind};
 use crate::blocked::BlockedPackages;
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
+use crate::script_log::{PackageLog, ScriptLog};
 use crate::unfinished_start::Start;
 use crate::whole_file;
 
@@ -54,6 +55,14 @@ impl EffectSelection {
 
     fn read_saved(text: &str) -> Result<Self> {
         Self::parse(Some(text).filter(|text| *text != NONE))
+    }
+
+    /// Where its board is in the folder `packages`, unless it's built in.
+    fn board(&self, packages: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Off | Self::BuiltIn => None,
+            Self::Package(id) => Some(packages.join(Board::file_name(id))),
+        }
     }
 
     /// What the renderer draws for it, with packages in `packages`; `None` draws nothing.
@@ -104,6 +113,7 @@ pub struct Parts {
     /// The file key effects draw text with
     pub font: Option<PathBuf>,
     pub blocked: Arc<BlockedPackages>,
+    pub script_log: Arc<ScriptLog>,
 }
 
 /// The running effect, and what the selected effect's host half sent: its latest options, and the latest
@@ -149,6 +159,11 @@ impl KeyEffectSlot {
     }
 
     fn run(&self, selection: &EffectSelection) -> Result<()> {
+        let log = self.parts.script_log.of_board(selection.saved_as(), selection.board(&self.parts.packages).as_deref());
+        self.start_selected(selection, &log).inspect_err(|e| log.error(format!("{e:#}")))
+    }
+
+    fn start_selected(&self, selection: &EffectSelection, log: &PackageLog) -> Result<()> {
         let choice = selection.choice(&self.parts.packages, self.parts.layout)?;
         if let Some(KeyEffectChoice::Scripted { board, .. }) = &choice
             && let Some(error) = self.parts.blocked.error(&Board::open(board)?)
@@ -165,13 +180,15 @@ impl KeyEffectSlot {
             slot.states.clear();
         }
         println!("Key effect selected: {}", selection.saved_as());
-        slot.running = choice.map(|choice| self.start(&choice, &slot)).transpose()?;
+        slot.running = choice.map(|choice| self.start(&choice, &slot, log)).transpose()?;
         Ok(())
     }
 
     /// Starts the renderer for `choice`, and hands it what the effect's host half has sent.
-    fn start(&self, choice: &KeyEffectChoice, slot: &Slot) -> Result<KeyEffects> {
-        let effects = KeyEffects::start(self.parts.registrar.clone(), Arc::clone(&self.parts.feed), choice, self.parts.font.as_deref(), stopped_by_itself(Arc::clone(&self.parts.feed)))?;
+    fn start(&self, choice: &KeyEffectChoice, slot: &Slot, log: &PackageLog) -> Result<KeyEffects> {
+        let Parts { registrar, feed, font, .. } = &self.parts;
+        let stopped = stopped_by_itself(Arc::clone(feed), log.clone());
+        let effects = KeyEffects::start(registrar.clone(), Arc::clone(feed), choice, font.as_deref(), log.clone(), stopped)?;
         if let Some(payload) = &slot.data
             && let Err(e) = effects.deliver(payload)
         {
@@ -218,9 +235,10 @@ impl KeyEffectSlot {
 
 /// What happens when the effect's renderer ends by itself: its last frame comes off the screen, as
 /// nothing will draw over it.
-fn stopped_by_itself(feed: Arc<EffectFeed>) -> impl FnOnce(anyhow::Error) + Send + 'static {
+fn stopped_by_itself(feed: Arc<EffectFeed>, log: PackageLog) -> impl FnOnce(anyhow::Error) + Send + 'static {
     move |e| {
         eprintln!("error: the key effects stopped: {e:#}");
+        log.error(format!("{e:#}"));
         feed.off();
     }
 }
@@ -256,7 +274,9 @@ mod tests {
     #[test]
     fn an_effect_that_stops_by_itself_takes_its_last_frame_off_the_screen() {
         let feed = Arc::new(EffectFeed::new(Arc::new(Doorbell::new().unwrap())));
-        stopped_by_itself(Arc::clone(&feed))(anyhow::anyhow!("a fence didn't signal within 1s"));
+        let log = Arc::<ScriptLog>::default().of("effect.local.user.sparkle");
+        stopped_by_itself(Arc::clone(&feed), log.clone())(anyhow::anyhow!("a fence didn't signal within 1s"));
+        assert_eq!(log.waiting_lines(), ["effect.local.user.sparkle Error a fence didn't signal within 1s"]);
         assert!(matches!(feed.take(), Some((EffectFrame::Off, EffectTiming { pressed_us: None, .. }))));
     }
 

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_api::{AppliedTheme, Theme};
+use glassdeck_api::{AppliedTheme, ScriptLog, Theme};
 use glassdeck_key_layers::doc::LAYERS_FOLDER;
 use glassdeck_mcp::{Imported, LibraryItem, Problem, Severity, WhyKept};
 use glassdeck_paths::DataFolder;
@@ -25,6 +25,8 @@ pub trait RunningApp: Send + Sync {
     fn check_idle(&self, id: &ItemId) -> Result<()>;
     fn library_changed(&self, ids: &[ItemId]);
     fn applied(&self) -> Result<AppliedSetup>;
+    /// What the applied scripts printed, and why they stopped
+    fn script_log(&self) -> Result<ScriptLog>;
 }
 
 /// What the keyboard was last told to show.

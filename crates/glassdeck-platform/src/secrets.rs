@@ -83,8 +83,15 @@ pub trait SecretStore: Send + Sync {
     fn write(&self, name: &SecretName, secret: &Secret) -> Result<()>;
     /// Deleting a secret that isn't there does nothing.
     fn delete(&self, name: &SecretName) -> Result<()>;
+    /// The option path of each secret a package has.
+    fn paths(&self, package: &str) -> Result<Vec<String>>;
     /// Every secret of a package, for when it's removed.
     fn delete_package(&self, package: &str) -> Result<()>;
+
+    fn read_package(&self, package: &str) -> Result<Vec<Secret>> {
+        let read = |path: &String| self.read(&SecretName::new(package, path)?);
+        self.paths(package)?.iter().filter_map(|path| read(path).transpose()).collect()
+    }
 }
 
 /// This machine's store: Credential Manager on Windows.
@@ -120,6 +127,11 @@ impl SecretStore for MemorySecrets {
         })
     }
 
+    fn paths(&self, package: &str) -> Result<Vec<String>> {
+        check_part("package", package)?;
+        self.with(|secrets| secrets.keys().filter(|name| name.package == package).map(|name| name.path.clone()).collect())
+    }
+
     fn delete_package(&self, package: &str) -> Result<()> {
         check_part("package", package)?;
         self.with(|secrets| secrets.retain(|name, _| name.package != package))
@@ -143,6 +155,10 @@ pub(crate) mod tests {
         store.write(&nested, &secret("nested")).unwrap();
         store.write(&other, &secret("other")).unwrap();
         assert_eq!(store.read(&token).unwrap(), Some(secret("second")));
+        let mut whole = store.read_package(package).unwrap();
+        whole.sort_by_key(|secret| secret.expose().to_owned());
+        assert_eq!(whole, [secret("nested"), secret("second")]);
+        assert!(store.paths("widget.*").is_err());
 
         store.delete(&token).unwrap();
         store.delete(&token).unwrap();

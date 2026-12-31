@@ -22,6 +22,7 @@ use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use super::Picture;
 use super::compositor::{Registrar, SharedBuffer};
+use crate::script_log::PackageLog;
 use crate::effect_feed::EffectFeed;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::upstream::{FrameSent, Upstream};
@@ -147,13 +148,14 @@ pub struct RendererProcess {
 
 impl RendererProcess {
     /// Runs `program` for `job` as the renderer user, with the socket where [`display`] says.
-    /// `stopped` runs if it ends by itself, never after `stop`.
+    /// `log` takes what its script prints. `stopped` runs if it ends by itself, never after `stop`.
     pub fn start(
         label: &'static str,
         program: &str,
         job: &Job,
         registrar: Registrar,
         shows: Shows,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let (ours, theirs) = rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)
@@ -185,7 +187,7 @@ impl RendererProcess {
         let thread = {
             let (stop, socket) = (Arc::clone(&stop), Arc::clone(&socket));
             thread::Builder::new().name(label.into()).spawn(move || {
-                let served = serve(label, &socket, &registrar, &shows);
+                let served = serve(label, &socket, &registrar, &shows, &log);
                 let status = child.wait();
                 if stop.load(Ordering::Relaxed) {
                     return;
@@ -274,6 +276,7 @@ fn serve(
     socket: &Arc<OwnedFd>,
     registrar: &Registrar,
     shows: &Shows,
+    log: &PackageLog,
 ) -> Result<()> {
     let mut buffers: HashMap<BufferId, Arc<SharedBuffer>> = HashMap::new();
     let mut next_id: BufferId = 1;
@@ -320,6 +323,8 @@ fn serve(
                 }
             }
             ToCompositor::ScriptCrashed { error } => return Err(ScriptCrashed(error).into()),
+            ToCompositor::Failed { error } => bail!("{error}"),
+            ToCompositor::ScriptPrinted { text } => log.print(text),
             ToCompositor::Clear => match shows {
                 Shows::KeyEffects(feed) => feed.off(),
                 Shows::Background(_) | Shows::ToHost(_) => bail!("{label} cleared the background, which only the key effect layer can do"),

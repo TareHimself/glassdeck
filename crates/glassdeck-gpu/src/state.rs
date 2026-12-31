@@ -24,6 +24,14 @@ pub struct CanvasState {
     begun: bool,
 }
 
+/// What a script needs from whoever runs it.
+pub struct ScriptSetup {
+    /// Places `script.keys`
+    pub layout: Variant,
+    /// Where `print` goes, instead of the process's own output
+    pub print: Option<Print>,
+}
+
 /// Which inputs a frame carries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Changes {

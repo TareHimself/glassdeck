@@ -7,6 +7,7 @@
 //! | `GET /streams` | | [`Streams`] |
 //! | `GET /theme` | | [`Theme`] |
 //! | `PUT /theme` | [`ThemePush`] | [`ThemeApplied`] |
+//! | `GET /script-log` | | [`ScriptLog`] |
 //! | `GET /events` | | server-sent [`Event`]s, starting with [`Event::Status`] |
 //!
 //! `PUT /theme` makes a whole theme the active one; glassdeckd acts only on what differs from the
@@ -26,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 11;
+pub const API_FORMAT_VERSION: u32 = 12;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
 /// glassdeckd exits with this when another glassdeckd already runs for the user, so a program that started
@@ -279,6 +280,45 @@ impl Theme {
             stacks: ThemeStacks::default(),
         }
     }
+}
+
+/// Which of a package's scripts a line is from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScriptFile {
+    #[serde(rename = "host.luau")]
+    Host,
+    #[serde(rename = "keyboard.luau")]
+    Keyboard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptOutput {
+    Print,
+    /// Why the script stopped
+    Error,
+}
+
+/// A line an applied script printed, or its error. Secrets in it show as `***`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptLogLine {
+    /// Unix milliseconds on the PC's clock
+    pub at_ms: u64,
+    /// The package's id
+    pub from: String,
+    /// Left out when a package without a script failed
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<ScriptFile>,
+    pub kind: ScriptOutput,
+    pub text: String,
+}
+
+/// The latest lines since glassdeckd started, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptLog {
+    pub lines: Vec<ScriptLogLine>,
+    /// How many lines came before them
+    pub earlier: u64,
 }
 
 /// A theme to make active, with where each of its packages is in the app's library. A package

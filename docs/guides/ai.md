@@ -31,6 +31,7 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | `keyboard_picture` | The whole key area with several packages and key layers together |
 | `run` | What a package's scripts printed, and the error that stopped one |
 | `test_controller` | Which key layers a controller turns on, and when |
+| `script_log` | What the scripts you applied printed, on your PC and on the keyboard, and the errors that stopped them |
 | `make` | A new package or layer in its project folder, the same one the app's New button starts you with |
 | `copy` | A copy of packages and layers from your library in its project folder, pictures and all |
 | `import` | Everything in its project folder put into your library, or the reason it wasn't |
@@ -64,6 +65,8 @@ If a script stops with an error, the picture shows what the keyboard would show,
 `test_controller` runs a controller without touching your keyboard. The AI gives it messages, such as "Spotify came to the front", and is told which Controlled layers are on after each one, and when a timer changes them. It uses the layers you last applied, or names the AI gives. The AI can also run the controller's real `host.luau`, which sees the app that is in front on your PC.
 
 In both, the internet is off unless the AI asks for it, and a request fails and says so. Scripts never get your secrets, and nothing is playing.
+
+`script_log` is for what you already applied. It gives the AI the last 200 lines that those scripts printed or stopped with, from your PC and from the keyboard, each with its time and package. A line from the keyboard can take a second to arrive. If a script prints a secret, the AI sees `***` in its place. The AI only gets lines from since glassdeckd started. When you apply a new version of a package or take it off, its older lines go. If a background or key effect without a script fails on the keyboard, the reason is there too.
 
 ## Your changes are safe
 

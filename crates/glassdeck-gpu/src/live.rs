@@ -14,7 +14,7 @@ use crate::gpu::{DisplayBuffer, Gpu, Target};
 use crate::image::{ImageProgram, Picture};
 use crate::murrine_canvas::MurrineCanvas;
 use crate::murrine_image;
-use crate::state::CanvasState;
+use crate::state::{CanvasState, ScriptSetup};
 use crate::turn::Turn;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,10 +78,10 @@ pub struct LiveCanvas {
 
 impl LiveCanvas {
     /// Draws `package`'s canvas into `buffers`, which are all `size`, with `driver`. `turned`: the panel is
-    /// mounted upside down. `layout` places the script's `script.keys`.
-    pub fn new(gpu: &Gpu, package: &Board, buffers: Buffers, size: (u32, u32), turned: bool, driver: GpuDriver, layout: glassdeck_layout::Variant) -> Result<Self> {
+    /// mounted upside down.
+    pub fn new(gpu: &Gpu, package: &Board, buffers: Buffers, size: (u32, u32), turned: bool, driver: GpuDriver, script: ScriptSetup) -> Result<Self> {
         let files = CanvasFiles::read(package)?;
-        let state = CanvasState::new(&files, None, layout)?;
+        let state = CanvasState::new(&files, script.print, script.layout)?;
         let driver = match (driver, &buffers) {
             (GpuDriver::Murrine, _) => {
                 Driver::Murrine(open_murrine(package, &files, &buffers.shared(), turned).context("Murrine can't draw this canvas")?)

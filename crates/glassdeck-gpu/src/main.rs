@@ -59,10 +59,12 @@ fn main() -> anyhow::Result<()> {
 mod linux {
     use std::os::fd::AsFd;
     use std::path::Path;
+    use std::rc::Rc;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result, bail};
+    use glassdeck_luau::Print;
     use glassdeck_package::{Board, CanvasFiles, Content, Kind};
     use glassdeck_proto::compositor::{FromCompositor, KeyChange};
 
@@ -75,7 +77,7 @@ mod linux {
     use glassdeck_gpu::effect_layer::{LayerEffect, Painter, StaleBuffer};
     use glassdeck_gpu::host_frame;
     use glassdeck_gpu::pacing::{Pacing, Vblanks};
-    use glassdeck_gpu::state::{CanvasState, ScriptCrashed};
+    use glassdeck_gpu::state::{CanvasState, ScriptCrashed, ScriptSetup};
     use glassdeck_gpu::widgets::screen::Screen;
     use glassdeck_package::PANEL;
 
@@ -135,19 +137,22 @@ mod linux {
     pub fn run(job: Job) -> Result<()> {
         match job {
             Job::Canvas { board, layout, display } => {
-                let gpu = Gpu::open()?;
                 let compositor = connect(display.compositor_fd);
-                show_canvas(&gpu, &compositor, board.as_deref(), layout, display.panel_rotation).inspect_err(tell_crash(&compositor))
+                let show = || show_canvas(&Gpu::open()?, &compositor, board.as_deref(), layout, display.panel_rotation);
+                show().inspect_err(tell_why(&compositor))
             }
             Job::ScriptForHost { board, layout, compositor_fd } => {
                 let compositor = connect(compositor_fd);
-                script_for_host(&board, layout, &compositor).inspect_err(tell_crash(&compositor))
+                script_for_host(&board, layout, &compositor).inspect_err(tell_why(&compositor))
             }
-            Job::Image { board, display } => show_image(&Gpu::open()?, &connect(display.compositor_fd), &board, display.panel_rotation),
-            Job::BuiltInEffect { display } => show_effects(&Gpu::open()?, display, LayerEffect::built_in(EFFECT_SCALE)),
+            Job::Image { board, display } => {
+                let compositor = connect(display.compositor_fd);
+                let show = || show_image(&Gpu::open()?, &compositor, &board, display.panel_rotation);
+                show().inspect_err(tell_why(&compositor))
+            }
+            Job::BuiltInEffect { display } => show_effects(display, |_| Ok(LayerEffect::built_in(EFFECT_SCALE))),
             Job::Effect { board, layout, font, display } => {
-                let gpu = Gpu::open()?;
-                show_effects(&gpu, display, LayerEffect::open(&board, layout.into(), EFFECT_SCALE, || font_from(&font))?)
+                show_effects(display, |print| LayerEffect::open(&board, ScriptSetup { layout: layout.into(), print: Some(print) }, EFFECT_SCALE, || font_from(&font)))
             }
             Job::Bench { frames, board, layout, driver } => {
                 let gpu = Gpu::open()?;
@@ -162,22 +167,27 @@ mod linux {
         }
     }
 
-    fn connect(compositor_fd: i32) -> Compositor {
+    fn connect(compositor_fd: i32) -> Rc<Compositor> {
         // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
-        unsafe { Compositor::from_fd(compositor_fd) }
+        Rc::new(unsafe { Compositor::from_fd(compositor_fd) })
     }
 
-    fn tell_crash(compositor: &Compositor) -> impl Fn(&anyhow::Error) + '_ {
-        |e| {
-            if let Some(ScriptCrashed(error)) = e.downcast_ref() {
-                compositor.script_crashed(error);
-            }
+    fn tell_why(compositor: &Compositor) -> impl Fn(&anyhow::Error) + '_ {
+        |e| match e.downcast_ref() {
+            Some(ScriptCrashed(error)) => compositor.script_crashed(error),
+            None => compositor.failed(&format!("{e:#}")),
         }
     }
 
+    /// Sends what a script prints to the receiver, which logs it.
+    fn print_to(compositor: &Rc<Compositor>) -> Print {
+        let compositor = Rc::clone(compositor);
+        Rc::new(move |text| compositor.script_printed(text))
+    }
+
     /// Where a canvas's frames go. Only Murrine draws the compressed pictures the display takes.
-    enum Target {
-        Display(PanelRotation),
+    enum Target<'a> {
+        Display(PanelRotation, &'a Rc<Compositor>),
         Offscreen(Driver),
     }
 
@@ -189,10 +199,10 @@ mod linux {
         };
         let Kind::Background(Content::Canvas(details)) = &package.manifest().kind else { bail!("{} isn't a canvas", package.id()) };
         let size = glassdeck_draw::render_size(details.scale);
-        let (buffers, turned, driver) = match target {
-            Target::Display(rotation) => {
+        let (buffers, turned, driver, print) = match target {
+            Target::Display(rotation, compositor) => {
                 let buffers = (0..BUFFERS).map(|_| gpu.compressed(size.0, size.1)).collect::<Result<_>>()?;
-                (Buffers::Compressed(buffers), rotation == PanelRotation::Turned180, GpuDriver::Murrine)
+                (Buffers::Compressed(buffers), rotation == PanelRotation::Turned180, GpuDriver::Murrine, Some(print_to(compositor)))
             }
             Target::Offscreen(driver) => {
                 let buffers = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<_>>()?;
@@ -200,17 +210,17 @@ mod linux {
                     Driver::Gl => GpuDriver::Arms,
                     Driver::Murrine => GpuDriver::Murrine,
                 };
-                (Buffers::Linear(buffers), false, driver)
+                (Buffers::Linear(buffers), false, driver, None)
             }
         };
         let modifier = buffers.shared()[0].1.modifier;
-        let canvas = LiveCanvas::new(gpu, &package, buffers, size, turned, driver, layout.into())?;
+        let canvas = LiveCanvas::new(gpu, &package, buffers, size, turned, driver, ScriptSetup { layout: layout.into(), print })?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
         Ok((canvas, details.frame_rate))
     }
 
-    fn show_canvas(gpu: &Gpu, compositor: &Compositor, board: Option<&Path>, layout: KeyboardLayout, rotation: PanelRotation) -> Result<()> {
-        let (mut canvas, fps) = open_canvas(gpu, board, layout, Target::Display(rotation))?;
+    fn show_canvas(gpu: &Gpu, compositor: &Rc<Compositor>, board: Option<&Path>, layout: KeyboardLayout, rotation: PanelRotation) -> Result<()> {
+        let (mut canvas, fps) = open_canvas(gpu, board, layout, Target::Display(rotation, compositor))?;
         present(gpu, &mut canvas, compositor, fps)
     }
 
@@ -219,9 +229,10 @@ mod linux {
         Ok(Box::leak(Box::new(glassdeck_widget::load_font(file)?)))
     }
 
-    fn show_effects(gpu: &Gpu, display: Display, effect: LayerEffect) -> Result<()> {
+    fn show_effects(display: Display, open: impl FnOnce(Print) -> Result<LayerEffect>) -> Result<()> {
         let compositor = connect(display.compositor_fd);
-        key_effects(gpu, &compositor, display.panel_rotation == PanelRotation::Turned180, effect).inspect_err(tell_crash(&compositor))
+        let show = || key_effects(&Gpu::open()?, &compositor, display.panel_rotation == PanelRotation::Turned180, open(print_to(&compositor))?);
+        show().inspect_err(tell_why(&compositor))
     }
 
     fn present(gpu: &Gpu, canvas: &mut LiveCanvas, compositor: &Compositor, fps: u32) -> Result<()> {
@@ -291,9 +302,9 @@ mod linux {
 
     /// Runs the canvas's script at its frame rate and sends each frame for the host to draw. It draws
     /// nothing itself, so it never opens the GPU.
-    fn script_for_host(path: &Path, layout: KeyboardLayout, compositor: &Compositor) -> Result<()> {
+    fn script_for_host(path: &Path, layout: KeyboardLayout, compositor: &Rc<Compositor>) -> Result<()> {
         let files = CanvasFiles::read(&Board::open(path).with_context(|| format!("opening the canvas {}", path.display()))?)?;
-        let mut state = CanvasState::new(&files, None, layout.into())?;
+        let mut state = CanvasState::new(&files, Some(print_to(compositor)), layout.into())?;
         let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
         println!("glassdeck-gpu: running {}'s script; the host draws it", path.display());
         let started = Instant::now();

@@ -46,6 +46,10 @@ impl PackageScript for Controller {
         self.run.crash()
     }
 
+    fn take_stop(&mut self) -> Option<String> {
+        self.run.take_stop()
+    }
+
     fn block(&mut self, error: &str) {
         self.run.block(error);
     }

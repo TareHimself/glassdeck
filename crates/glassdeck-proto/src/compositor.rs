@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use crate::{CanvasFrame, u32_at, u64_at};
+use crate::{CanvasFrame, LineText, u32_at, u64_at};
 
 pub const VERSION: u8 = 1;
 /// Room for the longest message: a `CanvasFrame` at its largest.
@@ -43,10 +43,12 @@ pub enum MessageKind {
     Shown = 12,
     CanvasFrame = 13,
     SendEverything = 14,
+    ScriptPrinted = 15,
+    Failed = 16,
 }
 
 impl MessageKind {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 15] = [
         Self::Register,
         Self::Present,
         Self::Registered,
@@ -60,6 +62,8 @@ impl MessageKind {
         Self::Shown,
         Self::CanvasFrame,
         Self::SendEverything,
+        Self::ScriptPrinted,
+        Self::Failed,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -114,6 +118,10 @@ pub enum ToCompositor {
     Present(BufferId),
     /// The canvas's script crashed, so the renderer is about to stop. It's not sent for anything else.
     ScriptCrashed { error: String },
+    /// The renderer is about to stop because of anything else.
+    Failed { error: String },
+    /// The script printed a line.
+    ScriptPrinted { text: String },
     /// There's nothing to show: the layer comes off the screen until the next `Present`. Only the key
     /// effect layer can be cleared.
     Clear,
@@ -181,7 +189,7 @@ pub enum CompositorProtoError {
     WrongDirection(MessageKind),
     BadLength { kind: MessageKind, len: usize },
     TooShort(usize),
-    ReasonNotUtf8,
+    TextNotUtf8,
     DataTooLong(usize),
     ScriptPayloadTooLong(usize),
     BadCanvasFrame(usize),
@@ -195,7 +203,7 @@ impl fmt::Display for CompositorProtoError {
             Self::WrongDirection(kind) => write!(f, "a {kind:?} compositor message sent the wrong way"),
             Self::BadLength { kind, len } => write!(f, "a {kind:?} compositor message has invalid length {len}"),
             Self::TooShort(len) => write!(f, "compositor message of {len} bytes is shorter than its header"),
-            Self::ReasonNotUtf8 => write!(f, "refusal reason is not UTF-8"),
+            Self::TextNotUtf8 => write!(f, "a compositor message's text is not UTF-8"),
             Self::DataTooLong(len) => write!(f, "{len} bytes of canvas data is more than the {MAX_DATA_LEN} a message holds"),
             Self::ScriptPayloadTooLong(len) => {
                 write!(f, "a canvas message of {len} bytes is more than the {MAX_SCRIPT_PAYLOAD_LEN} one message holds")
@@ -226,7 +234,9 @@ impl ToCompositor {
                 with_header(MessageKind::Register, &body)
             }
             Self::Present(id) => with_header(MessageKind::Present, &id.to_le_bytes()),
-            Self::ScriptCrashed { error } => with_header(MessageKind::ScriptCrashed, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
+            Self::ScriptCrashed { error } => with_header(MessageKind::ScriptCrashed, LineText::new(error.clone()).as_str().as_bytes()),
+            Self::Failed { error } => with_header(MessageKind::Failed, LineText::new(error.clone()).as_str().as_bytes()),
+            Self::ScriptPrinted { text } => with_header(MessageKind::ScriptPrinted, LineText::new(text.clone()).as_str().as_bytes()),
             Self::Clear => with_header(MessageKind::Clear, &[]),
             Self::CanvasFrame(frame) => {
                 let mut body = Vec::new();
@@ -255,10 +265,9 @@ impl ToCompositor {
                 fits(body.len() == ID_LEN)?;
                 Ok(Self::Present(u32_at(body, 0)))
             }
-            MessageKind::ScriptCrashed => {
-                let error = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
-                Ok(Self::ScriptCrashed { error: error.to_owned() })
-            }
+            MessageKind::ScriptCrashed => Ok(Self::ScriptCrashed { error: utf8(body)? }),
+            MessageKind::Failed => Ok(Self::Failed { error: utf8(body)? }),
+            MessageKind::ScriptPrinted => Ok(Self::ScriptPrinted { text: utf8(body)? }),
             MessageKind::Clear => {
                 fits(body.is_empty())?;
                 Ok(Self::Clear)
@@ -326,10 +335,7 @@ impl FromCompositor {
                 fits(body.len() == ID_LEN)?;
                 Ok(Self::Released(u32_at(body, 0)))
             }
-            MessageKind::Refused => {
-                let reason = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
-                Ok(Self::Refused { reason: reason.to_owned() })
-            }
+            MessageKind::Refused => Ok(Self::Refused { reason: utf8(body)? }),
             MessageKind::Data if body.len() <= MAX_DATA_LEN => Ok(Self::Data(body.to_vec())),
             MessageKind::Data => Err(CompositorProtoError::DataTooLong(body.len())),
             MessageKind::ScriptMessage => {
@@ -350,9 +356,13 @@ impl FromCompositor {
                 fits(body.is_empty())?;
                 Ok(Self::SendEverything)
             }
-            MessageKind::Register | MessageKind::Present | MessageKind::ScriptCrashed | MessageKind::Clear | MessageKind::CanvasFrame => {
-                Err(CompositorProtoError::WrongDirection(kind))
-            }
+            MessageKind::Register
+            | MessageKind::Present
+            | MessageKind::ScriptCrashed
+            | MessageKind::Failed
+            | MessageKind::ScriptPrinted
+            | MessageKind::Clear
+            | MessageKind::CanvasFrame => Err(CompositorProtoError::WrongDirection(kind)),
         }
     }
 }
@@ -364,6 +374,10 @@ fn with_header(kind: MessageKind, body: &[u8]) -> Vec<u8> {
 fn split_header(message: &[u8]) -> Result<(MessageKind, &[u8]), CompositorProtoError> {
     let (&header, body) = message.split_first_chunk().ok_or(CompositorProtoError::TooShort(message.len()))?;
     Ok((Header::decode(header)?.kind, body))
+}
+
+fn utf8(bytes: &[u8]) -> Result<String, CompositorProtoError> {
+    std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| CompositorProtoError::TextNotUtf8)
 }
 
 fn truncate_utf8(text: &str, max_len: usize) -> &str {
@@ -394,6 +408,8 @@ mod tests {
             ToCompositor::Register(layout()),
             ToCompositor::Present(7),
             ToCompositor::ScriptCrashed { error: "keyboard.luau:3: no".into() },
+            ToCompositor::Failed { error: "no GPU".into() },
+            ToCompositor::ScriptPrinted { text: "ready".into() },
             ToCompositor::Clear,
             ToCompositor::CanvasFrame(CanvasFrame { seconds: 2.5, delta: 0.25, index: 9, inputs: vec![crate::InputWords { input: 1, words: vec![3, 4] }] }),
             ToCompositor::CanvasFrame(CanvasFrame { seconds: 0.0, delta: 0.0, index: 0, inputs: Vec::new() }),
@@ -450,7 +466,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14]);
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16]);
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -466,9 +482,9 @@ mod tests {
         let empty_frame = ToCompositor::CanvasFrame(CanvasFrame { seconds: 0.0, delta: 0.0, index: 0, inputs: Vec::new() });
         assert_eq!(FromCompositor::decode(&empty_frame.encode()), Err(CompositorProtoError::WrongDirection(MessageKind::CanvasFrame)));
         assert_eq!(ToCompositor::decode(&FromCompositor::SendEverything.encode()), Err(CompositorProtoError::WrongDirection(MessageKind::SendEverything)));
-        assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
+        assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::TextNotUtf8));
         assert_eq!(FromCompositor::decode(&[1, 12, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: MessageKind::Shown, len: 1 }));
-        assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
+        assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::TextNotUtf8));
         assert_eq!(ToCompositor::decode(&[1, 11, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: MessageKind::Clear, len: 1 }));
         assert_eq!(ToCompositor::decode(&[1, 13, 0, 0, 0]), Err(CompositorProtoError::BadCanvasFrame(1)));
         assert_eq!(FromCompositor::decode(&[1, 14, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: MessageKind::SendEverything, len: 1 }));
@@ -497,11 +513,20 @@ mod tests {
     #[test]
     fn long_reasons_are_cut_on_a_character_boundary() {
         let reason = "é".repeat(1024);
-        let encoded = FromCompositor::Refused { reason: reason.clone() }.encode();
+        let encoded = FromCompositor::Refused { reason }.encode();
         assert!(encoded.len() <= 512);
         assert!(FromCompositor::decode(&encoded).is_ok());
-        let encoded = ToCompositor::ScriptCrashed { error: reason }.encode();
-        assert!(encoded.len() <= 512);
-        assert!(ToCompositor::decode(&encoded).is_ok());
+    }
+
+    #[test]
+    fn what_a_script_says_is_cut_like_a_line_of_the_log() {
+        for length in [10, 508, 600, 1000, 1001, 5000] {
+            let long = "é".repeat(length);
+            let line = LineText::new(long.clone()).into_string();
+            for message in [ToCompositor::ScriptCrashed { error: long.clone() }, ToCompositor::Failed { error: long.clone() }, ToCompositor::ScriptPrinted { text: long.clone() }] {
+                let (ToCompositor::ScriptCrashed { error: heard } | ToCompositor::Failed { error: heard } | ToCompositor::ScriptPrinted { text: heard }) = ToCompositor::decode(&message.encode()).unwrap() else { panic!("{message:?}") };
+                assert_eq!(heard, line, "{length}");
+            }
+        }
     }
 }

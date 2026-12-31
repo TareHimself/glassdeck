@@ -11,6 +11,7 @@ use super::compositor::Registrar;
 use super::renderer::{RendererProcess, Shows, display};
 use crate::effect_feed::EffectFeed;
 use crate::key_effect::KeyEffectChoice;
+use crate::script_log::PackageLog;
 
 const RENDERER: &str = "glassdeck-gpu";
 const LABEL: &str = "key effects";
@@ -24,12 +25,13 @@ impl KeyEffects {
         feed: Arc<EffectFeed>,
         effect: &KeyEffectChoice,
         font: Option<&Path>,
+        log: PackageLog,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let font = font.context("key effects draw text with a font file, and the receiver has none")?;
         let job = effect.job(display(&registrar), font);
-        RendererProcess::start(LABEL, &program.to_string_lossy(), &job, registrar, Shows::KeyEffects(feed), stopped).map(Self)
+        RendererProcess::start(LABEL, &program.to_string_lossy(), &job, registrar, Shows::KeyEffects(feed), log, stopped).map(Self)
     }
 
     /// Options from the effect's host half, for its script.

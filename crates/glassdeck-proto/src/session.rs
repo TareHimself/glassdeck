@@ -72,6 +72,8 @@ pub enum SessionError {
     HostEventToKeyboard,
     /// A canvas frame only travels from the keyboard to the host.
     CanvasFrameToKeyboard,
+    /// What scripts printed only travels from the keyboard to the host.
+    ScriptLogToKeyboard,
 }
 
 impl fmt::Display for SessionError {
@@ -84,6 +86,7 @@ impl fmt::Display for SessionError {
             Self::UnexpectedReply => write!(f, "replies only travel from receiver to sender"),
             Self::HostEventToKeyboard => write!(f, "a HostEvent only travels from the keyboard to the host"),
             Self::CanvasFrameToKeyboard => write!(f, "a canvas frame only travels from the keyboard to the host"),
+            Self::ScriptLogToKeyboard => write!(f, "a script log only travels from the keyboard to the host"),
         }
     }
 }
@@ -107,6 +110,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
             Ok((state, Action::ScriptMessage { to: *to, kind: *kind, message: *message, payload }))
         }
         (_, Message::CanvasFrame(_)) => Err(SessionError::CanvasFrameToKeyboard),
+        (_, Message::ScriptLog(_)) => Err(SessionError::ScriptLogToKeyboard),
         (_, Message::SelectBackground { name, runs_on }) => Ok((state, Action::SelectBackground { name, runs_on: *runs_on })),
         (_, Message::SelectEffect { name }) => Ok((state, Action::SelectEffect(name.as_deref()))),
         (_, Message::SetWidgets { widgets }) => Ok((state, Action::SetWidgets(widgets))),
@@ -199,6 +203,8 @@ mod tests {
         let refused = Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "full".into() };
         let script = Message::ScriptMessage { to: ScriptTarget::Widget(0), kind: ScriptKind::KeyboardEvent, message: 1, payload: vec![2] };
         let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 1, payload: vec![2] };
+        let log = Message::ScriptLog(crate::ScriptLog { from: String::new(), lines: Vec::new(), left_out: 0 });
+        assert_eq!(step(SessionState::Idle, &log), Err(SessionError::ScriptLogToKeyboard));
         let time = Message::HostTime { unix_ms: 1, utc_offset_s: 3600 };
         let blocked = Message::Blocked { packages: vec![] };
         let table = [
