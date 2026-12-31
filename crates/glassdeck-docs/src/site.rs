@@ -46,6 +46,7 @@ const SE: &str = "shader-effect.d.luau";
 const CV: &str = "canvas.d.luau";
 const SS: &str = "shader-script.d.luau";
 const HO: &str = "host.d.luau";
+const HL: &str = "host-live.d.luau";
 const OA: &str = "options-api.d.luau";
 const BR: &str = "bridge-api.d.luau";
 const DR: &str = "drawing.d.luau";
@@ -129,7 +130,7 @@ pub const PAGES: &[Spec] = &[
     page(&HOST, "audio", "audio", &[(HO, "audio")]),
     page(&HOST, "image", "image", &[(HO, "image")]),
     page(&HOST, "json", "json", &[(HO, "json")]),
-    page(&HOST, "live", "live", &[(HO, "live")]),
+    page(&HOST, "live", "live", &[(HL, "live")]),
     page(&HOST, "keyboard", "keyboard", &[(HO, "keyboard")]),
     page(&HOST, "bridge", "bridge", &[(HO, "bridge")]),
     page(&HOST, "bridge-luau", "bridge.luau", &[(BR, "KeyboardState"), (BR, "KeyboardEvent"), (BR, "HostEvent"), (BR, "Color")]),
@@ -175,6 +176,7 @@ fn chip(script: ScriptApi) -> &'static str {
         ScriptApi::ShaderEffect => "shader effect",
         ScriptApi::Canvas => "canvas",
         ScriptApi::Host => "host.luau",
+        ScriptApi::LayerHost => "layer host.luau",
         ScriptApi::Options => "config.luau",
         ScriptApi::KeySetOptions => "key set or layer config.luau",
         ScriptApi::Bridge => "bridge.luau",
@@ -1165,7 +1167,7 @@ end
     fn a_global_table_is_a_page_of_its_fields() {
         let pages = built(&[]).unwrap();
         let system = page_text(&pages, "reference/everywhere/system.md");
-        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"widget\",\"key set\",\"layer\",\"controller\",\"effect\",\"shader effect\",\"canvas\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
+        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"widget\",\"key set\",\"layer\",\"controller\",\"effect\",\"shader effect\",\"canvas\",\"host.luau\",\"layer host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
         assert!(system.contains("## system.uptime()\n\nseconds since it started\n\n```luau\nsystem.uptime(): number\n```\n"), "{system}");
     }
 

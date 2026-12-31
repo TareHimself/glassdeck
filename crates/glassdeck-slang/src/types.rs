@@ -209,6 +209,7 @@ impl ScriptTypes {
     pub fn definitions(&self, script: ScriptFile) -> Vec<LuauFile<'_>> {
         let api = match script {
             ScriptFile::Keyboard => self.keyboard.api(),
+            ScriptFile::Host if self.keyboard.sub_layers().is_some() => ScriptApi::LayerHost,
             ScriptFile::Host => ScriptApi::Host,
             ScriptFile::Options if self.keyboard.actions().is_some() => ScriptApi::KeySetOptions,
             ScriptFile::Options => ScriptApi::Options,
@@ -373,6 +374,20 @@ mod tests {
                 let problems = luau.check(&types.definitions(ScriptFile::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap();
                 assert_eq!(problems.is_empty(), allowed.contains(kind), "{kind}: {line}: {problems:?}");
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn a_layers_host_luau_has_what_a_widgets_has_except_live() {
+        let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
+        let (halves, folder) = (HalfTypes::of(None, None), Path::new("no-such-folder"));
+        let widget = ScriptTypes::widget(ANY_OPTIONS.into(), halves.clone(), folder);
+        let layer = ScriptTypes::layer(ANY_LAYER_ACTIONS.into(), &[], halves, folder);
+        for (line, in_a_layer) in [("print(net.get('http://a.b').ok, store.get('a'), keyboard.connected())", true), ("live.clear('cover')", false)] {
+            let problems = |types: &ScriptTypes| luau.check(&types.definitions(ScriptFile::Host), LuauFile { name: "host.luau", text: &format!("--!strict\n{line}\n") }).unwrap();
+            assert_eq!(problems(&widget), Vec::<String>::new());
+            assert_eq!(problems(&layer).is_empty(), in_a_layer, "{line}: {:?}", problems(&layer));
         }
     }
 

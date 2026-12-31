@@ -128,6 +128,7 @@ pub mod definitions {
     pub const SHARED: &str = include_str!("../../glassdeck-luau/types/shared.d.luau");
     pub const COMMON: &str = include_str!("../../glassdeck-luau/types/common.d.luau");
     pub const HOST: &str = include_str!("../../glassdeck-luau/types/host.d.luau");
+    pub const HOST_LIVE: &str = include_str!("../../glassdeck-luau/types/host-live.d.luau");
     pub const KEYBOARD_OPTIONS: &str = include_str!("../../glassdeck-luau/types/keyboard-options.d.luau");
     pub const OPTIONS_API: &str = include_str!("../../glassdeck-luau/types/options-api.d.luau");
     /// `Frame`, which a canvas's and a shader key effect's `keyboard.luau` share
@@ -176,7 +177,7 @@ pub mod definitions {
         text.split_inclusive('\n').map(|line| if line.trim_start().starts_with("--") { line.to_owned() } else { line.replace("read ", "") }).collect()
     }
 
-    /// Each script's API: the kinds of `keyboard.luau`, then `host.luau`, `config.luau` and `bridge.luau`.
+    /// Each script's API: the kinds of `keyboard.luau`, then of `host.luau`, `config.luau` and `bridge.luau`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum ScriptApi {
         Widget,
@@ -187,6 +188,7 @@ pub mod definitions {
         ShaderEffect,
         Canvas,
         Host,
+        LayerHost,
         Options,
         KeySetOptions,
         Bridge,
@@ -249,8 +251,19 @@ pub mod definitions {
         made("key-ids.d.luau", Made::KeyIds),
     ];
 
+    const EVERY_HOST: [TypeFile; 8] = [
+        made("standard.d.luau", Made::Standard),
+        api("color.d.luau", COLOR),
+        api("shared.d.luau", SHARED),
+        made("options.d.luau", Made::Options),
+        made("host-bridge.d.luau", Made::HostBridge),
+        api("common.d.luau", COMMON),
+        made("resources.d.luau", Made::Resources),
+        api("host.d.luau", HOST),
+    ];
+
     impl ScriptApi {
-        pub const ALL: [ScriptApi; 11] = [
+        pub const ALL: [ScriptApi; 12] = [
             ScriptApi::Widget,
             ScriptApi::KeySet,
             ScriptApi::Layer,
@@ -259,6 +272,7 @@ pub mod definitions {
             ScriptApi::ShaderEffect,
             ScriptApi::Canvas,
             ScriptApi::Host,
+            ScriptApi::LayerHost,
             ScriptApi::Options,
             ScriptApi::KeySetOptions,
             ScriptApi::Bridge,
@@ -300,16 +314,8 @@ pub mod definitions {
                     made("inputs.d.luau", Made::Inputs),
                 ]),
                 ScriptApi::Canvas => keyboard(&[keys, api("shader-script.d.luau", SHADER_SCRIPT), api("canvas.d.luau", CANVAS), made("inputs.d.luau", Made::Inputs)]),
-                ScriptApi::Host => vec![
-                    made("standard.d.luau", Made::Standard),
-                    api("color.d.luau", COLOR),
-                    api("shared.d.luau", SHARED),
-                    made("options.d.luau", Made::Options),
-                    made("host-bridge.d.luau", Made::HostBridge),
-                    api("common.d.luau", COMMON),
-                    made("resources.d.luau", Made::Resources),
-                    api("host.d.luau", HOST),
-                ],
+                ScriptApi::Host => [&EVERY_HOST[..], &[api("host-live.d.luau", HOST_LIVE)]].concat(),
+                ScriptApi::LayerHost => EVERY_HOST.to_vec(),
                 ScriptApi::Options => vec![
                     made("standard.d.luau", Made::RepeatableStandard),
                     api("color.d.luau", COLOR),

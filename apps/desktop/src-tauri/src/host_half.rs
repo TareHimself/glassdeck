@@ -8,7 +8,7 @@ use glassdeck_gpu::state::CanvasState;
 use glassdeck_host::{HostSide, Services, Sources, Wake};
 use glassdeck_luau::options::{Secrets, read_values};
 use glassdeck_luau::{PackageResources, Print};
-use glassdeck_package::Deck;
+use glassdeck_package::{Deck, PackageType};
 use serde_json::{Map, Value as Json};
 
 /// What a host half runs with. It never gets secrets.
@@ -25,11 +25,14 @@ pub struct HostStart<'a> {
 
 /// `None` for a package with neither options nor a `host.luau`.
 pub fn start_host(deck: &Rc<Deck>, start: HostStart) -> Result<Option<HostSide>> {
+    let is_layer = deck.id().package_type() == PackageType::Layer;
     let sources = Sources {
         label: "host.luau".into(),
-        options: deck.options_script()?,
+        // A layer's config.luau declares actions, for the keyboard half.
+        options: if is_layer { None } else { deck.options_script()? },
         host: deck.host_script()?,
         resources: Some(PackageResources::of(deck)),
+        live: !is_layer,
         message_limit: start.message_limit,
         print: Some(start.print),
         messages: deck.bridge_script()?,

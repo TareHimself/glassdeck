@@ -205,6 +205,17 @@ pub enum Input {
     },
     /// Which layers are on, for their own scripts
     Layers(LayersWanted),
+    /// A message from the host half of that run of a layer, for its `bridge.on_<message>`
+    LayerMessage {
+        run: u32,
+        message: u16,
+        payload: Vec<u8>,
+    },
+    /// The host half of that run of a layer failed
+    LayerFailed {
+        run: u32,
+        error: String,
+    },
     /// The theme's controller, and the Controlled layers' names it switches
     Controller(ControllerWanted),
     /// A message from the controller's host half, for its `bridge.on_<message>`
@@ -419,6 +430,8 @@ impl Host {
             Input::KeyPress { package, slot, down } if is_layer(&package) => self.layers.press(&package, slot, down),
             Input::KeyPress { package, slot, down } => self.key_sets.press(&package, slot, down),
             Input::Layers(wanted) => self.layers.want(wanted, &self.config.packages, &*self.outside),
+            Input::LayerMessage { run, message, payload } => self.layers.message(run, message, &payload),
+            Input::LayerFailed { run, error } => self.layers.host_failed(run, error, &*self.outside),
             Input::Controller(wanted) => self.controllers.want(wanted, &self.config.packages, &*self.outside),
             Input::ControllerMessage { kind, message, payload } => self.controllers.message(kind, message, payload),
         }

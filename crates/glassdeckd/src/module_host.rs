@@ -1,4 +1,5 @@
-//! The module host: runs the host side of the active theme's background and of each of its widgets,
+//! The module host: runs the host side of the active theme's background, of each of its widgets and of the
+//! layers the keyboard says are on,
 //! and hands what each sends to the Link. A host side is a package's options (from `config.luau`)
 //! and its `host.luau`; the keyboard half gets the options too, without the secrets. Picks up new
 //! themes and package installs while running, and restarts only what changed, and what failed.
@@ -11,20 +12,21 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use glassdeck_luau::messages::Sent;
 use glassdeck_luau::options::{Secrets, changed_secrets, read_secrets, read_values};
 use glassdeck_luau::PackageResources;
 use glassdeck_luau::is_crash;
-use glassdeck_package::{API, Blocked, Deck, QualifiedId, Unpromised};
+use glassdeck_package::{is_blank_script, API, Blocked, Deck, QualifiedId, Unpromised};
 use glassdeck_platform::secrets::{self, SecretStore};
 use glassdeck_api::{KeyboardLink, ScriptOutput};
-use glassdeck_proto::{BlockedPackage, ScriptTarget};
+use glassdeck_proto::{BlockedPackage, LineText, RunningLayer, ScriptTarget};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use crate::blocked::BlockedPackages;
 use crate::known_secrets::KnownSecrets;
+use crate::layer_hosts::{Followed, LayerHosts, LayerSide};
 use crate::link::{Selected, Uplink};
 use crate::restarts::Restarts;
 use crate::script_log::ScriptLog;
@@ -43,6 +45,8 @@ pub enum HostCommand {
     Message(ScriptTarget, Sent),
     /// What the keyboard has blocked
     Blocked(Vec<BlockedPackage>),
+    /// The layers whose scripts the keyboard runs
+    Layers(Vec<RunningLayer>),
     /// What a keyboard script printed, or why it stopped
     ScriptLog(glassdeck_proto::ScriptLog),
     /// A `net` answer arrived for some host side
@@ -99,6 +103,7 @@ struct Host {
     wake: Wake,
     selected: BTreeMap<Selected, Running>,
     widgets: BTreeMap<u16, Running>,
+    layers: LayerHosts,
     /// Whether the keyboard is there, for host sides started later; it isn't until the Link says so.
     keyboard: bool,
     restarts: Restarts,
@@ -112,6 +117,16 @@ struct Synced {
 
 /// What's applied, each with when its copy here was made
 type Versions = BTreeMap<QualifiedId, Option<SystemTime>>;
+
+/// The layer's package, unless its `host.luau` is missing or empty.
+fn with_a_host(installed: theme::Installed) -> Result<Option<(Rc<Deck>, Option<Unpromised>)>> {
+    let package = installed.package;
+    if package.host_script()?.is_none_or(|script| is_blank_script(&script)) {
+        return Ok(None);
+    }
+    let unpromised = package.unpromised()?;
+    Ok(Some((Rc::new(package), unpromised)))
+}
 
 /// What was applied, taken off, or given another version between `before` and `now`.
 fn changed_versions(before: &Versions, now: &Versions) -> BTreeSet<QualifiedId> {
@@ -204,6 +219,17 @@ fn widget_changes<R: AsRef<SideEntry>, W: AsRef<SideEntry>>(mut running: BTreeMa
 }
 
 
+/// What a host side is called in glassdeckd's own output.
+fn label(target: ScriptTarget, package: &QualifiedId) -> String {
+    match target {
+        ScriptTarget::Background => format!("background ({package})"),
+        ScriptTarget::Widget(number) => format!("widget {number} ({package})"),
+        ScriptTarget::Effect => format!("key effect ({package})"),
+        ScriptTarget::Controller => format!("controller ({package})"),
+        ScriptTarget::Layer(_) => package.to_string(),
+    }
+}
+
 impl Host {
     fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, services: Services, secrets: Arc<dyn SecretStore>, wake: Wake) -> Self {
         Self {
@@ -220,6 +246,7 @@ impl Host {
             wake,
             selected: BTreeMap::new(),
             widgets: BTreeMap::new(),
+            layers: LayerHosts::default(),
             keyboard: false,
             restarts: Restarts::default(),
         }
@@ -242,6 +269,7 @@ impl Host {
             let sides = self.widgets.values().chain(self.selected.values()).map(|r| &r.side);
             let wake = sides
                 .filter_map(HostSide::next_timer)
+                .chain(self.layers.next_timer())
                 .chain(self.restarts.next_due())
                 .chain(self.services.stores.next_write())
                 .chain(self.newly_blocked.then_some(now))
@@ -251,23 +279,34 @@ impl Host {
                 None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match command {
-                Ok(HostCommand::Theme(theme)) => {
-                    self.theme = theme;
-                    self.background_selected(Instant::now());
-                }
-                Ok(HostCommand::BackgroundSelected) => self.background_selected(Instant::now()),
-                Ok(HostCommand::Message(from, sent)) => self.deliver(from, &sent),
-                Ok(HostCommand::Blocked(packages)) => self.blocked_on_keyboard(&packages),
-                Ok(HostCommand::ScriptLog(log)) => self.keyboard_logged(log),
-                Ok(HostCommand::Keyboard(connected)) => {
-                    self.keyboard = connected;
-                    self.run_each(Instant::now(), |side| side.set_keyboard(connected));
-                }
-                Ok(HostCommand::FocusedApp(app)) => self.run_each(Instant::now(), |side| side.set_focused_app(app.as_deref())),
-                Ok(HostCommand::Answered) => self.run_each(Instant::now(), HostSide::run_answers),
+                Ok(command) => self.handle(command),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+        }
+    }
+
+    fn handle(&mut self, command: HostCommand) {
+        match command {
+            HostCommand::Theme(theme) => {
+                self.theme = theme;
+                self.background_selected(Instant::now());
+                self.follow_layers();
+            }
+            HostCommand::Layers(running) => self.layers_reported(running),
+            HostCommand::BackgroundSelected => self.background_selected(Instant::now()),
+            HostCommand::Message(from, sent) => self.deliver(from, &sent),
+            HostCommand::Blocked(packages) => self.blocked_on_keyboard(&packages),
+            HostCommand::ScriptLog(log) => self.keyboard_logged(log),
+            HostCommand::Keyboard(connected) => {
+                self.keyboard = connected;
+                if !connected {
+                    self.layers_reported(Vec::new());
+                }
+                self.run_each(Instant::now(), |side| side.set_keyboard(connected));
+            }
+            HostCommand::FocusedApp(app) => self.run_each(Instant::now(), |side| side.set_focused_app(app.as_deref())),
+            HostCommand::Answered => self.run_each(Instant::now(), HostSide::run_answers),
         }
     }
 
@@ -287,6 +326,67 @@ impl Host {
         self.synced = Some(now);
     }
 
+    fn layers_reported(&mut self, running: Vec<RunningLayer>) {
+        self.layers.report(running);
+        self.follow_layers();
+    }
+
+    /// Brings the running layers' host sides in line with the keyboard and the theme.
+    fn follow_layers(&mut self) {
+        let Followed { ended, to_start } = self.layers.follow(&self.theme.key_layers);
+        for run in ended {
+            self.uplink.forget_layer(run);
+        }
+        for RunningLayer { layer, run } in to_start {
+            let side = self.start_layer(&layer, run);
+            self.layers.started(run, side);
+        }
+    }
+
+    /// None if it has no `host.luau` to run, or if that failed.
+    fn start_layer(&mut self, layer: &str, run: u32) -> Option<LayerSide> {
+        let installed = self.installed_layer(layer).inspect(|installed| self.forget_older_lines(installed));
+        let (package, unpromised) = match installed.and_then(with_a_host) {
+            Ok(found) => found?,
+            Err(e) => {
+                self.layer_failed(run, layer, None, &e);
+                return None;
+            }
+        };
+        match self.host_side(ScriptTarget::Layer(run), &package, &Chosen::new()) {
+            Ok(started) => started.map(|(side, _)| LayerSide { package: package.id().clone(), side, unpromised }),
+            Err(e) => {
+                self.layer_failed(run, layer, unpromised.as_ref(), &e);
+                None
+            }
+        }
+    }
+
+    fn installed_layer(&self, layer: &str) -> Result<theme::Installed> {
+        let id = QualifiedId::parse(layer)?;
+        theme::installed(&self.packages)?.remove(&id).with_context(|| format!("{id} isn't installed"))
+    }
+
+    /// A layer's new version starts when the keyboard says so. That can be after its setup is synced here, so the
+    /// old one can have printed since, or before, and then that sync has nothing of it left to forget.
+    fn forget_older_lines(&mut self, installed: &theme::Installed) {
+        let id = installed.package.id();
+        if self.layers.starts_another_version(id, installed.modified) {
+            self.script_log.host_starts_over(id.as_str());
+        }
+        if let Some(synced) = &mut self.synced {
+            synced.versions.insert(id.clone(), Some(installed.modified));
+        }
+    }
+
+    /// A layer's `host.luau` stopped or couldn't start, so the keyboard turns the layer off.
+    fn layer_failed(&mut self, run: u32, layer: &str, unpromised: Option<&Unpromised>, error: &anyhow::Error) {
+        eprintln!("error: {layer}: {error:#}; its layer goes off until it's changed");
+        self.script_log.add_from_host(layer, ScriptOutput::Error, format!("{error:#}"));
+        self.block(unpromised, error);
+        self.uplink.layer_failed(run, LineText::new(format!("{error:#}")));
+    }
+
     /// Runs `step` on every host side. One that fails stops, and the others keep running.
     fn run_each(&mut self, now: Instant, step: impl Fn(&HostSide) -> Result<()>) {
         let mut failures = Vec::new();
@@ -302,6 +402,9 @@ impl Host {
         for (target, package, label, unpromised, error) in failures {
             self.log_error(&package, &error);
             self.failed(target, &label, unpromised.as_ref(), &error, now);
+        }
+        for (run, LayerSide { package, unpromised, .. }, error) in self.layers.run_each(step) {
+            self.layer_failed(run, package.as_str(), unpromised.as_ref(), &error);
         }
     }
 
@@ -387,6 +490,8 @@ impl Host {
             ScriptTarget::Widget(number) => self.widgets.get(&number),
             ScriptTarget::Effect => self.selected.get(&Selected::Effect),
             ScriptTarget::Controller => self.selected.get(&Selected::Controller),
+            // A layer's keyboard.luau can't send its host.luau anything.
+            ScriptTarget::Layer(_) => None,
         };
         let Some(Running { side, unpromised, entry, .. }) = running else { return };
         if let Err(e) = side.deliver_message(sent.message, &sent.payload) {
@@ -396,6 +501,9 @@ impl Host {
     }
 
     fn flush(&self) {
+        for (run, sent) in self.layers.take_messages() {
+            self.uplink.put_script_message(ScriptTarget::Layer(run), sent);
+        }
         for (&number, widget) in &self.widgets {
             for sent in widget.side.take_messages() {
                 self.uplink.put_script_message(ScriptTarget::Widget(number), sent);
@@ -548,53 +656,52 @@ impl Host {
 
     fn start_side(&mut self, target: ScriptTarget, wanted: Wanted, now: Instant) -> Option<Running> {
         let Wanted { entry, package, unpromised } = wanted;
-        let label = match target {
-            ScriptTarget::Background => format!("background ({})", entry.package),
-            ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
-            ScriptTarget::Effect => format!("key effect ({})", entry.package),
-            ScriptTarget::Controller => format!("controller ({})", entry.package),
-        };
-        let mut start = || -> Result<Option<(HostSide, Secrets)>> {
-            let (resources, message_limit) = match target {
-                ScriptTarget::Background | ScriptTarget::Effect | ScriptTarget::Controller => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
-                ScriptTarget::Widget(_) => (Some(PackageResources::of(&package)), None),
-            };
-            let (log, from, printing) = (Arc::clone(&self.script_log), entry.package.clone(), label.clone());
-            let sources = Sources {
-                label: label.clone(),
-                options: package.options_script()?,
-                host: package.host_script()?,
-                resources,
-                message_limit,
-                print: Some(Rc::new(move |text: String| {
-                    println!("{printing}: {text}");
-                    log.add_from_host(from.as_str(), ScriptOutput::Print, text);
-                })),
-                messages: package.bridge_script()?,
-                wake: Some(Arc::clone(&self.wake)),
-                package: Some(entry.package.clone()),
-            };
-            let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
-            let secrets = read_secrets(self.secrets.as_ref(), entry.package.as_str(), side.first())?;
-            self.known_secrets.add(entry.package.as_str(), secrets.values());
-            side.apply_options(&read_values(&label, side.first(), entry.options.iter()), &secrets, None)?;
-            side.set_keyboard(self.keyboard)?;
-            Ok(Some((side, secrets)))
-        };
-        match start() {
+        match self.host_side(target, &package, &entry.options) {
             Ok(side) => {
-                println!("Module host: started {label}");
                 self.restarts.started(target, now);
                 side.map(|(side, secrets)| Running { entry, side, unpromised, secrets })
             }
             Err(e) => {
                 self.log_error(&entry.package, &e);
-                self.failed(target, &label, unpromised.as_ref(), &e, now);
+                self.failed(target, &label(target, &entry.package), unpromised.as_ref(), &e, now);
                 None
             }
         }
     }
+
+    /// Starts the host half of `package` with the options `chosen`, and hands it its secrets. None if it has none.
+    fn host_side(&mut self, target: ScriptTarget, package: &Rc<Deck>, chosen: &Chosen) -> Result<Option<(HostSide, Secrets)>> {
+        let is_layer = matches!(target, ScriptTarget::Layer(_));
+        let label = label(target, package.id());
+        let (log, from, printing) = (Arc::clone(&self.script_log), package.id().clone(), label.clone());
+        let sources = Sources {
+            label: label.clone(),
+            // A layer's config.luau declares actions, for the keyboard half.
+            options: if is_layer { None } else { package.options_script()? },
+            host: package.host_script()?,
+            resources: Some(PackageResources::of(package)),
+            live: !is_layer,
+            message_limit: (!matches!(target, ScriptTarget::Widget(_))).then_some(MAX_SCRIPT_PAYLOAD_LEN),
+            print: Some(Rc::new(move |text: String| {
+                println!("{printing}: {text}");
+                log.add_from_host(from.as_str(), ScriptOutput::Print, text);
+            })),
+            messages: package.bridge_script()?,
+            wake: Some(Arc::clone(&self.wake)),
+            package: Some(package.id().clone()),
+        };
+        let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
+        let secrets = read_secrets(self.secrets.as_ref(), package.id().as_str(), side.first())?;
+        self.known_secrets.add(package.id().as_str(), secrets.values());
+        side.apply_options(&read_values(&label, side.first(), chosen.iter()), &secrets, None)?;
+        side.set_keyboard(self.keyboard)?;
+        println!("Module host: started {label}");
+        Ok(Some((side, secrets)))
+    }
 }
+
+#[cfg(test)]
+mod layer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -620,7 +727,7 @@ mod tests {
     }
 
     /// A host whose theme has widgets with these `host.luau`s, numbered as they are here
-    fn host(name: &str, scripts: &[(&str, &str)]) -> (Host, PathBuf) {
+    pub(super) fn host(name: &str, scripts: &[(&str, &str)]) -> (Host, PathBuf) {
         host_for("0.3.0", name, scripts)
     }
 
@@ -655,7 +762,7 @@ mod tests {
         (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Services::new(Media::nothing(), Stores::in_memory()), secrets, Arc::new(|| {})), folder)
     }
 
-    fn logged(host: &Host) -> Vec<(String, Option<glassdeck_api::ScriptFile>, ScriptOutput, String)> {
+    pub(super) fn logged(host: &Host) -> Vec<(String, Option<glassdeck_api::ScriptFile>, ScriptOutput, String)> {
         host.script_log.read().lines.into_iter().map(|line| (line.from, line.script, line.kind, line.text)).collect()
     }
 

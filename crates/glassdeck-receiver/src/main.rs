@@ -428,7 +428,7 @@ fn accept_loop(listener: &dyn Listener, over_usb: bool, uploads: &UploadProgress
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                upstream.send(&layers.message()).context("telling the host which layers stopped")?;
+                upstream.send(&layers.message()).context("telling the host how the layers' scripts are doing")?;
                 script_log.set_host_listens(true);
                 let served = serve(&*session, &pieces, receiver);
                 drop(pieces);
@@ -567,6 +567,12 @@ fn serve(connection: &dyn Connection, pieces: &SyncSender<PutFile>, receiver: &R
             Action::ScriptMessage { to: ScriptTarget::Controller, kind, message, payload } => widgets
                 .send(Input::ControllerMessage { kind, message, payload: payload.to_vec() })
                 .context("the widget thread has stopped")?,
+            Action::ScriptMessage { to: ScriptTarget::Layer(run), message, payload, .. } => widgets
+                .send(Input::LayerMessage { run, message, payload: payload.to_vec() })
+                .context("the widget thread has stopped")?,
+            Action::LayerFailed { run, error } => {
+                widgets.send(Input::LayerFailed { run, error: error.as_str().to_owned() }).context("the widget thread has stopped")?;
+            }
             Action::ScriptMessage { to: ScriptTarget::Widget(instance), message, payload, .. } => widgets
                 .send(Input::Message { instance, message, payload: payload.to_vec() })
                 .context("the widget thread has stopped")?,

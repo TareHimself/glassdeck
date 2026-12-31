@@ -94,7 +94,7 @@ impl Outside for ReceiverSide {
     }
 
     fn layers_now(&self, now: LayersNow) {
-        self.layers.tell(&now.stopped);
+        self.layers.tell(&now.runs, &now.stopped);
         self.caps.lock().expect("key caps poisoned").set_layers_now(now);
     }
 

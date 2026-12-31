@@ -50,7 +50,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0xd196_dd70;
+pub const WIRE: u32 = 0x020c_bea3;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -78,14 +78,15 @@ const HOST_TIME_LEN: usize = 12;
 /// The release's three parts, then the wire
 const HELLO_LEN: usize = 10;
 const WIDGET_DATA_FIXED_LEN: usize = 4;
-/// tag (target and kind), instance, message number
-const SCRIPT_MESSAGE_FIXED_LEN: usize = 5;
+/// tag (target and kind), the instance or run, message number
+const SCRIPT_MESSAGE_FIXED_LEN: usize = 7;
 /// A script message's first byte: whose it is in the low bits, then its kind
-const SCRIPT_TARGET_BITS: u8 = 0b11;
+const SCRIPT_TARGET_BITS: u8 = 0b111;
 const SCRIPT_TO_WIDGET: u8 = 1;
 const SCRIPT_TO_EFFECT: u8 = 2;
 const SCRIPT_TO_CONTROLLER: u8 = 3;
-const SCRIPT_KIND_SHIFT: u8 = 2;
+const SCRIPT_TO_LAYER: u8 = 4;
+const SCRIPT_KIND_SHIFT: u8 = 3;
 const WIDGET_RESOURCE_FIXED_LEN: usize = 4;
 const TARGET_FIXED_LEN: usize = 4;
 const PUT_FILE_FIXED_LEN: usize = TARGET_FIXED_LEN + 16;
@@ -95,6 +96,8 @@ const SET_WIDGETS_FIXED_LEN: usize = 4;
 const WIDGET_SLOT_FIXED_LEN: usize = 9;
 /// A count, then padding, before a list's items
 const LIST_FIXED_LEN: usize = 4;
+/// `RunningLayer::run`
+const RUN_LEN: usize = 4;
 /// The digest, then the name's length
 const HELD_FIXED_LEN: usize = 9;
 const FLAG_KEYFRAME: u8 = 0b0000_0001;
@@ -138,10 +141,11 @@ pub enum MessageKind {
     SetKeyLayers = 24,
     ScriptLog = 25,
     LayersRunning = 26,
+    LayerFailed = 27,
 }
 
 impl MessageKind {
-    const ALL: [Self; 26] = [
+    const ALL: [Self; 27] = [
         Self::StreamStart,
         Self::Frame,
         Self::StreamEnd,
@@ -168,6 +172,7 @@ impl MessageKind {
         Self::SetKeyLayers,
         Self::ScriptLog,
         Self::LayersRunning,
+        Self::LayerFailed,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -305,6 +310,14 @@ impl BlockedPackage {
     }
 }
 
+/// A key layer whose script runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningLayer {
+    pub layer: String,
+    /// Another one each time the layer starts
+    pub run: u32,
+}
+
 /// A key layer that's off because its script failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoppedLayer {
@@ -342,7 +355,7 @@ impl PutFile {
 }
 
 /// Whose script a script message is for: a widget by its place in the widget list, the background, the
-/// key effect or the key layer controller.
+/// key effect, the key layer controller, or a key layer by its run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScriptTarget {
     Background,
@@ -350,6 +363,8 @@ pub enum ScriptTarget {
     Effect,
     /// The theme's key layer controller
     Controller,
+    /// `RunningLayer::run`, so a message for a layer that has gone off since reaches nothing
+    Layer(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -464,38 +479,48 @@ pub enum Message {
     CanvasFrame(CanvasFrame),
     /// Keyboard to host, at most once a second: what a `keyboard.luau` printed, and why it stopped.
     ScriptLog(ScriptLog),
-    /// Keyboard to host, on connect and whenever it changes: the layers whose scripts failed.
+    /// Keyboard to host, on connect and whenever it changes: the layers whose scripts run, and those whose
+    /// scripts failed.
     LayersRunning {
+        running: Vec<RunningLayer>,
         stopped: Vec<StoppedLayer>,
+    },
+    /// Host to keyboard: the `host.luau` of that run of a layer failed, so the layer goes off.
+    LayerFailed {
+        run: u32,
+        error: LineText,
     },
 }
 
 /// A script message's first bytes: whose it is, how it travels, and its number in `bridge.luau`.
 pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: ScriptKind, message: u16) {
-    let (target, instance) = match to {
+    let (target, number) = match to {
         ScriptTarget::Background => (0, 0),
-        ScriptTarget::Widget(instance) => (SCRIPT_TO_WIDGET, instance),
+        ScriptTarget::Widget(instance) => (SCRIPT_TO_WIDGET, u32::from(instance)),
         ScriptTarget::Effect => (SCRIPT_TO_EFFECT, 0),
         ScriptTarget::Controller => (SCRIPT_TO_CONTROLLER, 0),
+        ScriptTarget::Layer(run) => (SCRIPT_TO_LAYER, run),
     };
     let kind_bits = ScriptKind::ALL.iter().position(|k| *k == kind).expect("ScriptKind::ALL lists every kind") as u8;
     out.push(target | kind_bits << SCRIPT_KIND_SHIFT);
-    out.extend_from_slice(&instance.to_le_bytes());
+    out.extend_from_slice(&number.to_le_bytes());
     out.extend_from_slice(&message.to_le_bytes());
 }
 
 /// Reads what `encode_script_header` wrote: `header` is its `SCRIPT_MESSAGE_FIXED_LEN` bytes.
 pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, ScriptKind, u16), ProtoError> {
     let tag = header[0];
+    let number = u32_at(header, 1);
     let to = match tag & SCRIPT_TARGET_BITS {
         0 => ScriptTarget::Background,
-        SCRIPT_TO_WIDGET => ScriptTarget::Widget(u16::from_le_bytes([header[1], header[2]])),
+        SCRIPT_TO_WIDGET => ScriptTarget::Widget(u16::try_from(number).map_err(|_| ProtoError::BadScriptTarget)?),
         SCRIPT_TO_EFFECT => ScriptTarget::Effect,
         SCRIPT_TO_CONTROLLER => ScriptTarget::Controller,
-        _ => unreachable!("two bits hold only these four"),
+        SCRIPT_TO_LAYER => ScriptTarget::Layer(number),
+        _ => return Err(ProtoError::BadScriptTarget),
     };
     let kind = *ScriptKind::ALL.get(usize::from(tag >> SCRIPT_KIND_SHIFT)).ok_or(ProtoError::BadScriptKind)?;
-    Ok((to, kind, u16::from_le_bytes([header[3], header[4]])))
+    Ok((to, kind, u16::from_le_bytes([header[5], header[6]])))
 }
 
 
@@ -513,6 +538,7 @@ pub enum ProtoError {
     BadWidgetList,
     BadList,
     BadScriptKind,
+    BadScriptTarget,
     BadScriptLog,
     TextNotUtf8,
     Io(io::Error),
@@ -532,6 +558,7 @@ impl fmt::Display for ProtoError {
             Self::BadWidgetList => write!(f, "malformed widget list"),
             Self::BadList => write!(f, "malformed package list"),
             Self::BadScriptKind => write!(f, "a script message of no known kind"),
+            Self::BadScriptTarget => write!(f, "a script message for no known script"),
             Self::BadScriptLog => write!(f, "malformed script log"),
             Self::TextNotUtf8 => write!(f, "text is not UTF-8"),
             Self::Io(e) => write!(f, "{e}"),
@@ -621,6 +648,7 @@ impl Message {
             Self::CanvasFrame(_) => MessageKind::CanvasFrame,
             Self::ScriptLog(_) => MessageKind::ScriptLog,
             Self::LayersRunning { .. } => MessageKind::LayersRunning,
+            Self::LayerFailed { .. } => MessageKind::LayerFailed,
             Self::SelectEffect { .. } => MessageKind::SelectEffect,
             Self::WidgetData { .. } => MessageKind::WidgetData,
             Self::BackgroundData { .. } => MessageKind::BackgroundData,
@@ -661,7 +689,11 @@ impl Message {
             }
             Self::CanvasFrame(frame) => frame.write(out),
             Self::ScriptLog(log) => log.write(out),
-            Self::LayersRunning { stopped } => write_stopped(out, stopped),
+            Self::LayersRunning { running, stopped } => write_layers_running(out, running, stopped),
+            Self::LayerFailed { run, error } => {
+                out.extend_from_slice(&run.to_le_bytes());
+                out.extend_from_slice(error.as_str().as_bytes());
+            }
             Self::SelectEffect { name } => out.extend_from_slice(name.as_deref().unwrap_or_default().as_bytes()),
             Self::WidgetData { instance, payload } => {
                 out.extend_from_slice(&instance.to_le_bytes());
@@ -788,10 +820,7 @@ impl Message {
             MessageKind::SetKeyLayers => Ok(Self::SetKeyLayers { payload: body }),
             MessageKind::ScriptMessage => {
                 fits(len >= SCRIPT_MESSAGE_FIXED_LEN)?;
-                let mut body = body;
-                let payload = body.split_off(SCRIPT_MESSAGE_FIXED_LEN);
-                let (to, script_kind, message) = decode_script_header(&body)?;
-                Ok(Self::ScriptMessage { to, kind: script_kind, message, payload })
+                decode_script_message(body)
             }
             MessageKind::SetWidgets => {
                 fits(len >= SET_WIDGETS_FIXED_LEN)?;
@@ -807,7 +836,11 @@ impl Message {
             }
             MessageKind::LayersRunning => {
                 fits(len >= LIST_FIXED_LEN)?;
-                decode_stopped(&body).map(|stopped| Self::LayersRunning { stopped })
+                decode_layers_running(&body).map(|(running, stopped)| Self::LayersRunning { running, stopped })
+            }
+            MessageKind::LayerFailed => {
+                fits(len >= RUN_LEN)?;
+                decode_layer_failed(&body)
             }
             MessageKind::RemovePackages => {
                 fits(len >= LIST_FIXED_LEN)?;
@@ -1034,7 +1067,12 @@ fn take_text(rest: &mut &[u8]) -> Result<String, ProtoError> {
     String::from_utf8(text.to_vec()).map_err(|_| ProtoError::TextNotUtf8)
 }
 
-fn write_stopped(out: &mut Vec<u8>, stopped: &[StoppedLayer]) {
+fn write_layers_running(out: &mut Vec<u8>, running: &[RunningLayer], stopped: &[StoppedLayer]) {
+    write_count(out, running.len());
+    for RunningLayer { layer, run } in running {
+        out.extend_from_slice(&run.to_le_bytes());
+        write_text(out, layer);
+    }
     write_count(out, stopped.len());
     for StoppedLayer { layer, error } in stopped {
         write_text(out, layer);
@@ -1042,11 +1080,37 @@ fn write_stopped(out: &mut Vec<u8>, stopped: &[StoppedLayer]) {
     }
 }
 
-fn decode_stopped(body: &[u8]) -> Result<Vec<StoppedLayer>, ProtoError> {
-    let count = u16::from_le_bytes([body[0], body[1]]);
-    let mut rest = &body[LIST_FIXED_LEN..];
+fn decode_script_message(mut body: Vec<u8>) -> Result<Message, ProtoError> {
+    let payload = body.split_off(SCRIPT_MESSAGE_FIXED_LEN);
+    let (to, kind, message) = decode_script_header(&body)?;
+    Ok(Message::ScriptMessage { to, kind, message, payload })
+}
+
+fn decode_layer_failed(body: &[u8]) -> Result<Message, ProtoError> {
+    let error = String::from_utf8(body[RUN_LEN..].to_vec()).map_err(|_| ProtoError::TextNotUtf8)?;
+    Ok(Message::LayerFailed { run: u32_at(body, 0), error: LineText::new(error) })
+}
+
+fn decode_layers_running(body: &[u8]) -> Result<(Vec<RunningLayer>, Vec<StoppedLayer>), ProtoError> {
+    let mut rest = body;
+    let count = take_count(&mut rest)?;
+    let running = (0..count).map(|_| Ok(RunningLayer { run: take_u32(&mut rest)?, layer: take_text(&mut rest)? })).collect::<Result<_, ProtoError>>()?;
+    let count = take_count(&mut rest)?;
     let stopped = (0..count).map(|_| Ok(StoppedLayer { layer: take_text(&mut rest)?, error: LineText::new(take_text(&mut rest)?) })).collect::<Result<_, ProtoError>>()?;
-    if rest.is_empty() { Ok(stopped) } else { Err(ProtoError::BadList) }
+    if rest.is_empty() { Ok((running, stopped)) } else { Err(ProtoError::BadList) }
+}
+
+fn take_u32(rest: &mut &[u8]) -> Result<u32, ProtoError> {
+    let (number, after) = rest.split_first_chunk().ok_or(ProtoError::BadList)?;
+    *rest = after;
+    Ok(u32::from_le_bytes(*number))
+}
+
+/// Takes what `write_count` wrote off the front of `rest`.
+fn take_count(rest: &mut &[u8]) -> Result<u16, ProtoError> {
+    let (count, after) = rest.split_at_checked(LIST_FIXED_LEN).ok_or(ProtoError::BadList)?;
+    *rest = after;
+    Ok(u16::from_le_bytes([count[0], count[1]]))
 }
 
 fn write_blocked(out: &mut Vec<u8>, packages: &[BlockedPackage]) {
@@ -1158,7 +1222,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, (1..=26).collect::<Vec<u8>>());
+        assert_eq!(numbers, (1..=27).collect::<Vec<u8>>());
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -1264,8 +1328,13 @@ mod tests {
         let line = |kind, ago_ms, text: &str| ScriptLine { kind, ago_ms, text: LineText::new(text.into()) };
         let lines = vec![line(ScriptLineKind::Print, 1500, "ready"), line(ScriptLineKind::Error, 0, "keyboard.luau:3: no"), line(ScriptLineKind::Failure, 2, "no picture")];
         round_trip(Message::ScriptLog(ScriptLog { from: "widget.local.user.clock".into(), lines, left_out: 7 }));
-        round_trip(Message::LayersRunning { stopped: vec![StoppedLayer { layer: "layer.local.user.music".into(), error: LineText::new("keyboard.luau:3: no".into()) }] });
-        round_trip(Message::LayersRunning { stopped: vec![] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Layer(0x0001_0002), kind: ScriptKind::KeyboardState, message: 5, payload: vec![7] });
+        round_trip(Message::LayersRunning {
+            running: vec![RunningLayer { layer: "layer.local.user.game".into(), run: 0x0102_0304 }],
+            stopped: vec![StoppedLayer { layer: "layer.local.user.music".into(), error: LineText::new("keyboard.luau:3: no".into()) }],
+        });
+        round_trip(Message::LayersRunning { running: vec![], stopped: vec![] });
+        round_trip(Message::LayerFailed { run: 9, error: LineText::new("host.luau:3: no".into()) });
         samples
     }
 
@@ -1344,12 +1413,16 @@ mod tests {
                 lines: vec![ScriptLine { kind: ScriptLineKind::Error, ago_ms: 258, text: LineText::new("no".into()) }],
                 left_out: 3,
             }),
-            Message::LayersRunning { stopped: vec![StoppedLayer { layer: "layer.a.b.c".into(), error: LineText::new("no".into()) }] },
+            Message::LayersRunning {
+                running: vec![RunningLayer { layer: "layer.a.b.d".into(), run: 258 }],
+                stopped: vec![StoppedLayer { layer: "layer.a.b.c".into(), error: LineText::new("no".into()) }],
+            },
+            Message::LayerFailed { run: 258, error: LineText::new("no".into()) },
         ]
     }
 
     /// What each of `one_of_each_kind` is on the wire, byte for byte.
-    const GOLDEN: [&str; 26] = [
+    const GOLDEN: [&str; 27] = [
         "c7010000140000000400000001010000800738047e51efffffffffff",
         "c702000019000000030000000900000087d6120000000000010000000000000165",
         "c70300000400000003000000",
@@ -1365,7 +1438,7 @@ mod tests {
         "c70d00002400000001000000180310004001a000177769646765742e6c6f63616c2e757365722e636c6f636b",
         "c70e00001600000001000000efcdab896745230109612e622e626f617264",
         "c70f0000180000000200000009612e622e626f61726409632e642e626f617264",
-        "c71000000700000005020007000106",
+        "c710000009000000090200000007000106",
         "c71100000c0000007b102b21a2010000808fffff",
         "c712000038000000010000000c007769646765742e612e622e631000303132333435363738396162636465660500302e312e300500302e322e300400676f6e65",
         "c7130000190000006566666563742e6c6f63616c2e757365722e737061726b6c65",
@@ -1375,7 +1448,8 @@ mod tests {
         "c717000018000000000048410000803eee020000010000000300010007000000",
         "c7180000020000007b7d",
         "c7190000110000000300000003612e62010201000002006e6f",
-        "c71a000015000000010000000b006c617965722e612e622e6302006e6f",
+        "c71a00002a00000001000000020100000b006c617965722e612e622e64010000000b006c617965722e612e622e6302006e6f",
+        "c71b000006000000020100006e6f",
     ];
 
     #[test]

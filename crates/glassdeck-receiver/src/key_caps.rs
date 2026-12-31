@@ -89,6 +89,8 @@ pub struct LayersNow {
     /// The `LayersWanted` it's about
     pub turn: u64,
     pub running: BTreeMap<LayerId, SubLayersNow>,
+    /// Each running layer's run, which its host half goes by
+    pub runs: BTreeMap<LayerId, u32>,
     /// Why each layer that failed is off
     pub stopped: BTreeMap<LayerId, String>,
 }

@@ -157,6 +157,8 @@ pub struct Sources {
     pub host: Option<String>,
     /// The package's files, for `script.resources` and `keyboard.resources`
     pub resources: Option<PackageResources>,
+    /// Whether `host.luau` has `live`, for pictures its keyboard half shows
+    pub live: bool,
     /// The most one message's packed values may be
     pub message_limit: Option<usize>,
     /// Where `print` goes, instead of the process's own output
@@ -174,7 +176,7 @@ static NO_OPTIONS: Panel = Panel { items: Vec::new() };
 impl HostSide {
     /// `None` when there's nothing to run: no options and no `host.luau`.
     pub fn start(sources: Sources, services: &Services) -> Result<Option<Self>> {
-        let Sources { label, options, host, resources, message_limit, print, messages, wake, package } = sources;
+        let Sources { label, options, host, resources, live, message_limit, print, messages, wake, package } = sources;
         if options.is_none() && host.is_none() {
             return Ok(None);
         }
@@ -188,7 +190,7 @@ impl HostSide {
                 let sockets = websocket::Sockets::new(services.internet, wake.clone());
                 let print = Some(scrub.print(print));
                 let net = Net::new(services.internet, wake, print.clone());
-                let package = HostPackage { messages: messages.as_deref(), resources, message_limit, print, id: package.as_ref() };
+                let package = HostPackage { messages: messages.as_deref(), resources, live, message_limit, print, id: package.as_ref() };
                 Some(HostVm::start(&script, package, net, sockets, services)?)
             }
             None => None,
@@ -279,6 +281,7 @@ struct HostPackage<'a> {
     messages: Option<&'a str>,
     /// Gives `script.resources` and `keyboard.resources`
     resources: Option<PackageResources>,
+    live: bool,
     /// The most bytes one message holds
     message_limit: Option<usize>,
     print: Option<Print>,
@@ -293,7 +296,7 @@ impl HostVm {
     }
 
     fn start(script: &str, package: HostPackage, net: Rc<Net>, sockets: Rc<websocket::Sockets>, services: &Services) -> Result<Self> {
-        let HostPackage { messages, resources, message_limit, print, id } = package;
+        let HostPackage { messages, resources, live: has_live, message_limit, print, id } = package;
         let mut vm = Vm::new()?;
         if let Some(print) = print {
             vm.install_print(print)?;
@@ -305,7 +308,9 @@ impl HostVm {
         globals.set("system", system_api(lua)?).lua_context("installing system")?;
         globals.set("store", store::store_api(lua, services.stores.open(id)?)?).lua_context("installing store")?;
         let live: LiveOutbox = Rc::default();
-        globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
+        if has_live {
+            globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
+        }
         globals.set("image", image_api(lua)?).lua_context("installing image")?;
         globals.set("media", media_api(lua, &services.media)?).lua_context("installing media")?;
         globals.set("audio", audio_api(lua, &services.audio)?).lua_context("installing audio")?;
@@ -405,6 +410,7 @@ mod tests {
             options: Some(WEATHER_OPTIONS.into()),
             host: host.map(str::to_owned),
             resources: None,
+            live: true,
             message_limit: None,
             print,
             messages: None,
@@ -469,6 +475,7 @@ mod tests {
             options: None,
             host: Some(script.into()),
             resources: None,
+            live: true,
             message_limit: None,
             print: None,
             messages: None,
@@ -524,6 +531,7 @@ mod tests {
                     .into(),
             ),
             resources: None,
+            live: true,
             message_limit: None,
             print: Some(Rc::new(move |line| heard.borrow_mut().push(line))),
             messages: None,

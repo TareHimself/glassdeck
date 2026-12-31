@@ -178,11 +178,11 @@ mod tests {
         };
         assert_eq!(
             scripts("shared.d.luau"),
-            [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::Layer, ScriptApi::Controller, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host]
+            [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::Layer, ScriptApi::Controller, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host, ScriptApi::LayerHost]
         );
         assert_eq!(
             scripts("color.d.luau"),
-            [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::Layer, ScriptApi::Controller, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host, ScriptApi::Options, ScriptApi::KeySetOptions]
+            [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::Layer, ScriptApi::Controller, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host, ScriptApi::LayerHost, ScriptApi::Options, ScriptApi::KeySetOptions]
         );
         assert_eq!(scripts("key-set-config.d.luau"), [ScriptApi::KeySetOptions]);
         assert_eq!(scripts("drawing.d.luau"), [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::Layer, ScriptApi::ScriptEffect]);

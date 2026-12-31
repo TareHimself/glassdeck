@@ -650,6 +650,7 @@ fn show(cx: &mut Session, package: Option<String>, files: &[SourceFile], values:
         options: sources.0.map(str::to_owned),
         host: sources.1.map(str::to_owned),
         resources: None,
+        live: true,
         message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
         print: Some(cx.printer(LogSource::Host)),
         messages: files.messages.clone(),

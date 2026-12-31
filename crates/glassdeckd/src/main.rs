@@ -11,6 +11,7 @@ mod error;
 mod feeds;
 mod host_canvas;
 mod known_secrets;
+mod layer_hosts;
 mod link;
 mod module_host;
 mod restarts;
@@ -182,7 +183,8 @@ fn new_uplink(
             Heard::ScriptLog(log) => {
                 let _ = module_host.send(HostCommand::ScriptLog(log));
             }
-            Heard::Layers(stopped) => {
+            Heard::Layers { running, stopped } => {
+                let _ = module_host.send(HostCommand::Layers(running));
                 let _ = clients.send(Event::StoppedLayers { layers: stopped.into_iter().map(api::stopped_layer).collect() });
             }
         }
