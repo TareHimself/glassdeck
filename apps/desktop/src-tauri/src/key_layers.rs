@@ -1,8 +1,9 @@
-//! The library's layers (`.layer.json` files) and key sets, as the Layers and Key sets screens show them.
+//! The library's layers and key sets, as the Layers and Key sets screens show them.
 
-use std::collections::BTreeMap;
+mod layer;
+
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,231 +11,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::anyhow;
 use base64::Engine;
 
-use glassdeck_key_layers::doc::{layer_file_name, placeable, DeclaredKeys, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
+use glassdeck_key_layers::details::PlacedKey;
+use glassdeck_key_layers::doc::DeclaredKeys;
 use glassdeck_key_layers::FwLayer;
 use glassdeck_layout::Variant;
 use glassdeck_layout::key_id::KeyId;
 use glassdeck_layout::keymap::Keymap;
-use glassdeck_package::{json_hash, new_manifest, write_details, Deck, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
+use glassdeck_package::{new_manifest, write_details, Deck, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
 
 use glassdeck_widget::key_set::{KeySet, NamedKey, ShownKey};
 
-use crate::check::problem::json_message;
 use crate::effect_preview::{LAYOUT, still_key};
-use crate::logged::logged;
-use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
+use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage};
 use crate::revision::{self, Saved};
 
-pub(crate) const LAYER_EXTENSION: &str = ".layer.json";
-
-/// A layer as the screens edit it: the file's fields, without its format.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
-pub struct Layer {
-    pub name: String,
-    /// Each key set the layer uses, with its settings in this layer
-    pub sets: BTreeMap<String, Map<String, Json>>,
-    /// By the id of the key each goes on, as [`PanelLayout::slots`](crate::commands::theme::PanelLayout) names them
-    pub slots: BTreeMap<String, Placed>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Placed {
-    /// One of the set's scripted keys
-    Action { set: String, id: String, options: Map<String, Json> },
-    /// One of its designed keys
-    Visual { set: String, id: String },
-}
-
-impl From<PlacedKey> for Placed {
-    fn from(key: PlacedKey) -> Self {
-        match key {
-            PlacedKey::Action { set, id, options } => Self::Action { set, id, options },
-            PlacedKey::Visual { set, id } => Self::Visual { set, id },
-        }
-    }
-}
-
-impl From<Placed> for PlacedKey {
-    fn from(placed: Placed) -> Self {
-        match placed {
-            Placed::Action { set, id, options } => Self::Action { set, id, options },
-            Placed::Visual { set, id } => Self::Visual { set, id },
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Type)]
-pub struct LayerItem {
-    pub id: String,
-    pub layer: Layer,
-    /// The same as the applied layer's, until either changes
-    pub content_hash: String,
-}
-
-#[derive(Clone, Debug, Serialize, Type)]
-pub struct LayerList {
-    pub layers: Vec<LayerItem>,
-    pub unreadable: Vec<UnreadablePackage>,
-}
-
-impl From<LayerFile> for Layer {
-    fn from(file: LayerFile) -> Self {
-        Self {
-            name: file.name,
-            sets: file.sets.into_iter().map(|(id, settings)| (id, settings.options)).collect(),
-            slots: file.slots.into_iter().map(|(key, placed)| (key, placed.into())).collect(),
-        }
-    }
-}
-
-impl From<Layer> for LayerFile {
-    fn from(layer: Layer) -> Self {
-        Self {
-            format: LAYER_FORMAT,
-            name: layer.name.trim().to_owned(),
-            sets: layer.sets.into_iter().map(|(id, options)| (id, SetSettings { options })).collect(),
-            slots: layer.slots.into_iter().map(|(key, placed)| (key, placed.into())).collect(),
-        }
-    }
-}
-
-fn layers_folder(root: &Path) -> PathBuf {
-    root.join(LAYERS_FOLDER)
-}
-
-fn layer_path(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
-    let name = layer_file_name(id).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
-    Ok(layers_folder(root).join(name))
-}
-
-pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
-    let folder = layers_folder(root);
-    let entries = match fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LayerList { layers: Vec::new(), unreadable: Vec::new() }),
-        Err(e) => return Err(io(format!("reading {}", folder.display()))(e)),
-    };
-    let (mut layers, mut unreadable) = (Vec::new(), Vec::new());
-    for entry in entries {
-        let path = entry.map_err(io(format!("reading {}", folder.display())))?.path();
-        let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(LAYER_EXTENSION)).map(str::to_owned) else { continue };
-        match usable_layer(&path) {
-            Ok(file) => {
-                let content_hash = json_hash(&file).map_err(failed("working out a layer's content hash"))?;
-                layers.push(LayerItem { id, layer: file.into(), content_hash });
-            }
-            Err(why) => unreadable.push(UnreadablePackage { id, why }),
-        }
-    }
-    layers.sort_by(|a, b| (a.layer.name.to_lowercase(), &a.id).cmp(&(b.layer.name.to_lowercase(), &b.id)));
-    unreadable.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(LayerList { layers, unreadable })
-}
-
-pub(crate) fn read_layer_file(path: &Path) -> anyhow::Result<LayerFile> {
-    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
-}
-
-/// The layer at `path`, or why Glassdeck can't use it.
-pub(crate) fn usable_layer(path: &Path) -> Result<LayerFile, Unopenable> {
-    let doing = format!("reading {}", path.display());
-    let file = read_layer_file(path).map_err(|e| {
-        let why = e.downcast_ref().map_or(Unopenable::FilesUnreadable, |json| Unopenable::LayerMistake { reason: json_mistake(json) });
-        logged(&doing, &e, why)
-    })?;
-    match file.slots.keys().find_map(|key| placeable(key).err()) {
-        Some(e) => Err(logged(&doing, &anyhow!("{e}"), Unopenable::LayerMistake { reason: e.to_string() })),
-        None => Ok(file),
-    }
-}
-
-fn json_mistake(error: &serde_json::Error) -> String {
-    format!("on line {}: {}", error.line(), json_message(error))
-}
-
-/// Saves `layer` as a new one named for it. Returns its id.
-pub fn create_layer(root: &Path, layer: Layer) -> Result<String, LibraryError> {
-    let _editing = library::editing();
-    let id = free_layer_id(root, &layer.name)?;
-    write_layer(root, &id, layer)?;
-    Ok(id)
-}
-
-/// Saves over the layer `id` while its content hash is still `opened`, which is None once it was deleted.
-/// Returns its new one.
-pub fn save_layer(root: &Path, id: &str, opened: Option<&str>, layer: Layer) -> Result<String, LibraryError> {
-    let _editing = library::editing();
-    match layer_hash(&layer_path(root, id)?)? {
-        now if now.as_deref() == opened => write_layer(root, id, layer),
-        Some(revision) => Err(LibraryError::ChangedOnDisk { revision }),
-        None => Err(LibraryError::DeletedOnDisk),
-    }
-}
-
-/// The content hash of the layer at `path`, or of its text when that isn't a layer. None when there is no file.
-fn layer_hash(path: &Path) -> Result<Option<String>, LibraryError> {
-    let text = match fs::read(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io(format!("reading {}", path.display()))(e)),
-    };
-    let hash = match serde_json::from_slice::<LayerFile>(&text) {
-        Ok(layer) => json_hash(&layer),
-        Err(_) => json_hash(&text),
-    };
-    hash.map(Some).map_err(failed("working out a layer's content hash"))
-}
-
-fn write_layer(root: &Path, id: &str, layer: Layer) -> Result<String, LibraryError> {
-    if layer.name.trim().is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give the layer a name".into() });
-    }
-    let path = layer_path(root, id)?;
-    let file = LayerFile::from(layer);
-    let folder = layers_folder(root);
-    fs::create_dir_all(&folder).map_err(io(format!("creating {}", folder.display())))?;
-    let text = serde_json::to_vec_pretty(&file).map_err(|e| failed("writing a layer")(e.into()))?;
-    glassdeck_paths::write_atomically(&path, &text).map_err(|e| failed(&format!("writing {}", path.display()))(e.into()))?;
-    json_hash(&file).map_err(failed("working out a layer's content hash"))
-}
-
-/// The layer's name as an id, with -2, -3 and on when that's taken.
-fn free_layer_id(root: &Path, name: &str) -> Result<String, LibraryError> {
-    let base = layer_id_of(name);
-    for n in 1.. {
-        let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
-        if !layer_path(root, &id)?.exists() {
-            return Ok(id);
-        }
-    }
-    unreachable!("some suffix is free")
-}
-
-fn layer_id_of(name: &str) -> String {
-    let mut id = String::new();
-    for c in name.to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            id.push(c);
-        } else if !id.ends_with('-') && !id.is_empty() {
-            id.push('-');
-        }
-    }
-    let id = id.trim_end_matches('-').to_owned();
-    if id.is_empty() { "layer".into() } else { id }
-}
-
-pub fn delete_layer(root: &Path, id: &str) -> Result<(), LibraryError> {
-    let _editing = library::editing();
-    let path = layer_path(root, id)?;
-    if !path.is_file() {
-        return Err(LibraryError::NotFound { id: id.to_owned() });
-    }
-    trash::delete(&path).map_err(|e| failed(&format!("moving {} to the Recycle Bin", path.display()))(e.into()))
-}
+pub use layer::{CreatedLayer, Layer, LayerItem, LayerList, Placed, SubLayer, SubLayerKeys, create_layer, import_layer, key_sets_of, list_layers, open_layer, save_layer, sub_layer_name_problem, write_layer};
 
 /// One key a set offers, as the screens list it.
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
@@ -505,7 +299,7 @@ fn starting_script(title: &str) -> String {
     )
 }
 
-/// The id a layer file has for each key on the panel, or None for an Fn key, which nothing can be put on.
+/// The id a layer has for each key on the panel, or None for an Fn key, which nothing can be put on.
 pub fn placeable_ids(variant: Variant) -> Vec<Option<&'static str>> {
     let id = |key: KeyId| key.sends().map(|_| key.as_str());
     (0..).map_while(|position| KeyId::at(position, variant)).map(id).collect()
@@ -513,6 +307,8 @@ pub fn placeable_ids(variant: Variant) -> Vec<Option<&'static str>> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use serde_json::json;
 
     use super::*;
@@ -533,73 +329,6 @@ mod tests {
 
     fn revision_of(root: &Path, id: &QualifiedId, scratch: &Path) -> String {
         read_key_set(root, id, scratch).unwrap().revision
-    }
-
-    #[test]
-    fn a_layer_with_an_old_name_says_what_to_write_in_the_list_and_when_applied() {
-        let root = scratch("old-layer");
-        fs::create_dir_all(layers_folder(&root)).unwrap();
-        let path = layers_folder(&root).join("music.layer.json");
-        let on = |key: &str, field: &str| format!(r#"{{ "format": 1, "name": "Music", "sets": {{ "s": {{}} }}, "slots": {{ "{key}": {{ "set": "s", {field} }} }} }}"#);
-        let action = r#""id": "play", "type": "action""#;
-        for (text, says) in [
-            (on("F7", r#""key": "play""#), "write \"id\" instead of \"key\""),
-            (on("KC_F7", action), "KC_F7 isn't a key id: write F7"),
-            (on("KC_F13", action), "F13 can only be sent"),
-        ] {
-            fs::write(&path, &text).unwrap();
-            let listed = list_layers(&root).unwrap();
-            assert!(listed.layers.is_empty());
-            let Unopenable::LayerMistake { reason } = &listed.unreadable[0].why else { panic!("{:?}", listed.unreadable) };
-            assert!(reason.contains(says), "{reason}");
-            let applied = library::layer_key_sets(&library::layer_files(&root, &["music".to_owned()]).unwrap()).unwrap_err();
-            assert_eq!(applied, LibraryError::Unreadable { id: "music".into(), why: Unopenable::LayerMistake { reason: reason.clone() } });
-        }
-        fs::write(&path, on("F7", action)).unwrap();
-        assert_eq!(list_layers(&root).unwrap().layers.len(), 1);
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn layers_save_under_a_free_id_and_list_back() {
-        let root = scratch("layers");
-        let layer = Layer { name: "Music keys".into(), sets: BTreeMap::from([("key_set.local.user.media".into(), Map::new())]), slots: BTreeMap::from([
-            ("F8".into(), Placed::Action { set: "key_set.local.user.media".into(), id: "play".into(), options: Map::new() }),
-            ("F9".into(), Placed::Visual { set: "key_set.local.user.media".into(), id: "logo".into() }),
-        ]) };
-        assert_eq!(create_layer(&root, layer.clone()).unwrap(), "music-keys");
-        assert_eq!(create_layer(&root, layer.clone()).unwrap(), "music-keys-2");
-        let listed = list_layers(&root).unwrap();
-        assert_eq!(listed.layers.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["music-keys", "music-keys-2"]);
-        assert_eq!(listed.layers[0].layer, layer);
-        assert!(save_layer(&root, "music-keys", Some(&listed.layers[0].content_hash), Layer { name: " ".into(), ..layer }).is_err(), "a name is needed");
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn a_layer_is_saved_only_over_the_version_that_was_opened() {
-        let root = scratch("layer-revisions");
-        let named = |name: &str| Layer { name: name.into(), sets: BTreeMap::new(), slots: BTreeMap::new() };
-        let on_disk = || list_layers(&root).unwrap().layers.first().map(|item| (item.layer.name.clone(), item.content_hash.clone()));
-        let id = create_layer(&root, named("Music")).unwrap();
-        let (_, opened) = on_disk().unwrap();
-        let saved = save_layer(&root, &id, Some(&opened), named("Louder")).unwrap();
-        assert_eq!(on_disk().unwrap(), ("Louder".into(), saved.clone()));
-
-        let stale = save_layer(&root, &id, Some(&opened), named("Mine"));
-        assert!(matches!(stale, Err(LibraryError::ChangedOnDisk { revision }) if revision == saved));
-        assert_eq!(on_disk().unwrap().0, "Louder", "a refused save writes nothing");
-
-        fs::write(layer_path(&root, &id).unwrap(), b"{ broken \xff").unwrap();
-        let Err(LibraryError::ChangedOnDisk { revision }) = save_layer(&root, &id, Some(&saved), named("Mine")) else { panic!("a broken layer is another version") };
-        let saved = save_layer(&root, &id, Some(&revision), named("Mine")).unwrap();
-
-        fs::remove_file(layer_path(&root, &id).unwrap()).unwrap();
-        assert!(matches!(save_layer(&root, &id, Some(&saved), named("Mine")), Err(LibraryError::DeletedOnDisk)));
-        assert!(on_disk().is_none());
-        save_layer(&root, &id, None, named("Back")).unwrap();
-        assert_eq!(on_disk().unwrap().0, "Back");
-        fs::remove_dir_all(&root).unwrap();
     }
 
     /// The sample key sets in content/key-sets, copied into a library at `root`.

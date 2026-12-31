@@ -1,4 +1,4 @@
-//! Which version of a package's or layer's files this is: for an editor, what it opened, and for an import,
+//! Which version of a package's files this is: for an editor, what it opened, and for an import,
 //! all of them.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
 
-use crate::key_layers::LAYER_EXTENSION;
 use crate::library::{LibraryError, SourceFile, editing, failed, io, read_manifest, read_sources};
 use crate::projects::files_of;
 
@@ -101,14 +100,15 @@ fn revision_of(manifest: &Map<String, Value>, files: &[SourceFile]) -> Result<St
     json_hash(&edited).map_err(failed("working out a package's revision"))
 }
 
-/// The details an editor saves: how an effect draws, and a key set's designed keys. The other editors save none.
+/// The details an editor saves: how an effect draws, a key set's designed keys, and a layer's sub-layers. The other
+/// editors save none.
 fn edited_settings(manifest: &Map<String, Value>) -> Option<&Value> {
     let kind = manifest.get("type")?;
-    let edits_details = [PackageType::Effect, PackageType::KeySet].iter().any(|t| *kind == json!(t));
+    let edits_details = [PackageType::Effect, PackageType::KeySet, PackageType::Layer].iter().any(|t| *kind == json!(t));
     manifest.get("details").filter(|_| edits_details)
 }
 
-/// All files of a package or layer at one moment, by name.
+/// All files of a package at one moment, by name.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Contents(BTreeMap<String, FileContent>);
@@ -123,9 +123,8 @@ pub struct FileContent {
 }
 
 impl Contents {
-    /// `place` is a package's folder or a layer's file.
-    pub fn read(place: &Path) -> anyhow::Result<Self> {
-        files_of(place)?.into_iter().map(|(name, path)| Ok((name.clone(), FileContent::read(&name, &path)?))).collect::<anyhow::Result<_>>().map(Self)
+    pub fn read(package: &Path) -> anyhow::Result<Self> {
+        files_of(package)?.into_iter().map(|(name, path)| Ok((name.clone(), FileContent::read(&name, &path)?))).collect::<anyhow::Result<_>>().map(Self)
     }
 
     /// Stands for exactly these files.
@@ -162,10 +161,9 @@ impl FileContent {
     }
 }
 
-/// A manifest or layer, which the app writes again in its own layout, so only what it says counts.
+/// A manifest, which the app writes again in its own layout, so only what it says counts.
 fn settings_in(name: &str, text: Option<&str>) -> Option<Value> {
-    let is_settings = name == MANIFEST || name.ends_with(LAYER_EXTENSION);
-    text.filter(|_| is_settings).and_then(|text| serde_json::from_str(text).ok())
+    text.filter(|_| name == MANIFEST).and_then(|text| serde_json::from_str(text).ok())
 }
 
 /// The file's text, or None for one that is large or isn't text.

@@ -6,9 +6,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use glassdeck_package::QualifiedId;
 use serde::{Deserialize, Serialize};
 
-use super::ItemId;
 use crate::check::project::sorted_paths;
 use crate::revision::Contents;
 
@@ -38,7 +38,7 @@ impl Record {
         }))
     }
 
-    pub fn last(&self, id: &ItemId) -> Option<&Contents> {
+    pub fn last(&self, id: &QualifiedId) -> Option<&Contents> {
         self.items.get(id.as_str())
     }
 
@@ -91,10 +91,10 @@ mod tests {
         let room = std::env::temp_dir().join(format!("glassdeck-record-{}", std::process::id()));
         let _ = fs::remove_dir_all(&room);
         let (imports, kept, gone) = (room.join("imports"), room.join("kept"), room.join("gone"));
-        let item = ItemId::parse("music").unwrap();
+        let item = QualifiedId::parse("layer.local.user.music").unwrap();
         for folder in [&kept, &gone] {
             fs::create_dir_all(folder).unwrap();
-            Record::of(&imports, folder).unwrap().with([("music".to_owned(), Contents::default())]).save(&imports).unwrap();
+            Record::of(&imports, folder).unwrap().with([("layer.local.user.music".to_owned(), Contents::default())]).save(&imports).unwrap();
         }
         assert!(Record::of(&imports, &gone).unwrap().last(&item).is_some());
         fs::remove_dir(&gone).unwrap();

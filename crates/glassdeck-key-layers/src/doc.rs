@@ -1,4 +1,4 @@
-//! Key layers as library files and as the keyboard gets them: which action or visual of a key set goes on which key.
+//! Key layers as the keyboard is sent them, and what has to be true of them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -8,110 +8,9 @@ use glassdeck_layout::Variant;
 use glassdeck_layout::key_id::KeyId;
 use serde::{Deserialize, Serialize};
 
+use crate::details::{LayerDetails, PlacedKey, SubLayer};
+use crate::sub_layers::showing;
 use crate::{Layer, LayerId, Library, Options, Placement, SetId, SetKeyId, Slot, Stacks};
-
-pub const LAYER_FORMAT: u32 = 1;
-
-/// Where the app's library keeps its layers, under its root.
-pub const LAYERS_FOLDER: &str = "layers";
-
-/// A layer's file name in [`LAYERS_FOLDER`]: its id, which is lowercase letters, digits and dashes.
-pub fn layer_file_name(id: &str) -> Result<String, DocError> {
-    let fits = !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if fits { Ok(format!("{id}.layer.json")) } else { Err(error(format!("{id:?} isn't a layer id: lowercase letters, digits and dashes"))) }
-}
-
-/// A `.layer.json` in the app's library.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LayerFile {
-    pub format: u32,
-    pub name: String,
-    /// Each key set the layer uses, with its set-wide settings
-    #[serde(default)]
-    pub sets: BTreeMap<String, SetSettings>,
-    /// By the id of the key each goes on, such as `F7`
-    #[serde(default)]
-    pub slots: BTreeMap<String, PlacedKey>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SetSettings {
-    #[serde(default)]
-    pub options: Options,
-}
-
-/// What a layer puts on a key: something a key set declares.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", try_from = "WrittenKey")]
-pub enum PlacedKey {
-    /// A script draws it, and runs when it's pressed
-    Action { set: String, id: String, options: Options },
-    /// Only changes how the key looks
-    Visual { set: String, id: String },
-}
-
-impl PlacedKey {
-    pub fn set(&self) -> &str {
-        match self {
-            Self::Action { set, .. } | Self::Visual { set, .. } => set,
-        }
-    }
-
-    /// Its id in its key set.
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Action { id, .. } | Self::Visual { id, .. } => id,
-        }
-    }
-
-    pub fn key_type(&self) -> KeyType {
-        match self {
-            Self::Action { .. } => KeyType::Action,
-            Self::Visual { .. } => KeyType::Visual,
-        }
-    }
-
-    fn options(&self) -> Options {
-        match self {
-            Self::Action { options, .. } => options.clone(),
-            Self::Visual { .. } => Options::new(),
-        }
-    }
-}
-
-/// A placed key as a file has it, before it's known to make sense.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WrittenKey {
-    set: String,
-    id: Option<String>,
-    /// What `id` and `type` were before; read only to say so
-    key: Option<serde::de::IgnoredAny>,
-    #[serde(rename = "type")]
-    key_type: Option<KeyType>,
-    options: Option<Options>,
-}
-
-const TYPES: &str = "\"type\": \"action\" for one a script draws and runs, or \"visual\" for one that only changes the look";
-
-impl TryFrom<WrittenKey> for PlacedKey {
-    type Error = DocError;
-
-    fn try_from(WrittenKey { set, id, key, key_type, options }: WrittenKey) -> Result<Self, DocError> {
-        if key.is_some() {
-            return Err(error(format!("write \"id\" instead of \"key\", and {TYPES}")));
-        }
-        let id = id.ok_or_else(|| error(format!("what a layer takes from {set} needs its \"id\" there")))?;
-        match (key_type, options) {
-            (Some(KeyType::Action), options) => Ok(Self::Action { set, id, options: options.unwrap_or_default() }),
-            (Some(KeyType::Visual), None) => Ok(Self::Visual { set, id }),
-            (Some(KeyType::Visual), Some(_)) => Err(error(format!("{id} is a visual, which has no options: leave them out"))),
-            (None, _) => Err(error(format!("{id} needs a type: write {TYPES}"))),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,7 +41,8 @@ impl fmt::Display for KeyType {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyLayersDoc {
-    pub layers: BTreeMap<String, LayerFile>,
+    /// By the layer package's qualified id
+    pub layers: BTreeMap<String, SentLayer>,
     pub stacks: Stacks,
     /// What each installed key set the layers use declares, by set then id. Built-in sets aren't listed.
     #[serde(default)]
@@ -150,6 +50,14 @@ pub struct KeyLayersDoc {
     /// The controller package that turns the Controlled layers on and off, by qualified id
     #[serde(default)]
     pub controller: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SentLayer {
+    /// What a controller calls it by
+    pub title: String,
+    pub details: LayerDetails,
 }
 
 pub type DeclaredKeys = BTreeMap<String, DeclaredKey>;
@@ -192,7 +100,7 @@ impl fmt::Display for DocError {
 
 impl std::error::Error for DocError {}
 
-fn error(text: String) -> DocError {
+pub(crate) fn error(text: String) -> DocError {
     DocError(text)
 }
 
@@ -242,41 +150,62 @@ pub struct CheckedDoc {
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedLayer {
-    name: String,
-    slots: Vec<(KeyId, Placement)>,
+    title: String,
+    /// Topmost first
+    sub_layers: Vec<CheckedSubLayer>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct CheckedSubLayer {
+    on_by_default: bool,
+    keys: Vec<(KeyId, Placement)>,
 }
 
 impl KeyLayersDoc {
     pub fn check(&self) -> Result<CheckedDoc, DocError> {
-        let layers = self.layers.iter().map(|(id, file)| Ok((LayerId(id.clone()), self.check_layer(id, file)?))).collect::<Result<BTreeMap<_, _>, DocError>>()?;
+        let layers = self.layers.iter().map(|(id, layer)| Ok((LayerId(id.clone()), self.check_layer(id, layer)?))).collect::<Result<BTreeMap<_, _>, DocError>>()?;
         if let Some(entry) = self.stacks.base.iter().chain(&self.stacks.fn_).find(|e| !layers.contains_key(&e.layer)) {
-            return Err(error(format!("a stack lists the layer {}, which isn't sent with it", entry.layer.0)));
+            return Err(error(format!("a stack lists {}, which isn't sent with it", entry.layer.0)));
         }
         Ok(CheckedDoc { layers, stacks: self.stacks.clone(), controller: self.controller.clone() })
     }
 
-    fn check_layer(&self, id: &str, file: &LayerFile) -> Result<CheckedLayer, DocError> {
-        if file.format != LAYER_FORMAT {
-            return Err(error(format!("the layer {id} has format {}, not the {LAYER_FORMAT} this build reads", file.format)));
+    fn check_layer(&self, id: &str, SentLayer { title, details }: &SentLayer) -> Result<CheckedLayer, DocError> {
+        if let Some(set) = details.sets().keys().find(|set| !self.key_sets.contains_key(*set)) {
+            return Err(error(format!("{id} uses the key set {set}, which isn't installed")));
         }
-        if let Some(set) = file.sets.keys().find(|set| !self.key_sets.contains_key(*set)) {
-            return Err(error(format!("the layer {id} uses the key set {set}, which isn't installed")));
-        }
-        let sets: BTreeMap<SetId, Arc<Options>> = file.sets.iter().map(|(set, settings)| (SetId(set.clone()), Arc::new(settings.options.clone()))).collect();
-        let mut slots = Vec::with_capacity(file.slots.len());
-        for (name, placed) in &file.slots {
-            let key = placeable(name).map_err(|e| error(format!("the layer {id}: {e}")))?;
-            let set = SetId(placed.set().to_owned());
-            let Some(set_options) = sets.get(&set).cloned() else {
-                return Err(error(format!("the layer {id} puts something from {} on {name} but its sets don't list that key set", placed.set())));
-            };
-            let declared = declared_as(placed, &self.key_sets[placed.set()]).map_err(|e| error(format!("the layer {id} on {name}: {e}")))?;
-            let placement = Placement { set, key: SetKeyId(placed.id().to_owned()), prevents_default: declared.prevents_default(), options: Arc::new(placed.options()), set_options };
-            slots.push((key, placement));
-        }
-        Ok(CheckedLayer { name: file.name.clone(), slots })
+        let sets: SetOptions = details.sets().iter().map(|(set, settings)| (set.as_str(), Arc::new(settings.options.clone()))).collect();
+        let sub_layers = details.sub_layers().iter().map(|sub_layer| self.check_sub_layer(id, sub_layer, &sets)).collect::<Result<_, _>>()?;
+        Ok(CheckedLayer { title: title.clone(), sub_layers })
+    }
+
+    fn check_sub_layer(&self, layer: &str, sub_layer: &SubLayer, sets: &SetOptions) -> Result<CheckedSubLayer, DocError> {
+        let placement = |(name, placed): (&String, &PlacedKey)| {
+            let on_key = |e: DocError| error(format!("{layer} has a mistake in {} on {name}: {e}", sub_layer.name));
+            let key = placeable(name).map_err(on_key)?;
+            Ok((key, self.placement(placed, sets).map_err(on_key)?))
+        };
+        let keys = sub_layer.fixed_keys().into_iter().flatten().map(placement).collect::<Result<_, _>>()?;
+        Ok(CheckedSubLayer { on_by_default: sub_layer.on_by_default, keys })
+    }
+
+    fn placement(&self, placed: &PlacedKey, sets: &SetOptions) -> Result<Placement, DocError> {
+        let Some(set_options) = sets.get(placed.set()).cloned() else {
+            return Err(error(format!("it takes a key from {}, but the layer's sets don't list that key set", placed.set())));
+        };
+        let declared = declared_as(placed, &self.key_sets[placed.set()])?;
+        Ok(Placement {
+            set: SetId(placed.set().to_owned()),
+            key: SetKeyId(placed.id().to_owned()),
+            prevents_default: declared.prevents_default(),
+            options: Arc::new(placed.options()),
+            set_options,
+        })
     }
 }
+
+/// Each key set's settings in one layer, by the set's id.
+type SetOptions<'a> = BTreeMap<&'a str, Arc<Options>>;
 
 /// The layers on this keyboard's slots, and the keys they name that it doesn't have.
 #[derive(Clone, Debug, Default)]
@@ -294,29 +223,43 @@ impl CheckedDoc {
 
     /// Every package the doc runs, by qualified id: the key sets its layers use, and its controller.
     pub fn packages(&self) -> BTreeSet<&str> {
-        let sets = self.layers.values().flat_map(|layer| &layer.slots).map(|(_, placement)| placement.set.0.as_str());
+        let sub_layers = self.layers.values().flat_map(|layer| &layer.sub_layers);
+        let sets = sub_layers.flat_map(|sub_layer| &sub_layer.keys).map(|(_, placement)| placement.set.0.as_str());
         sets.chain(self.controller()).collect()
     }
 
     pub fn place(&self, variant: Variant) -> Placed {
-        let mut unplaced = Vec::new();
-        let library = self
-            .layers
-            .iter()
-            .map(|(id, layer)| {
-                let mut slots = BTreeMap::new();
-                for (key, placement) in &layer.slots {
-                    match key.position(variant).and_then(Slot::new) {
-                        Some(slot) => {
-                            slots.insert(slot, placement.clone());
-                        }
-                        None => unplaced.push(format!("{key} in {}", id.0)),
-                    }
+        let mut placed = Placed { stacks: self.stacks.clone(), ..Placed::default() };
+        for (id, layer) in &self.layers {
+            let sub_layers: Vec<_> = layer.sub_layers.iter().map(|sub_layer| (sub_layer.on_by_default, sub_layer.on_slots(variant))).collect();
+            let missing = sub_layers.iter().flat_map(|(_, on_slots)| &on_slots.missing);
+            placed.unplaced.extend(missing.map(|key| format!("{key} in {}", id.0)));
+            let slots = showing(sub_layers.iter().map(|(on, on_slots)| (*on, &on_slots.keys)));
+            let slots = slots.into_iter().map(|(slot, placement)| (*slot, placement.clone())).collect();
+            placed.library.insert(id.clone(), Layer { title: layer.title.clone(), slots });
+        }
+        placed
+    }
+}
+
+/// A sub-layer's keys on one keyboard, and those that keyboard doesn't have.
+struct OnSlots {
+    keys: BTreeMap<Slot, Placement>,
+    missing: Vec<KeyId>,
+}
+
+impl CheckedSubLayer {
+    fn on_slots(&self, variant: Variant) -> OnSlots {
+        let mut on_slots = OnSlots { keys: BTreeMap::new(), missing: Vec::new() };
+        for (key, placement) in &self.keys {
+            match key.position(variant).and_then(Slot::new) {
+                Some(slot) => {
+                    on_slots.keys.insert(slot, placement.clone());
                 }
-                (id.clone(), Layer { name: layer.name.clone(), slots })
-            })
-            .collect();
-        Placed { library, stacks: self.stacks.clone(), unplaced }
+                None => on_slots.missing.push(*key),
+            }
+        }
+        on_slots
     }
 }
 
@@ -340,14 +283,22 @@ mod tests {
 
     const MUSIC: &str = r#"{
         "layers": {
-            "music": { "format": 1, "name": "Music",
+            "layer.local.user.music": { "title": "Music", "details": {
                 "sets": { "key_set.local.user.media": {}, "key_set.local.user.shortcuts": {} },
-                "slots": {
-                    "F7": { "set": "key_set.local.user.media", "id": "prev", "type": "action" },
-                    "F8": { "set": "key_set.local.user.shortcuts", "id": "logo", "type": "visual" },
-                    "Backslash": { "set": "key_set.local.user.shortcuts", "id": "blank", "type": "action", "options": { "label": "Hi" } } } } },
-        "stacks": { "base": [ { "layer": "music", "priority": "high", "controlled": true } ], "fn": [ { "layer": "music" } ] }
+                "sub_layers": [
+                    { "name": "paused", "type": "fixed", "on_by_default": false, "slots": {
+                        "F9": { "set": "key_set.local.user.media", "id": "prev", "type": "action" } } },
+                    { "name": "filled", "type": "dynamic", "on_by_default": true },
+                    { "name": "main", "type": "fixed", "on_by_default": true, "slots": {
+                        "F7": { "set": "key_set.local.user.media", "id": "prev", "type": "action" },
+                        "F8": { "set": "key_set.local.user.shortcuts", "id": "logo", "type": "visual" },
+                        "Backslash": { "set": "key_set.local.user.shortcuts", "id": "blank", "type": "action", "options": { "label": "Hi" } } } } ] } } },
+        "stacks": { "base": [ { "layer": "layer.local.user.music", "priority": "high", "controlled": true } ], "fn": [ { "layer": "layer.local.user.music" } ] }
     }"#;
+
+    fn music_id() -> LayerId {
+        LayerId("layer.local.user.music".into())
+    }
 
     fn slot(key: &str, variant: Variant) -> Slot {
         Slot::new(KeyId::parse(key).unwrap().position(variant).unwrap()).unwrap()
@@ -357,15 +308,15 @@ mod tests {
     fn an_action_goes_on_the_key_its_id_names_on_either_board() {
         for (variant, backslash) in [(Variant::Ansi, 44), (Variant::Iso, 58)] {
             let placed = doc(MUSIC).check().unwrap().place(variant);
-            let music = &placed.library[&LayerId("music".into())];
-            assert_eq!(music.name, "Music");
+            let music = &placed.library[&music_id()];
+            assert_eq!(music.title, "Music");
             assert_eq!(music.slots.len(), 3);
             let prev = &music.slots[&slot("F7", variant)];
             assert_eq!((&prev.key, prev.prevents_default), (&SetKeyId("prev".into()), true));
             let blank = &music.slots[&Slot::new(backslash).unwrap()];
             assert_eq!((&blank.key, &blank.options["label"]), (&SetKeyId("blank".into()), &"Hi".into()));
-            assert_eq!(placed.stacks.base, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::High, controlled: true }]);
-            assert_eq!(placed.stacks.fn_, [StackEntry { layer: LayerId("music".into()), priority: LayerPriority::Normal, controlled: false }]);
+            assert_eq!(placed.stacks.base, [StackEntry { layer: music_id(), priority: LayerPriority::High, controlled: true }]);
+            assert_eq!(placed.stacks.fn_, [StackEntry { layer: music_id(), priority: LayerPriority::Normal, controlled: false }]);
             assert!(placed.unplaced.is_empty());
         }
     }
@@ -373,7 +324,7 @@ mod tests {
     #[test]
     fn a_visual_changes_the_keys_look_and_the_key_still_types() {
         let placed = doc(MUSIC).check().unwrap().place(Variant::Ansi);
-        let music = &placed.library[&LayerId("music".into())];
+        let music = &placed.library[&music_id()];
         let f8 = slot("F8", Variant::Ansi);
         let keymap = glassdeck_layout::keymap::Keymap::default_for(Variant::Ansi);
         let shown = crate::shown(&[music], &keymap, crate::FwLayer::Base, f8, false);
@@ -387,8 +338,8 @@ mod tests {
         let checked = doc(&MUSIC.replace("\"F7\"", "\"Insert\"")).check().unwrap();
         assert!(checked.place(Variant::Ansi).unplaced.is_empty());
         let iso = checked.place(Variant::Iso);
-        assert_eq!(iso.unplaced, ["Insert in music"]);
-        assert_eq!(iso.library[&LayerId("music".into())].slots.len(), 2);
+        assert_eq!(iso.unplaced, ["Insert in layer.local.user.music"]);
+        assert_eq!(iso.library[&music_id()].slots.len(), 2);
     }
 
     #[test]
@@ -398,10 +349,9 @@ mod tests {
             assert_ne!(json, MUSIC);
             doc(&json).check().unwrap_err().0
         };
-        assert!(refused("\"layer\": \"music\", \"priority\"", "\"layer\": \"gone\", \"priority\"").contains("gone"));
+        assert!(refused("\"layer\": \"layer.local.user.music\", \"priority\"", "\"layer\": \"gone\", \"priority\"").contains("gone"));
         assert!(refused("\"id\": \"prev\"", "\"id\": \"rewind\"").contains("no action rewind; it has prev"));
         assert!(refused("\"key_set.local.user.media\": {}, ", "").contains("don't list that key set"));
-        assert!(refused("\"format\": 1", "\"format\": 2").contains("format 2"));
         assert!(refused(MEDIA, "key_set.local.user.spotify").contains("isn't installed"));
     }
 
@@ -447,24 +397,8 @@ mod tests {
     }
 
     #[test]
-    fn a_placed_key_is_written_as_it_is_read() {
-        for json in [r#"{"type":"action","set":"s","id":"a","options":{"n":1}}"#, r#"{"type":"visual","set":"s","id":"v"}"#] {
-            let placed: PlacedKey = serde_json::from_str(json).unwrap();
-            assert_eq!(serde_json::to_string(&placed).unwrap(), json);
-        }
-    }
-
-    #[test]
-    fn layer_ids_make_safe_file_names() {
-        assert_eq!(layer_file_name("music-2").unwrap(), "music-2.layer.json");
-        for bad in ["", "Music", "../x", "a.b", "a b"] {
-            assert!(layer_file_name(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
     fn unknown_fields_are_refused() {
-        let json = MUSIC.replace("\"name\": \"Music\"", "\"name\": \"Music\", \"colour\": 1");
+        let json = MUSIC.replace("\"title\": \"Music\"", "\"title\": \"Music\", \"colour\": 1");
         assert!(serde_json::from_str::<KeyLayersDoc>(&json).is_err());
     }
 }

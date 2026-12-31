@@ -16,13 +16,14 @@ use super::presses::Press;
 use crate::check::Target;
 use crate::effect_preview::LAYOUT;
 use crate::library::Dims;
-use crate::projects::ItemId;
+use crate::projects::find_in_library;
 
 const LONGEST: f64 = 10.0;
 
 /// A package to run, with a manifest that reads.
 pub struct Package {
     pub id: QualifiedId,
+    pub title: String,
     pub folder: PathBuf,
     pub kind: Kind<SourceCanvas>,
 }
@@ -31,8 +32,7 @@ impl Package {
     /// `target` is a library id, or one package's folder.
     pub fn find(target: &str, library: &Path) -> Result<Self> {
         match Target::parse(target)? {
-            Target::Item(ItemId::Layer { id, .. }) => bail!("{id} would be a layer's id, and only a package can run, such as widget.local.user.clock. `keyboard_picture` shows layers"),
-            Target::Item(item) => Self::open(item.find_in_library(library)?),
+            Target::Package(id) => Self::open(find_in_library(&id, library)?),
             Target::Folder(folder) => {
                 ensure!(folder.is_dir(), "there is no folder {}", folder.display());
                 ensure!(folder.join(MANIFEST).is_file(), "{} has no {MANIFEST}, so it isn't one package's folder", folder.display());
@@ -42,9 +42,9 @@ impl Package {
     }
 
     pub fn open(folder: PathBuf) -> Result<Self> {
-        let read = DeckManifest::read(&folder).and_then(|(deck, _)| Ok((QualifiedId::new(deck.kind, &deck.id), deck.manifest()?.kind)));
-        let (id, kind) = read.map_err(|e| unbuildable(&folder.display().to_string(), &e))?;
-        Ok(Self { id, folder, kind })
+        let read = DeckManifest::read(&folder).and_then(|(deck, _)| Ok((QualifiedId::new(deck.kind, &deck.id), deck.manifest()?)));
+        let (id, manifest) = read.map_err(|e| unbuildable(&folder.display().to_string(), &e))?;
+        Ok(Self { id, title: manifest.title, folder, kind: manifest.kind })
     }
 
     /// `asked`, when the package has those options and takes those values.

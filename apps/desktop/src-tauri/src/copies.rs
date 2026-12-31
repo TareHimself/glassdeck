@@ -34,7 +34,9 @@ pub struct LibraryCopies(Arc<Mutex<BTreeMap<String, Hashed>>>);
 impl LibraryCopies {
     pub fn find(&self, root: &Path, ids: Vec<String>) -> Result<BTreeMap<String, LibraryCopy>, LibraryError> {
         let copy = |id: String| {
-            let copy = match library::package_folder(root, &library::parse_id(&id)?) {
+            // What was applied can still have ids from an older version
+            let Ok(package) = library::parse_id(&id) else { return Ok((id, LibraryCopy::Missing)) };
+            let copy = match library::package_folder(root, &package) {
                 Ok(folder) => self.hash(&id, &folder.path).map_or_else(
                     |e| {
                         eprintln!("error: working out the content hash of {id}: {e:#}");
@@ -74,6 +76,18 @@ mod tests {
     const CLOCK: &str = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
 
     #[test]
+    fn an_id_from_an_older_version_is_missing_and_the_others_are_found() {
+        let root = std::env::temp_dir().join(format!("glassdeck-copies-old-{}", std::process::id()));
+        let clock = "widget.local.user.clock";
+        fs::create_dir_all(root.join(clock)).unwrap();
+        fs::write(root.join(clock).join("manifest.json"), CLOCK).unwrap();
+        let found = LibraryCopies::default().find(&root, vec!["music".into(), clock.into()]).unwrap();
+        assert_eq!(found["music"], LibraryCopy::Missing);
+        assert!(matches!(found[clock], LibraryCopy::Found { .. }));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn it_says_what_the_library_has_and_hashes_again_when_a_file_changes() {
         let root = std::env::temp_dir().join(format!("glassdeck-copies-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -109,7 +123,7 @@ mod tests {
         fs::write(folder.join("manifest.json"), CLOCK).unwrap();
         assert_eq!(find(clock), now(), "it works again");
         assert_eq!(find(gone), LibraryCopy::Missing);
-        assert!(matches!(copies.find(&root, vec!["../elsewhere".into()]), Err(LibraryError::InvalidId { .. })));
+        assert_eq!(find("../elsewhere"), LibraryCopy::Missing, "it looks nowhere else");
         fs::remove_dir_all(&root).unwrap();
     }
 }

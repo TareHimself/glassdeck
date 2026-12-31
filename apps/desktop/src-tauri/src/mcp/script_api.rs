@@ -11,8 +11,7 @@ use glassdeck_slang::pack::API_FILES;
 use glassdeck_slang::types::ScriptTypes;
 
 use super::packages::found_files;
-use crate::key_layers::{Layer, Placed, create_layer, in_own_folder};
-use crate::projects::ItemId;
+use crate::key_layers::{Layer, Placed, SubLayer, SubLayerKeys, in_own_folder, open_layer, save_layer};
 use crate::projects::starter::write_starter;
 
 const TITLE: &str = "Example";
@@ -22,25 +21,31 @@ pub fn api_types(kind: ApiKind, scratch: &Path) -> Result<ApiTypes> {
         let package = write_example(kind, project, scratch).context("making the example")?;
         let (scripts, types) = match scripts_of(kind) {
             [] => (Vec::new(), Vec::new()),
-            scripts => type_files(&package.place_in(project), scripts)?,
+            scripts => type_files(&project.join(package.as_str()), scripts)?,
         };
         Ok(ApiTypes { about: about(kind), scripts, types: types.into_iter().chain(shader_api(kind)).collect(), example: example_files(project)? })
     })
 }
 
 /// Writes a project folder's packages, and gives the id of the one the example is about.
-fn write_example(kind: ApiKind, project: &Path, scratch: &Path) -> Result<ItemId> {
-    if kind != ApiKind::Layer {
-        return write_starter(project, kind, TITLE, None, scratch);
+fn write_example(kind: ApiKind, project: &Path, scratch: &Path) -> Result<QualifiedId> {
+    let example = write_starter(project, kind, TITLE, None, scratch)?;
+    if kind == ApiKind::Layer {
+        let set = write_starter(project, ApiKind::KeySet, TITLE, None, scratch)?;
+        let opened = open_layer(project, &example).map_err(|e| anyhow!("reading the layer: {e:?}"))?;
+        save_layer(project, &example, Some(&opened.revision), &example_layer(set.as_str(), "main")).map_err(|e| anyhow!("writing the layer: {e:?}"))?;
     }
-    let set = write_starter(project, ApiKind::KeySet, TITLE, None, scratch)?;
-    create_layer(project, example_layer(set.as_str(), "main")).map_err(|e| anyhow!("writing the layer: {e:?}"))?;
-    Ok(set)
+    Ok(example)
 }
 
+/// Two sub-layers, as a layer has more than one to show that the higher one covers the other.
 fn example_layer(set: &str, action: &str) -> Layer {
-    let placed = Placed::Action { set: set.to_owned(), id: action.to_owned(), options: serde_json::Map::new() };
-    Layer { name: TITLE.to_owned(), sets: [(set.to_owned(), serde_json::Map::new())].into(), slots: [("F7".to_owned(), placed)].into() }
+    let on = |key: &str| {
+        let placed = Placed::Action { set: set.to_owned(), id: action.to_owned(), options: serde_json::Map::new() };
+        SubLayerKeys::Fixed { slots: [(key.to_owned(), placed)].into() }
+    };
+    let sub_layer = |name: &str, on_by_default: bool, key: &str| SubLayer { name: name.to_owned(), on_by_default, keys: on(key) };
+    Layer { sets: [(set.to_owned(), serde_json::Map::new())].into(), sub_layers: vec![sub_layer("extra", false, "F8"), sub_layer("main", true, "F7")], ..Layer::starting(TITLE) }
 }
 
 /// Blank scripts mean the same as none, so they are left out.
@@ -105,10 +110,11 @@ fn about(kind: ApiKind) -> String {
              the network and system. bridge.luau types the messages between the two."
         }
         ApiKind::Layer => {
-            "A layer puts keys from key sets on keyboard keys. It is one file, layers/<id>.layer.json, whose id has only lowercase letters, digits and dashes. \
-             `sets` lists every key set the layer uses, with that set's options. `slots` says what goes on which key, by the key's id. Each has a `set`, an `id` from that set, \
-             and a `type`. An `action` is one that config.luau declares: a script draws it and runs when it's pressed, and it can have `options`. A `visual` is one of the \
-             `designed` ones in the set's manifest.json: it only changes how the key looks, the key still types as usual, and it has no `options`."
+            "A layer puts keys from key sets on the keyboard's keys. manifest.json says it all, under `details`: `sets` lists every key set the layer uses, with that set's options, and \
+             `sub_layers` lists its sub-layers, topmost first. While two that are on have the same key, the higher one shows, and a key that none of them has shows the layer below. \
+             A sub-layer's `name` has only lowercase letters, digits and _. Those that are `on_by_default` show. The `slots` of a `fixed` one say what goes on which key, by the key's id: \
+             each has a `set`, an `id` from that set, and a `type`. An `action` is one that config.luau of the set declares: a script draws it and runs when it's pressed, and it can have \
+             `options`. A `visual` is one of the `designed` ones in the set's manifest.json: it only changes how the key looks, the key still types as usual, and it has no `options`."
         }
     };
     if kind == ApiKind::Layer { format!("{about} The key ids: {}.", placeable_ids().join(", ")) } else { about.to_owned() }

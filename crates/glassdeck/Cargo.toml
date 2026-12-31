@@ -8,7 +8,6 @@ license.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 glassdeck-api.workspace = true
-glassdeck-key-layers.workspace = true
 glassdeck-capture.workspace = true
 glassdeck-convert.workspace = true
 glassdeck-luau.workspace = true

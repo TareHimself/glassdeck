@@ -23,8 +23,8 @@ pub(super) fn full_room(name: &str) -> Room {
         "effect": hue_clock(),
         "widgets": [clock(0, &json!({})), clock(700, &json!({ "seconds": true }))],
         "stacks": {
-            "base": [{ "layer": "typing" }, { "layer": "music", "priority": "low" }, { "layer": "star-citizen", "priority": "high", "controlled": true }],
-            "fn": [{ "layer": "music" }]
+            "base": [{ "layer": "layer.local.user.typing" }, { "layer": "layer.local.user.music", "priority": "low" }, { "layer": "layer.local.user.star-citizen", "priority": "high", "controlled": true }],
+            "fn": [{ "layer": "layer.local.user.music" }]
         }
     }));
     room
@@ -63,8 +63,8 @@ fn an_ai_reads_the_applied_setup_without_a_picture() {
             "background": aurora_on("keyboard"),
             "effect": hue_clock(),
             "widgets": [clock(0, &json!({})), clock(700, &json!({ "seconds": true }))],
-            "layers": [{ "id": "star-citizen", "controlled": true }, { "id": "typing", "controlled": false }, { "id": "music", "controlled": false }],
-            "fn_layers": [{ "id": "music", "controlled": false }],
+            "layers": [{ "id": "layer.local.user.star-citizen", "controlled": true }, { "id": "layer.local.user.typing", "controlled": false }, { "id": "layer.local.user.music", "controlled": false }],
+            "fn_layers": [{ "id": "layer.local.user.music", "controlled": false }],
             "notes": []
         }));
     });
@@ -133,10 +133,9 @@ fn an_ai_is_told_what_the_keyboard_does_not_show() {
         });
         notes
     };
-    for id in ["background.local.user.aurora", "effect.local.user.hue-clock", "widget.local.user.clock", "music", "typing"] {
+    for id in ["background.local.user.aurora", "effect.local.user.hue-clock", "widget.local.user.clock", "layer.local.user.music", "layer.local.user.typing"] {
         let mut setup = whole.clone();
         setup.copies.packages.retain(|copy| copy.package != id);
-        setup.copies.layers.retain(|copy| copy.layer.0 != id);
         for notes in all_notes(&setup) {
             let says = format!("the keyboard doesn't show {id}, because glassdeckd can't use the copy that was applied any more. The user has to apply one that works first");
             assert_eq!(notes, json!([says]));
@@ -146,10 +145,10 @@ fn an_ai_is_told_what_the_keyboard_does_not_show() {
     for notes in all_notes(&nothing) {
         assert_eq!(notes, json!(["the keyboard doesn't show this setup, because glassdeckd can't use what was applied any more: its clock is damaged. The user has to apply one that works first"]));
     }
-    fs::write(room.library().join("layers/music.layer.json"), "{").unwrap();
+    fs::write(room.library().join("layer.local.user.music/manifest.json"), "{").unwrap();
     with_ai(&room, async |ai| {
         let note = keyboard(ai).await["notes"][1].as_str().unwrap().to_owned();
-        assert!(note.starts_with("music can't be read in the library any more") && !note.contains("still"), "{note}");
+        assert!(note.starts_with("layer.local.user.music can't be read in the library any more") && !note.contains("still"), "{note}");
     });
 }
 
@@ -180,10 +179,10 @@ fn an_ai_reads_both_stacks_topmost_first_and_what_a_layer_puts_on_each_key() {
     with_ai(&room, async |ai| {
         let applied = keyboard(ai).await;
         let ids = |stack: &str| applied[stack].as_array().unwrap().iter().map(|layer| layer["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        assert_eq!((ids("layers"), ids("fn_layers")), (vec!["star-citizen".to_owned(), "typing".into(), "music".into()], vec!["music".to_owned()]));
+        assert_eq!((ids("layers"), ids("fn_layers")), (vec!["layer.local.user.star-citizen".to_owned(), "layer.local.user.typing".into(), "layer.local.user.music".into()], vec!["layer.local.user.music".to_owned()]));
         let read = ai.call("read", json!({ "id": ids("layers")[0] })).await.unwrap();
         let layer: Value = serde_json::from_str(read["files"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(layer["slots"], json!({ "F8": { "set": MEDIA, "id": "play", "type": "action" } }));
+        assert_eq!(layer["details"]["sub_layers"][0]["slots"], json!({ "F8": { "set": MEDIA, "id": "play", "type": "action" } }));
     });
 }
 
@@ -191,19 +190,19 @@ fn an_ai_reads_both_stacks_topmost_first_and_what_a_layer_puts_on_each_key() {
 fn an_ai_is_told_what_changed_or_was_deleted_since_it_was_applied() {
     let room = full_room("keyboard-changed");
     add_layer(&room.library(), "typing", &play_on("F10", "Typing"));
-    fs::remove_file(room.library().join("layers/music.layer.json")).unwrap();
+    fs::remove_dir_all(room.library().join("layer.local.user.music")).unwrap();
     fs::remove_dir_all(room.library().join(MEDIA)).unwrap();
     fs::write(room.library().join("widget.local.user.clock/keyboard.luau"), "script.on_draw(function() end)\n").unwrap();
     fs::write(room.library().join("effect.local.user.hue-clock/manifest.json"), "{").unwrap();
     with_ai(&room, async |ai| {
         let applied = keyboard(ai).await;
-        assert_eq!(applied["layers"][2]["id"], "music", "it's still on the keyboard");
+        assert_eq!(applied["layers"][2]["id"], "layer.local.user.music", "it's still on the keyboard");
         let notes: Vec<&str> = applied["notes"].as_array().unwrap().iter().map(|note| note.as_str().unwrap()).collect();
         let starts = [
             "effect.local.user.hue-clock can't be read in the library any more: ",
             "key_set.local.user.media isn't in the library any more, so `read` can't give it",
-            "music isn't in the library any more, so `read` can't give it",
-            "typing changed since it was applied, so the keyboard still shows it as it was",
+            "layer.local.user.music isn't in the library any more, so `read` can't give it",
+            "layer.local.user.typing changed since it was applied, so the keyboard still shows it as it was",
             "widget.local.user.clock changed since it was applied",
         ];
         assert!(notes.len() == starts.len() && notes.iter().zip(starts).all(|(note, start)| note.starts_with(start)), "{notes:#?}");

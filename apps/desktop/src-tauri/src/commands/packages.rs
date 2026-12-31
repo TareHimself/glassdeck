@@ -24,7 +24,7 @@ use super::{in_library, pick, reveal_in_explorer};
 
 pub(crate) fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     match package.id.package_type() {
-        PackageType::Widget | PackageType::KeySet | PackageType::Controller => library::export_widget(&package.path, out),
+        PackageType::Widget | PackageType::KeySet | PackageType::Controller | PackageType::Layer => library::export_widget(&package.path, out),
         PackageType::Effect => effects::export_effect(&package.path, out),
         PackageType::Background => backgrounds::export_background(package, out, native),
     }

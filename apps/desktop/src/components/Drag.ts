@@ -1,4 +1,4 @@
-import { closestCenter, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors, type Active, type Announcements, type CollisionDetection, type DragMoveEvent, type Modifier } from "@dnd-kit/core";
+import { closestCenter, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors, type Active, type Announcements, type CollisionDetection, type DragMoveEvent, type Modifier, type Over } from "@dnd-kit/core";
 
 /** A press moves this far before it becomes a drag, so a click on a drag handle stays a click. */
 const DRAG_START_PX = 4;
@@ -31,10 +31,16 @@ export const centerOnPointer: Modifier = ({ activatorEvent, activeNodeRect, over
 };
 
 /** Where the dragged thing is now: the pointer for a mouse drag, the moved handle's middle for a keyboard one. */
-export function dragPoint(event: Pick<DragMoveEvent, "activatorEvent" | "delta" | "active">): { x: number; y: number } | null {
+function dragPoint(event: Pick<DragMoveEvent, "activatorEvent" | "delta" | "active">): { x: number; y: number } | null {
   const start = event.activatorEvent;
   if (start instanceof PointerEvent || start instanceof MouseEvent) return { x: start.clientX + event.delta.x, y: start.clientY + event.delta.y };
   return middleOf(event.active);
+}
+
+/** Whether the dragged thing is in the lower half of what it's over, so it lands after it. */
+export function belowMiddle(event: DragMoveEvent, over: Over): boolean {
+  const point = dragPoint(event);
+  return !!point && point.y > over.rect.top + over.rect.height / 2;
 }
 
 function middleOf(active: Active): { x: number; y: number } | null {

@@ -291,37 +291,6 @@
   font-size: var(--text-xs);
 }
 
-.toast {
-  position: absolute;
-  left: 50%;
-  bottom: 14px;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: var(--space-lg);
-  padding: var(--space-md) var(--space-md) var(--space-md) var(--space-lg);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line-strong);
-  background: var(--selected);
-  box-shadow: var(--shadow-toast);
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  z-index: 3;
-}
-
-.undo {
-  min-height: 32px;
-  padding: 0 var(--space-md);
-  border-radius: var(--radius-sm);
-  border: 0;
-  background: transparent;
-  color: var(--accent-soft);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-}
-
 .problem {
   margin: 0 var(--space-lg) var(--space-md);
   color: var(--danger);

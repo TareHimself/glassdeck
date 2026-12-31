@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { applyState, layerNeedsApplying, needsApplying, withPackage } from "../src/applying";
+import { applyState, needsApplying, withPackage } from "../src/applying";
 import type { ConversionState, Theme } from "../src/bindings";
 
 test("Apply to keyboard waits for a conversion and setup, then stays off only while the keyboard has this exact background", () => {
@@ -45,16 +45,6 @@ test("a package needs applying when the library's copy isn't the one that was ap
   expect(needsApplying({ state: "unusable" }, applied, true)).toBe(true);
   expect(needsApplying({ state: "missing" }, undefined, true)).toBe(false);
   expect(needsApplying(undefined, undefined, true)).toBe(false);
-});
-
-test("a layer needs applying when it changed, or when the keyboard was started without it", () => {
-  const own = { id: "music", content_hash: "a", layer: { name: "Music", sets: {}, slots: {} } };
-  const applied = { layer: "music", content_hash: "a" };
-  expect(layerNeedsApplying(own, applied)).toBe(false);
-  expect(layerNeedsApplying({ ...own, content_hash: "b" }, applied)).toBe(true);
-  expect(layerNeedsApplying(own, undefined)).toBe(true);
-  expect(layerNeedsApplying(undefined, undefined)).toBe(true);
-  expect(layerNeedsApplying(undefined, applied)).toBe(false);
 });
 
 const toOverview = (page: Page) => page.getByRole("link", { name: "Overview" }).click();

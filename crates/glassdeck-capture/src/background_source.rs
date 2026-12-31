@@ -15,6 +15,7 @@ pub fn open(background: Deck, looping: bool) -> Result<Source> {
         Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),
         Kind::KeySet(_) => bail!("{} is a key set, not a background", background.id()),
         Kind::Controller(_) => bail!("{} is a controller, not a background", background.id()),
+        Kind::Layer(_) => bail!("{} is a layer, not a background", background.id()),
         Kind::Background(Content::Video { file, .. }) => {
             let entry = background.entry(&file).with_context(|| format!("the background has no {file}"))?;
             Ok(Source::Encoded(Box::new(FileSource::open(Media::BackgroundEntry { background, entry }, looping)?)))

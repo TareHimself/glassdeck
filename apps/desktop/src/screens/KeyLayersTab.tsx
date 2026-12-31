@@ -1,4 +1,4 @@
-import { DndContext, useDraggable, useDroppable, type DragMoveEvent, type Over } from "@dnd-kit/core";
+import { DndContext, useDraggable, useDroppable, type DragMoveEvent } from "@dnd-kit/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { commands, type ControllerSummary, type LayerItem, type LayerPriority, type StackEntry, type Theme } from "../bindings";
@@ -10,7 +10,8 @@ import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import styles from "../components/LayerStackList.module.css";
 import { Button, ButtonLink, Card, PlainButton, Segments } from "../ui";
 import { AddButton } from "../components/AddButton";
-import { announcements, dragPoint, underPointer, useDragSensors } from "../components/Drag";
+import { GripIcon } from "../icons";
+import { announcements, belowMiddle, underPointer, useDragSensors } from "../components/Drag";
 
 /** Route state for the keys tab: which stack it shows. */
 export function viewOf(state: unknown): View {
@@ -35,11 +36,6 @@ function targetOf(event: DragMoveEvent, stack: StackEntry[]): DropTarget | null 
   return { over: entry.layer, priority: priorityOf(entry), after: belowMiddle(event, event.over) };
 }
 
-function belowMiddle(event: DragMoveEvent, over: Over): boolean {
-  const point = dragPoint(event);
-  return !!point && point.y > over.rect.top + over.rect.height / 2;
-}
-
 function StackRow({ layer, name, selected, moving, drop, children }: { layer: string; name: string; selected: boolean; moving: boolean; drop: "before" | "after" | undefined; children: ReactNode }) {
   const { setNodeRef } = useDroppable({ id: `layer:${layer}`, data: { kind: "layer", layer, name } satisfies DropData });
   return (
@@ -62,14 +58,7 @@ function StackGrip({ layer, name }: { layer: string; name: string }) {
   const { setNodeRef, listeners, attributes } = useDraggable({ id: layer, data: { name } });
   return (
     <PlainButton className={styles.grip} ref={setNodeRef} {...attributes} {...listeners} aria-label={`Drag ${name} to reorder or change priority`}>
-      <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true" fill="currentColor">
-        <circle cx="3.5" cy="3" r="1.4" />
-        <circle cx="8.5" cy="3" r="1.4" />
-        <circle cx="3.5" cy="8" r="1.4" />
-        <circle cx="8.5" cy="8" r="1.4" />
-        <circle cx="3.5" cy="13" r="1.4" />
-        <circle cx="8.5" cy="13" r="1.4" />
-      </svg>
+      <GripIcon />
     </PlainButton>
   );
 }
@@ -148,7 +137,7 @@ function LayerStack({ view, stack, layers, unreadable, selected, hasController, 
               )}
               {mates.map((entry) => {
                 const item = layerById(entry.layer);
-                const layerName = item?.layer.name ?? entry.layer;
+                const layerName = item?.layer.title ?? entry.layer;
                 const isSelected = entry.layer === selected;
                 const dropEdge = drag && drag.over === entry.layer && drag.id !== entry.layer ? (drag.after ? "after" : "before") : undefined;
                 return (
@@ -158,7 +147,7 @@ function LayerStack({ view, stack, layers, unreadable, selected, hasController, 
                       <PlainButton className={styles.pick} aria-pressed={isSelected} onClick={() => onSelect(isSelected ? null : entry.layer)}>
                         <div className={styles.rowName}>{layerName}</div>
                         <div className={styles.rowSub}>
-                          {item ? keysLabel(Object.keys(item.layer.slots).length) : unreadable.includes(entry.layer) ? "Can't be opened" : "Missing layer"}
+                          {item ? keysLabel(Object.keys(item.shown).length) : unreadable.includes(entry.layer) ? "Can't be opened" : "Missing layer"}
                           {entry.controlled && !hasController && " · Off until the controller turns it on"}
                         </div>
                       </PlainButton>

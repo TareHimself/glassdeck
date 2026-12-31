@@ -1,4 +1,4 @@
-import { BUILT_IN_BACKGROUND, type BackgroundSummary, type EffectSummary, type KeySetSummary, type LayerItem, type Placed, type SetKey, type Value, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
+import { BUILT_IN_BACKGROUND, type BackgroundSummary, type EffectSummary, type KeySetSummary, type Layer, type LayerItem, type Placed, type SetKey, type Value, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
 
 export const WIDGETS: WidgetSummary[] = [
   { id: "widget.local.user.clock", title: "Clock", version: "1.0.0", sizing: { kind: "range", size: { w: 320, h: 160 }, min: { w: 160, h: 80 }, max: { w: 640, h: 248 } }, has_options: true, runs_on_host: false, preview: null, older_api: null },
@@ -47,7 +47,7 @@ export const THEME: Theme = {
   stream: null,
   widgets: [{ package: "widget.local.user.clock", x: 8, y: 21, w: 320, h: 160, options: {} }],
   effect: { package: "effect.local.user.sparkle", options: {} },
-  stacks: { base: [{ layer: "music", priority: "high", controlled: false }, { layer: "desk", priority: "normal", controlled: false }], fn: [{ layer: "fn-tools", priority: "normal", controlled: false }] },
+  stacks: { base: [{ layer: "layer.local.user.music", priority: "high", controlled: false }, { layer: "layer.local.user.desk", priority: "normal", controlled: false }], fn: [{ layer: "layer.local.user.fn-tools", priority: "normal", controlled: false }] },
 };
 
 export const STATUS: Status = {
@@ -56,7 +56,7 @@ export const STATUS: Status = {
   stream: { state: "idle" },
   theme_problem: null,
   blocked: [],
-  applied: { packages: [], layers: [] },
+  applied: { packages: [] },
 };
 
 export const STREAMS: StreamEntry[] = [
@@ -219,14 +219,20 @@ const SHORTCUTS = "key_set.local.user.shortcuts";
 
 const placed = (set: string, id: string, options: Record<string, Value> = {}): Placed => ({ type: "action", set, id, options });
 
-/** A layer as its file has it; the backend works out its hash. */
-export type StoredLayer = Omit<LayerItem, "content_hash">;
+/** A layer as its package has it; the backend works out the rest. */
+export type StoredLayer = Pick<LayerItem, "id" | "layer">;
+
+/** A layer with one sub-layer, which is on by default. */
+export const plainLayer = (name: string, title: string, sets: Layer["sets"] = {}, slots: Record<string, Placed> = {}): StoredLayer => ({
+  id: `layer.local.user.${name}`,
+  layer: { title, version: "1.0.0", sets, sub_layers: [{ name: "main", on_by_default: true, keys: { type: "fixed", slots } }] },
+});
 
 export const LAYERS: StoredLayer[] = [
-  { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { F5: placed(MEDIA, "prev"), F6: placed(MEDIA, "play"), F7: placed(SHORTCUTS, "lock"), F11: placed(MEDIA, "vol_down"), F12: placed(MEDIA, "vol_up") } } },
-  { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { F7: placed("key_set.local.user.spotify", "prev"), F8: placed("key_set.local.user.spotify", "play"), F9: placed("key_set.local.user.spotify", "next") } } },
-  { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": { accent: "#6aa8ffff" } }, slots: { F1: placed("key_set.local.user.obs", "record"), F2: placed("key_set.local.user.obs", "scene", { number: 1 }), F3: placed("key_set.local.user.obs", "scene", { number: 2, picture: false }), F4: { type: "visual", set: "key_set.local.user.obs", id: "replay" } } } },
-  { id: "fn-tools", layer: { name: "Fn tools", sets: { [SHORTCUTS]: {} }, slots: { F1: placed(SHORTCUTS, "dim"), F2: placed(SHORTCUTS, "bright"), Delete: placed(SHORTCUTS, "sleep") } } },
+  plainLayer("desk", "Desk", { [SHORTCUTS]: {}, [MEDIA]: {} }, { F5: placed(MEDIA, "prev"), F6: placed(MEDIA, "play"), F7: placed(SHORTCUTS, "lock"), F11: placed(MEDIA, "vol_down"), F12: placed(MEDIA, "vol_up") }),
+  plainLayer("music", "Music", { "key_set.local.user.spotify": {} }, { F7: placed("key_set.local.user.spotify", "prev"), F8: placed("key_set.local.user.spotify", "play"), F9: placed("key_set.local.user.spotify", "next") }),
+  plainLayer("streaming", "Streaming", { "key_set.local.user.obs": { accent: "#6aa8ffff" } }, { F1: placed("key_set.local.user.obs", "record"), F2: placed("key_set.local.user.obs", "scene", { number: 1 }), F3: placed("key_set.local.user.obs", "scene", { number: 2, picture: false }), F4: { type: "visual", set: "key_set.local.user.obs", id: "replay" } }),
+  plainLayer("fn-tools", "Fn tools", { [SHORTCUTS]: {} }, { F1: placed(SHORTCUTS, "dim"), F2: placed(SHORTCUTS, "bright"), Delete: placed(SHORTCUTS, "sleep") }),
 ];
 
 export const KEY_SET_FILES: SourceFile[] = [

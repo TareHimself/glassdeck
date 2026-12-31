@@ -1,21 +1,21 @@
-//! Puts a project folder's packages and layers in the library, all or none.
+//! Puts a project folder's packages in the library, all or none.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_api::{AppliedTheme, KeyboardLink, ScriptLog, Theme};
-use glassdeck_key_layers::doc::LAYERS_FOLDER;
 use glassdeck_mcp::{Imported, LibraryItem, Problem, Severity, WhyKept};
+use glassdeck_package::QualifiedId;
 use glassdeck_paths::DataFolder;
 
 use super::differences::{LINES_PER_ANSWER, differences, line_count};
 use super::plan::{DELETED, Decision, decide};
 use super::record::Record;
 use super::swap::{self, Move};
-use super::{GIT, ItemId, ProjectFolder, alone, copy_files};
+use super::{GIT, ProjectFolder, alone, copy_files, package_id};
 use crate::apply_request::{ApplyQuestion, OpenQuestion};
-use crate::check::project::{FoundLayer, FoundPackage, Project, name_of};
+use crate::check::project::{FoundPackage, Project, name_of};
 use crate::check::{Folders, check_project};
 use crate::library::editing;
 use crate::revision::Contents;
@@ -23,8 +23,8 @@ use crate::revision::Contents;
 /// What the tools need of the running app.
 pub trait RunningApp: Send + Sync {
     /// Fails while the app itself still writes the item's files, as while it converts a video.
-    fn check_idle(&self, id: &ItemId) -> Result<()>;
-    fn library_changed(&self, ids: &[ItemId]);
+    fn check_idle(&self, id: &QualifiedId) -> Result<()>;
+    fn library_changed(&self, ids: &[QualifiedId]);
     fn applied(&self) -> Result<AppliedSetup>;
     /// What the applied scripts printed, and why they stopped
     fn script_log(&self) -> Result<ScriptLog>;
@@ -42,7 +42,7 @@ pub trait RunningApp: Send + Sync {
 #[derive(Clone)]
 pub struct AppliedSetup {
     pub theme: Theme,
-    /// Which copy of each package and layer that was. One that isn't here isn't on the keyboard.
+    /// Which copy of each package that was. One that isn't here isn't on the keyboard.
     pub copies: AppliedTheme,
     /// Why the keyboard shows none of it, if glassdeckd can't use it any more
     pub problem: Option<String>,
@@ -118,16 +118,12 @@ fn check_unchanged(id: &str, old: &Path, compared: Option<&str>) -> Result<()> {
 /// Copies the project aside under the same folder names, so what is checked is what goes in.
 fn stage(folder: &Path, staging: &Path) -> Result<Project> {
     let found = Project::folder(folder)?;
-    let copied = |id: &str, from: &Path, into: &Path| -> Result<PathBuf> {
-        let to = into.join(name_of(from));
-        copy_files(from, &to).with_context(|| format!("copying {id}"))?;
-        Ok(to)
+    let copied = |package: &FoundPackage| -> Result<FoundPackage> {
+        let to = staging.join(name_of(&package.path));
+        copy_files(&package.path, &to).with_context(|| format!("copying {}", package.id))?;
+        Ok(FoundPackage::at(&to))
     };
-    let layers = staging.join(LAYERS_FOLDER);
-    Ok(Project {
-        packages: found.packages.iter().map(|package| Ok(FoundPackage::at(&copied(&package.id, &package.path, staging)?))).collect::<Result<_>>()?,
-        layers: found.layers.iter().map(|layer| Ok(FoundLayer::at(copied(&layer.id, &layer.path, &layers)?))).collect::<Result<_>>()?,
-    })
+    Ok(Project { packages: found.packages.iter().map(copied).collect::<Result<_>>()?, old_layers: found.old_layers })
 }
 
 /// Its problems name the project's files, not the copies.
@@ -141,14 +137,12 @@ fn check_staged(staged: &Project, staging: &Path, folder: &Path, folders: &Folde
 }
 
 struct StagedItem {
-    id: ItemId,
+    id: QualifiedId,
     path: PathBuf,
 }
 
 fn staged_items(staged: &Project) -> Result<Vec<StagedItem>> {
-    let packages = staged.packages.iter().map(|package| (&package.id, &package.path));
-    let layers = staged.layers.iter().map(|layer| (&layer.id, &layer.path));
-    packages.chain(layers).map(|(id, path)| Ok(StagedItem { id: ItemId::parse(id)?, path: path.clone() })).collect()
+    staged.packages.iter().map(|package| Ok(StagedItem { id: package_id(&package.id)?, path: package.path.clone() })).collect()
 }
 
 fn check_named(replace: &BTreeMap<String, String>, items: &[StagedItem]) -> Result<()> {
@@ -160,7 +154,7 @@ fn check_named(replace: &BTreeMap<String, String>, items: &[StagedItem]) -> Resu
 
 /// An item with what the project and the library have of it, and what to do about that.
 struct Compared {
-    id: ItemId,
+    id: QualifiedId,
     path: PathBuf,
     project: Contents,
     library: Option<Contents>,
@@ -170,7 +164,7 @@ struct Compared {
 impl Compared {
     fn new(StagedItem { id, path }: StagedItem, library: &Path, record: &Record, replace: &BTreeMap<String, String>) -> Result<Self> {
         let project = Contents::read(&path)?;
-        let place = id.place_in(library);
+        let place = library.join(id.as_str());
         let library = if place.exists() { Some(Contents::read(&place)?) } else { None };
         let decision = decide(&project, library.as_ref(), record.last(&id), replace.get(id.as_str()).map(String::as_str));
         Ok(Self { id, path, project, library, decision })
@@ -199,7 +193,7 @@ fn moves(compared: &[Compared], library: &Path, importing: &Path, app: &dyn Runn
     let mut moves = Vec::new();
     for item in compared.iter().filter(|item| item.decision != Decision::Same) {
         app.check_idle(&item.id)?;
-        let place = item.id.place_in(library);
+        let place = library.join(item.id.as_str());
         ensure!(!place.join(GIT).exists(), "{} in the user's library has its own Git repository, which an import would replace, so nothing was imported. Ask the user to move it out of the library first", item.id);
         let old = swap::old_folder(importing).join(name_of(&place));
         moves.push(Move { id: item.id.as_str().to_owned(), new: item.path.clone(), place, old });
@@ -207,10 +201,10 @@ fn moves(compared: &[Compared], library: &Path, importing: &Path, app: &dyn Runn
     Ok(moves)
 }
 
-fn ids_of(compared: &[Compared], wanted: impl Fn(Decision) -> bool) -> Vec<ItemId> {
+fn ids_of(compared: &[Compared], wanted: impl Fn(Decision) -> bool) -> Vec<QualifiedId> {
     compared.iter().filter(|item| wanted(item.decision)).map(|item| item.id.clone()).collect()
 }
 
-fn names(ids: &[ItemId]) -> Vec<String> {
+fn names(ids: &[QualifiedId]) -> Vec<String> {
     ids.iter().map(|id| id.as_str().to_owned()).collect()
 }

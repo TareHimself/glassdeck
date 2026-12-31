@@ -22,7 +22,7 @@ import { overviewClass } from "../components/OverviewParts";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { previewedOf, useEffectPreview } from "../effects";
 import { refreshStreams, useGlassdeckd } from "../glassdeckd";
-import { itemsOf, keyOf, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
+import { itemsOf, keyOf, shownKeys, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
 import { Latest, useLatest } from "../latest";
 import { useImportCount } from "../imports";
 import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer, type Listed } from "../library";
@@ -187,12 +187,12 @@ export function useOverviewPicture(draft: Theme | null) {
 function useKeyLooks(draft: Theme, layout: PanelLayout | null, view: View, selected: string | null = null): { looks: CapLook[]; fnKeys: number[] } {
   const layers = itemsOf(useLayers());
   const sets = itemsOf(useKeySets());
-  const placedFace = usePlacedFaces(sets, layers.map((l) => l.layer), view === "fn");
+  const placedFace = usePlacedFaces(sets, layers.map(shownKeys), view === "fn");
   const placedKeys = usePlacedKeys();
   if (!layout) return { looks: [], fnKeys: [] };
 
   const fnKeys = layout.slots.flatMap((slot, i) => (slot === null ? [i] : []));
-  const slots = Object.fromEntries(layers.map((l) => [l.id, Object.keys(l.layer.slots)]));
+  const slots = Object.fromEntries(layers.map((l) => [l.id, Object.keys(l.shown)]));
   const shown = placedKeys?.(stackOf(draft, view), slots) ?? [];
   const chosen = (selected && placedKeys?.([{ layer: selected }], slots)) || [];
   const dimmed = layers.some((l) => l.id === selected);
@@ -200,7 +200,7 @@ function useKeyLooks(draft: Theme, layout: PanelLayout | null, view: View, selec
     const isFn = fnKeys.includes(i);
     const at = chosen[i] ?? shown[i];
     const from = at ? layers.findIndex((l) => l.id === at.layer) : -1;
-    const key = at && layers[from]?.layer.slots[at.slot];
+    const key = at && layers[from]?.shown[at.slot];
     return {
       cap: key ? { kind: "placed", face: placedFace(from, at.slot), title: keyOf(sets, key.set, key.id)?.key.title ?? key.id } : { kind: "plain", dim: dimmed && !isFn },
       background: isFn && view === "fn" ? "var(--fn-cap)" : undefined,

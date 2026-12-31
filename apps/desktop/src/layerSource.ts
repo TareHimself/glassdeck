@@ -3,12 +3,13 @@ import { useLibraryChangeCount } from "./applying";
 import { commands, type Layer, type LayerItem, type LibraryError } from "./bindings";
 import { reloadLayers, type LayerDraft, type OpenedLayer } from "./keyLayers";
 import { useSavingOver } from "./savingOver";
+import { newSubLayer } from "./subLayers";
 
 type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; error: LibraryError };
 
-const EMPTY_LAYER: Layer = { name: "New layer", sets: {}, slots: {} };
+const EMPTY_LAYER: Layer = { title: "New layer", version: "1.0.0", sets: {}, sub_layers: [newSubLayer("main", "fixed")] };
 
-const openedFrom = (item: LayerItem): OpenedLayer => ({ name: item.layer.name, text: JSON.stringify(item.layer), revision: item.content_hash });
+const openedFrom = (item: LayerItem): OpenedLayer => ({ title: item.layer.title, text: JSON.stringify(item.layer), revision: item.revision });
 
 async function findLayer(id: string): Promise<LayerItem | LibraryError> {
   const result = await commands.listLayers();
@@ -66,7 +67,7 @@ export function useLayerSource(id: string | undefined, draft: LayerDraft | null,
     const found = await findLayer(id);
     if ("kind" in found) return console.error("looking for a newer layer:", found);
     const now = latest.current;
-    if (!now.dirty && !saving.current && now.revision === before.revision && found.content_hash !== now.revision) show(found);
+    if (!now.dirty && !saving.current && now.revision === before.revision && found.revision !== now.revision) show(found);
   });
   useEffect(() => {
     if (changes > 0) void showNewer();
@@ -74,33 +75,43 @@ export function useLayerSource(id: string | undefined, draft: LayerDraft | null,
 
   const saveNew = async () => {
     const result = await commands.createLayer(layer);
-    if (result.status === "error") return setProblem(result.error);
+    if (result.status === "error") {
+      setProblem(result.error);
+      return null;
+    }
     await reloadLayers();
-    created(result.data);
+    created(result.data.id);
+    return result.data.id;
   };
 
   const saveChanges = async (id: string, revision: string) => {
     const outcome = await saveOver(revision, (over) => commands.saveLayer(id, over, layer));
     switch (outcome.state) {
       case "saved":
-        setOpened({ name: layer.name, text: JSON.stringify(layer), revision: outcome.data });
+        setOpened({ title: layer.title, text: JSON.stringify(layer), revision: outcome.data });
         setProblem(null);
-        return reloadLayers();
+        await reloadLayers();
+        return id;
       case "failed":
-        return setProblem(outcome.error);
+        setProblem(outcome.error);
+        return null;
       case "use disk": {
         const found = await findLayer(id);
-        return "kind" in found ? setProblem(found) : show(found);
+        if ("kind" in found) setProblem(found);
+        else show(found);
+        return null;
       }
       case "canceled":
+        return null;
     }
   };
 
-  const save = async () => {
-    if (saving.current) return;
+  /** Saves the layer. Its id once it's on disk as it is here, else null. */
+  const save = async (): Promise<string | null> => {
+    if (saving.current) return null;
     saving.current = true;
     try {
-      await (id && opened ? saveChanges(id, opened.revision) : saveNew());
+      return await (id && opened ? saveChanges(id, opened.revision) : saveNew());
     } finally {
       saving.current = false;
     }
@@ -111,5 +122,12 @@ export function useLayerSource(id: string | undefined, draft: LayerDraft | null,
     setProblem(null);
   };
 
-  return { loaded, layer, change, opened, dirty, problem, save, asked };
+  const pack = async () => {
+    const saved = id && !dirty ? id : await save();
+    if (!saved) return;
+    const result = await commands.exportPackage(saved);
+    if (result.status === "error") setProblem(result.error);
+  };
+
+  return { loaded, layer, change, opened, dirty, problem, save, pack, asked };
 }

@@ -2,6 +2,7 @@
 
 use trash::os_limited;
 
+use super::pictures::apply;
 use super::*;
 use crate::projects::{self, recover};
 
@@ -21,7 +22,7 @@ fn stocked(name: &str, native: PathBuf) -> Room {
 }
 
 fn music(name: &str) -> Value {
-    json!({ "format": 1, "name": name, "sets": { MEDIA: {} }, "slots": { "F7": { "set": MEDIA, "id": "play", "type": "action" } } })
+    layer(name, &json!({ MEDIA: {} }), &json!({ "F7": { "set": MEDIA, "id": "play", "type": "action" } }))
 }
 
 pub(super) fn write(file: &Path, bytes: impl AsRef<[u8]>) {
@@ -67,7 +68,7 @@ pub(super) fn with_ai(room: &Room, go: impl AsyncFnOnce(&mut Ai)) {
 }
 
 async fn copy_all(ai: &mut Ai, room: &Room) {
-    ai.call("copy", json!({ "folder": room.project(), "ids": [CLOCK, MEDIA, "music"] })).await.unwrap();
+    ai.call("copy", json!({ "folder": room.project(), "ids": [CLOCK, MEDIA, "layer.local.user.music"] })).await.unwrap();
 }
 
 async fn import(ai: &mut Ai, room: &Room) -> Value {
@@ -130,18 +131,18 @@ fn making_writes_nothing_over_an_item_or_in_glassdecks_data() {
 }
 
 #[test]
-fn an_ai_copies_packages_and_layers_with_every_file_the_same() {
+fn an_ai_copies_packages_with_every_file_the_same() {
     let room = stocked("copy", PathBuf::new());
     write(&room.library().join(CLOCK).join(".git/config"), "the user's own");
     with_ai(&room, async |ai| {
         let project = room.project().join("new");
-        let copied = ai.call("copy", json!({ "folder": project, "ids": [CLOCK, "music", CLOCK] })).await.unwrap();
+        let copied = ai.call("copy", json!({ "folder": project, "ids": [CLOCK, "layer.local.user.music", CLOCK] })).await.unwrap();
         let mut library = bytes_of(&room.library());
         library.retain(|path, _| !path.starts_with(MEDIA) && !path.starts_with(Path::new(CLOCK).join(".git")));
         assert!(bytes_of(&project) == library, "{copied:#}");
         let files = copied["files"].as_array().unwrap();
         assert_eq!(files.len(), library.len());
-        assert!(files.contains(&json!(format!("{CLOCK}/{PICTURE}"))) && files.contains(&json!("layers/music.layer.json")), "{copied:#}");
+        assert!(files.contains(&json!(format!("{CLOCK}/{PICTURE}"))) && files.contains(&json!("layer.local.user.music/manifest.json")), "{copied:#}");
     });
 }
 
@@ -155,7 +156,7 @@ fn copying_writes_nothing_if_one_item_cant_be_copied() {
         for (folder, ids, why) in [
             (room.project(), json!([MEDIA, CLOCK]), "already"),
             (room.project(), json!([MEDIA, "widget.local.user.nope"]), "the library has no widget.local.user.nope"),
-            (room.project(), json!([MEDIA, "nope"]), "the library has no layer nope"),
+            (room.project(), json!([MEDIA, "layer.local.user.nope"]), "the library has no layer.local.user.nope"),
             (room.project(), json!([]), "nothing to copy"),
             (data, json!([MEDIA]), "Glassdeck's own data"),
         ] {
@@ -177,13 +178,13 @@ fn an_ai_imports_several_items_at_once_and_is_told_what_happened_to_each() {
         add_layer(&room.project(), "desk", &music("Desk"));
         add_line(&room.project(), "-- by the AI");
         let answer = import(ai, &room).await;
-        assert_same(&answer, &json!({ "result": "imported", "added": ["widget.local.user.tides", "desk"], "replaced": [CLOCK], "same": [MEDIA, "music"] }));
+        assert_same(&answer, &json!({ "result": "imported", "added": ["layer.local.user.desk", "widget.local.user.tides"], "replaced": [CLOCK], "same": [MEDIA, "layer.local.user.music"] }));
         let mut project = bytes_of(&room.project());
         for (path, bytes) in std::mem::take(&mut project) {
             project.insert(path.strip_prefix("tides").map_or(path.clone(), |rest| Path::new("widget.local.user.tides").join(rest)), bytes);
         }
         assert!(bytes_of(&room.library()) == project, "the library has the project's files");
-        assert_eq!(*room.app.changed.0.lock().unwrap(), ["widget.local.user.tides", CLOCK, "desk"]);
+        assert_eq!(*room.app.changed.0.lock().unwrap(), ["layer.local.user.desk", "widget.local.user.tides", CLOCK]);
         let again = import(ai, &room).await;
         assert_eq!(again["same"].as_array().unwrap().len(), 5, "{again:#}");
 
@@ -202,7 +203,7 @@ fn one_mistake_stops_the_whole_import_with_the_list_that_check_gives() {
         add_line(&room.project(), "local wrong: number = \"text\"");
         fs::remove_file(room.project().join(MEDIA).join("keyboard.luau")).unwrap();
         let mut typo = music("Typo");
-        typo["slots"]["F7"]["id"] = json!("plya");
+        typo["details"]["sub_layers"][0]["slots"]["F7"]["id"] = json!("plya");
         add_layer(&room.project(), "typo", &typo);
         copy(&room.project().join(CLOCK), &room.project().join("same-id"));
         let before = files_of(&room.library());
@@ -243,7 +244,7 @@ fn an_import_stops_with_the_lines_that_the_user_changed() {
         let script = room.library().join(CLOCK).join("keyboard.luau");
         let text = fs::read_to_string(&script).unwrap().replace("\r\n", "\n");
         fs::write(&script, text.replace('\n', "\r\n")).unwrap();
-        assert_eq!(import(ai, &room).await["added"], json!(["desk"]), "another manifest layout or line ending isn't a change");
+        assert_eq!(import(ai, &room).await["added"], json!(["layer.local.user.desk"]), "another manifest layout or line ending isn't a change");
     });
 }
 
@@ -259,7 +260,7 @@ fn an_import_stops_for_an_item_that_the_user_deleted() {
         let answer = import(ai, &room).await;
         assert_eq!(answer["items"], json!([{ "id": CLOCK, "why": "user_deleted", "revision": "deleted" }]), "{answer:#}");
         assert!(before == files_of(&room.library()));
-        assert_eq!(import_over(ai, &room, &json!("deleted")).await["added"], json!([CLOCK, "desk"]));
+        assert_eq!(import_over(ai, &room, &json!("deleted")).await["added"], json!(["layer.local.user.desk", CLOCK]));
     });
 }
 
@@ -341,7 +342,7 @@ fn a_file_in_use_stops_the_whole_import() {
             std::thread::sleep(Duration::from_millis(300));
             drop(open);
         });
-        assert_eq!(import(ai, &room).await["replaced"], json!([CLOCK, "music"]), "it waits for a file that is let go");
+        assert_eq!(import(ai, &room).await["replaced"], json!(["layer.local.user.music", CLOCK]), "it waits for a file that is let go");
         closing.join().unwrap();
     });
 }
@@ -357,7 +358,7 @@ fn what_an_import_replaces_is_in_the_recycle_bin() {
         import(ai, &room).await;
         let mut names: Vec<_> = binned(&room).iter().map(|item| item.name.to_string_lossy().into_owned()).collect();
         names.sort();
-        assert_eq!(names, ["music.layer.json", CLOCK]);
+        assert_eq!(names, ["layer.local.user.music", CLOCK]);
         assert!(!room.library().with_file_name("importing").exists());
     });
 }
@@ -455,12 +456,12 @@ type Change<'a> = Box<dyn Fn() + Send + Sync + 'a>;
 struct ChangedInBetween<F>(F);
 
 impl<F: Fn() + Send + Sync> RunningApp for ChangedInBetween<F> {
-    fn check_idle(&self, _: &ItemId) -> anyhow::Result<()> {
+    fn check_idle(&self, _: &QualifiedId) -> anyhow::Result<()> {
         (self.0)();
         Ok(())
     }
 
-    fn library_changed(&self, _: &[ItemId]) {}
+    fn library_changed(&self, _: &[QualifiedId]) {}
 
     fn applied(&self) -> anyhow::Result<AppliedSetup> {
         unreachable!("an import doesn't ask what the keyboard shows")
@@ -560,7 +561,7 @@ fn a_folder_that_starts_with_a_dot_is_never_a_package() {
         copy_all(ai, &room).await;
         copy(&room.project().join(CLOCK), &room.project().join(".old"));
         assert_eq!(ai.check(text(&room.project())).await["problems"], json!([]));
-        assert_eq!(import(ai, &room).await["same"], json!([MEDIA, CLOCK, "music"]));
+        assert_eq!(import(ai, &room).await["same"], json!([MEDIA, "layer.local.user.music", CLOCK]));
     });
 }
 
@@ -609,5 +610,62 @@ fn a_package_named_by_its_own_folder_is_imported_whatever_the_folder_is_called()
         assert_eq!(ai.call("import", import.clone()).await.unwrap()["added"], json!(["widget.local.user.tides"]));
         write(&folder.join("keyboard.luau"), "local wrong: number = \"text\"");
         assert_eq!(ai.call("import", import).await.unwrap()["result"], "mistakes");
+    });
+}
+
+/// Two sub-layers, of which the lower one is on by default.
+fn games() -> Value {
+    let media = |id: &str| json!({ "set": MEDIA, "id": id, "type": "action" });
+    let sub_layers = json!([
+        { "name": "combat", "type": "fixed", "on_by_default": false, "slots": { "F7": media("next") } },
+        { "name": "flight", "type": "fixed", "on_by_default": true, "slots": { "F7": media("play"), "F8": media("mute") } }
+    ]);
+    layer_with("Games", &json!({ MEDIA: { "options": {} } }), &sub_layers)
+}
+
+#[test]
+fn an_ai_works_on_a_layer_with_the_same_tools_as_any_package() {
+    const GAMES: &str = "layer.local.user.games";
+    let Some(native) = native_for_tests() else { return };
+    let room = stocked("layer-tools", native);
+    add_layer(&room.library(), "games", &games());
+    apply(&room, json!({ "format": 1, "background": { "package": glassdeck_proto::BUILT_IN_BACKGROUND }, "stacks": { "base": [{ "layer": "layer.local.user.music" }] } }));
+    *room.app.link.lock().unwrap() = Some(KeyboardLink::Connected);
+    with_ai(&room, async |ai| {
+        let listed = ai.call("list", json!({})).await.unwrap();
+        assert!(listed["items"].as_array().unwrap().contains(&json!({ "id": GAMES, "type": "layer", "title": "Games", "version": "1.0.0" })), "{listed:#}");
+        let read = ai.call("read", json!({ "id": GAMES })).await.unwrap();
+        let manifest: Value = serde_json::from_str(read["files"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(manifest["details"], games()["details"]);
+
+        ai.call("make", json!({ "folder": room.project(), "kind": "layer", "title": "Desk" })).await.unwrap();
+        ai.call("copy", json!({ "folder": room.project(), "ids": [GAMES] })).await.unwrap();
+        let mut changed = games();
+        changed["details"]["sub_layers"][0]["on_by_default"] = json!(true);
+        add_layer(&room.project(), "games", &changed);
+        assert_eq!(ai.check(text(&room.project())).await["problems"], json!([]));
+        assert_same(&import(ai, &room).await, &json!({ "result": "imported", "added": ["layer.local.user.desk"], "replaced": [GAMES], "same": [] }));
+
+        let _ = tokio::time::timeout(Duration::from_secs(5), ai.call("ask_to_apply", json!({ "layers": [{ "id": GAMES, "controlled": false }] }))).await;
+        let shown = room.app.shown.lock().unwrap().clone();
+        assert_eq!(serde_json::to_value(&shown[0].change).unwrap()["sections"][0]["rows"][0]["name"], "Games", "{shown:#?}");
+    });
+}
+
+#[test]
+fn a_layer_file_of_the_old_format_is_refused_with_what_to_do() {
+    let Some(native) = native_for_tests() else { return };
+    let room = stocked("old-layer", native);
+    write(&room.project().join("layers/desk.layer.json"), json!({ "name": "Desk", "sets": {}, "slots": {} }).to_string());
+    with_ai(&room, async |ai| {
+        let before = files_of(&room.library());
+        let checked = ai.check(text(&room.project())).await;
+        let problem = &checked["problems"][0];
+        for part in ["a layer is a package now", "`make` with kind \"layer\"", "manifest.json"] {
+            assert!(problem["message"].as_str().unwrap().contains(part), "{checked:#}");
+        }
+        let imported = import(ai, &room).await;
+        assert_eq!((&imported["result"], &imported["problems"]), (&json!("mistakes"), &checked["problems"]));
+        assert!(before == files_of(&room.library()));
     });
 }

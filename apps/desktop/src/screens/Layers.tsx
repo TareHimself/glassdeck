@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { usePanelLayout } from "../panelLayout";
 import { Navigate, useLocation, useNavigate } from "react-router";
-import { commands, type KeySetSummary, type LayerItem, type LibraryError, type PanelLayout } from "../bindings";
+import { commands, type KeySetSummary, type LayerItem, type PanelLayout } from "../bindings";
 import { setDraft, useSeededDraft } from "../draft";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import { viewOf, withStack } from "./KeyLayersTab";
@@ -9,8 +8,10 @@ import { stackOf } from "./OverviewPicture";
 import { MiniKeyboard } from "../components/KeyPreview";
 import { Button, ButtonLink, CardGrid, IconButton, Inline, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { Problem } from "../components/Problem";
-import { itemsOf, keyOf, keysLabel, reloadLayers, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
-import { describeLibraryError, describeUnreadable } from "../library";
+import { itemsOf, keyOf, keysLabel, reloadLayers, shownKeys, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
+import { LibraryProblems } from "../components/LibraryGrid";
+import { describeLibraryError } from "../library";
+import { usePackageActions } from "../packageActions";
 import { useHeaderSearch } from "../components/HeaderSearch";
 
 function TrashIcon() {
@@ -27,33 +28,33 @@ function TrashIcon() {
 type CardUse = { kind: "edit"; onDelete: () => void } | { kind: "add"; added: boolean; onAdd: () => void };
 
 function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: PanelLayout | null; sets: KeySetSummary[]; use: CardUse }) {
-  const { id, layer } = item;
-  const placedFace = usePlacedFaces(sets, [layer]);
+  const { id, layer, shown } = item;
+  const placedFace = usePlacedFaces(sets, [shownKeys(item)]);
   return (
-    <Surface as="article" className="p-md" aria-label={layer.name}>
+    <Surface as="article" className="p-md" aria-label={layer.title}>
       <Stack gap="md">
       {layout && (
         <MiniKeyboard
           layout={layout}
-          label={`${layer.name} on the keyboard`}
+          label={`${layer.title} on the keyboard`}
           placed={(i) => {
             const slot = layout.slots[i];
-            const placed = slot ? layer.slots[slot] : undefined;
+            const placed = slot ? shown[slot] : undefined;
             return slot && placed ? { face: placedFace(0, slot), title: keyOf(sets, placed.set, placed.id)?.key.title ?? placed.id } : null;
           }}
         />
       )}
-      <Title level={2}>{layer.name}</Title>
+      <Title level={2}>{layer.title}</Title>
       <Inline gap="sm" wrap>
         <Text size="xs" tone="muted" truncate className="flex-1">
-          {keysLabel(Object.keys(layer.slots).length)}
+          {keysLabel(Object.keys(shown).length)}
         </Text>
         {use.kind === "edit" && (
           <>
-            <ButtonLink size="sm" to={`/layers/${id}`} aria-label={`Edit ${layer.name}`}>
+            <ButtonLink size="sm" to={`/layers/${id}`} aria-label={`Edit ${layer.title}`}>
               Edit
             </ButtonLink>
-            <IconButton aria-label={`Delete ${layer.name}`} title="Delete layer" onClick={use.onDelete}>
+            <IconButton aria-label={`Delete ${layer.title}`} title="Delete layer" onClick={use.onDelete}>
               <TrashIcon />
             </IconButton>
           </>
@@ -64,7 +65,7 @@ function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: Panel
           </Text>
         )}
         {use.kind === "add" && !use.added && (
-          <Button size="sm" variant="primary" aria-label={`Add ${layer.name}`} onClick={use.onAdd}>
+          <Button size="sm" variant="primary" aria-label={`Add ${layer.title}`} onClick={use.onAdd}>
             Add
           </Button>
         )}
@@ -74,20 +75,20 @@ function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: Panel
   );
 }
 
-const useLayerSearch = (layers: LayerItem[]) => useHeaderSearch(layers, (item) => item.layer.name, "layers");
+const useLayerSearch = (layers: LayerItem[]) => useHeaderSearch(layers, (item) => item.layer.title, "layers");
 
 /** The library's key layers: each to edit or delete, and new ones made here. */
 export function Layers() {
   const listed = useLayers();
   const sets = itemsOf(useKeySets());
   const layout = usePanelLayout();
-  const [problem, setProblem] = useState<LibraryError | null>(null);
+  const navigate = useNavigate();
+  const { problem, run, actions } = usePackageActions(reloadLayers);
   const { shown, box, none } = useLayerSearch(itemsOf(listed));
 
-  const remove = async (id: string) => {
-    const result = await commands.deleteLayer(id);
-    setProblem(result.status === "error" ? result.error : null);
-    await reloadLayers();
+  const importDeck = async () => {
+    const imported = await run(commands.importLayer());
+    if (imported) void navigate(`/layers/${imported.id}`);
   };
 
   return (
@@ -97,19 +98,17 @@ export function Layers() {
           Layers
         </Title>
         {box}
+        <Button onClick={() => void importDeck()}>Import .deck</Button>
         <ButtonLink variant="primary" to="/layers/new">
           New layer
         </ButtonLink>
       </Inline>
 
-      {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-      {listed.state === "ready" &&
-        listed.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
+      <LibraryProblems library={listed} problem={problem} />
 
       <CardGrid>
         {shown.map((item) => (
-          <LayerCard key={item.id} item={item} layout={layout} sets={sets} use={{ kind: "edit", onDelete: () => void remove(item.id) }} />
+          <LayerCard key={item.id} item={item} layout={layout} sets={sets} use={{ kind: "edit", onDelete: () => actions.remove(item.id) }} />
         ))}
       </CardGrid>
       {none}

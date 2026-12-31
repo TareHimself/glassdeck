@@ -6,6 +6,7 @@
 use std::fmt;
 
 use anyhow::{Context, Result, bail, ensure};
+use glassdeck_key_layers::details::LayerDetails;
 use glassdeck_proto::Codec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -55,6 +56,7 @@ fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result
         (PackageType::Effect, _) => 1,
         (PackageType::KeySet, _) => 1,
         (PackageType::Controller, _) => 1,
+        (PackageType::Layer, _) => 1,
         (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
         (PackageType::Background, Some("video")) => 1,
         (PackageType::Background, Some("image")) => 2,
@@ -97,6 +99,8 @@ pub enum Kind<C> {
     KeySet(KeySetDetails),
     /// Turns a theme's Controlled key layers on and off
     Controller(ControllerDetails),
+    /// Puts keys of key sets on the keyboard, in sub-layers
+    Layer(LayerDetails),
 }
 
 /// A key set's designed keys. Its scripted keys are what its script declares.
@@ -130,6 +134,7 @@ impl<C> Kind<C> {
             Kind::Effect(_) => PackageType::Effect,
             Kind::KeySet(_) => PackageType::KeySet,
             Kind::Controller(_) => PackageType::Controller,
+            Kind::Layer(_) => PackageType::Layer,
         }
     }
 }
@@ -142,6 +147,7 @@ pub enum PackageType {
     Effect,
     KeySet,
     Controller,
+    Layer,
 }
 
 impl PackageType {
@@ -152,11 +158,14 @@ impl PackageType {
             PackageType::Effect => "effect",
             PackageType::KeySet => "key_set",
             PackageType::Controller => "controller",
+            PackageType::Layer => "layer",
         }
     }
 
+    const ALL: [Self; 6] = [Self::Background, Self::Widget, Self::Effect, Self::KeySet, Self::Controller, Self::Layer];
+
     fn parse(text: &str) -> Option<Self> {
-        [PackageType::Background, PackageType::Widget, PackageType::Effect, PackageType::KeySet, PackageType::Controller].into_iter().find(|t| t.as_str() == text)
+        Self::ALL.into_iter().find(|t| t.as_str() == text)
     }
 }
 
@@ -244,7 +253,10 @@ impl QualifiedId {
 
     pub fn parse(text: &str) -> Result<Self> {
         let (package_type, id) = text.split_once('.').unwrap_or((text, ""));
-        let package_type = PackageType::parse(package_type).with_context(|| format!("{text:?} does not start with widget. or background."))?;
+        let package_type = PackageType::parse(package_type).with_context(|| {
+            let types = PackageType::ALL.map(PackageType::as_str).join(", ");
+            format!("{text:?} does not start with what it is and a dot. That is one of {types}")
+        })?;
         Ok(Self::new(package_type, &PackageId::parse(id)?))
     }
 
@@ -465,14 +477,14 @@ impl<C> Manifest<C> {
     pub fn widget(&self) -> Option<&WidgetSize> {
         match &self.kind {
             Kind::Widget(size) => Some(size),
-            Kind::Background(_) | Kind::Effect(_) | Kind::KeySet(_) | Kind::Controller(_) => None,
+            Kind::Background(_) | Kind::Effect(_) | Kind::KeySet(_) | Kind::Controller(_) | Kind::Layer(_) => None,
         }
     }
 
     pub fn effect(&self) -> Option<&EffectDetails> {
         match &self.kind {
             Kind::Effect(details) => Some(details),
-            Kind::Background(_) | Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) => None,
+            Kind::Background(_) | Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) | Kind::Layer(_) => None,
         }
     }
 }

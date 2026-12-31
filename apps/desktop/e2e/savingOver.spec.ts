@@ -58,22 +58,22 @@ test("each package editor asks before it saves over files that changed since it 
 });
 
 test("the layer editor asks when its layer changed or was deleted since it opened it", async ({ page }) => {
-  const layers = () => page.evaluate(() => window.glassdeckMock?.layers().filter((l) => l.id === "music"));
+  const layers = () => page.evaluate(() => window.glassdeckMock?.layers().filter((l) => l.id === "layer.local.user.music"));
   const rename = async (name: string) => {
     await page.getByRole("textbox", { name: "Layer name" }).fill(name);
     await button(page, "Save").click();
   };
-  await page.goto("/layers/music");
+  await page.goto("/layers/layer.local.user.music");
   await expect(button(page, "Saved")).toBeVisible();
-  await page.evaluate(() => window.glassdeckMock?.changeLayer("music", { name: "Theirs", sets: {}, slots: {} }));
+  await page.evaluate(() => window.glassdeckMock?.replaceLayer("layer.local.user.music", "Theirs"));
   await rename("Mine");
   await expect(changedDialog(page, "Music")).toBeVisible();
-  expect((await layers())?.[0]?.layer.name).toBe("Theirs");
+  expect((await layers())?.[0]?.layer.title).toBe("Theirs");
   await button(page, "Save mine").click();
   await expect(button(page, "Saved")).toBeVisible();
-  expect((await layers())?.[0]?.layer.name).toBe("Mine");
+  expect((await layers())?.[0]?.layer.title).toBe("Mine");
 
-  await page.evaluate(() => window.glassdeckMock?.changeLayer("music", null));
+  await page.evaluate(() => window.glassdeckMock?.changeLayer("layer.local.user.music", null));
   await rename("Still mine");
   const deleted = page.getByRole("dialog", { name: "Mine was deleted" });
   await expect(deleted).toBeVisible();
@@ -81,14 +81,14 @@ test("the layer editor asks when its layer changed or was deleted since it opene
   expect(await layers()).toEqual([]);
   await button(page, "Save mine").click();
   await expect(button(page, "Saved")).toBeVisible();
-  expect((await layers())?.[0]?.layer.name).toBe("Still mine");
+  expect((await layers())?.[0]?.layer.title).toBe("Still mine");
 });
 
 test("a layer that changed while its key set was picked still asks", async ({ page }) => {
-  await page.goto("/layers/music");
+  await page.goto("/layers/layer.local.user.music");
   await button(page, "Add key set").click();
   await expect(page.getByRole("heading", { name: "Add a key set" })).toBeVisible();
-  await page.evaluate(() => window.glassdeckMock?.changeLayer("music", { name: "Theirs", sets: {}, slots: {} }));
+  await page.evaluate(() => window.glassdeckMock?.replaceLayer("layer.local.user.music", "Theirs"));
   await page.getByRole("article", { name: "OBS" }).getByRole("button", { name: /^Add/ }).click();
   await button(page, "Save").click();
   await expect(changedDialog(page, "Music")).toBeVisible();
@@ -162,12 +162,12 @@ test("an editor without unsaved edits shows newer files without asking", async (
 });
 
 test("a layer whose file is broken says so instead of that it's gone", async ({ page }) => {
-  await page.goto("/layers/music");
+  await page.goto("/layers/layer.local.user.music");
   await expect(button(page, "Saved")).toBeVisible();
-  await page.evaluate(() => window.glassdeckMock?.breakLayer("music"));
+  await page.evaluate(() => window.glassdeckMock?.breakLayer("layer.local.user.music"));
   await page.getByRole("textbox", { name: "Layer name" }).fill("Mine");
   await button(page, "Save").click();
   await button(page, "Use the version on disk").click();
-  await expect(page.getByText('music can\'t be opened. It has a mistake: on line 5: write "id" instead of "key"')).toBeVisible();
+  await expect(page.getByText('layer.local.user.music can\'t be opened. It has a mistake: on line 5: write "id" instead of "key"')).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Layer name" })).toHaveValue("Mine");
 });

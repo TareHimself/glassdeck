@@ -7,19 +7,18 @@ use anyhow::Result;
 use glassdeck_api::{AppliedTheme, RunsOn, Theme, ThemeBackground, ThemeEffect, ThemeStacks, ThemeWidget};
 use glassdeck_key_layers::{StackEntry, on_top_first};
 use glassdeck_mcp::{AppliedKeyboard, ChosenBackground, ChosenPackage, ChosenWidget, StackedLayer};
-use glassdeck_package::{content_hash, json_hash};
+use glassdeck_package::content_hash;
 
-use crate::check::project::FoundLayer;
 use crate::picture::{changed_since_applied, left_out, not_shown};
-use crate::projects::{AppliedSetup, ItemId, RunningApp};
+use crate::projects::{AppliedSetup, RunningApp, find_in_library, package_id};
 
 pub fn applied_keyboard(library: &Path, app: &dyn RunningApp) -> Result<AppliedKeyboard> {
     let applied = app.applied()?;
-    let items = applied_items(&applied);
+    let packages = applied_packages(&applied);
     let not_shown = not_shown(&applied);
     let mut keyboard = listed(applied.theme);
     keyboard.notes.extend(not_shown);
-    keyboard.notes.extend(items.iter().filter_map(|(id, hash)| library_note(id, hash.as_deref(), library)));
+    keyboard.notes.extend(packages.iter().filter_map(|(id, hash)| library_note(id, hash.as_deref(), library)));
     Ok(keyboard)
 }
 
@@ -46,26 +45,20 @@ fn topmost_first(stack: &[StackEntry]) -> Vec<StackedLayer> {
     on_top_first(stack, &every_layer).into_iter().map(|entry| StackedLayer { id: entry.layer.0.clone(), controlled: entry.controlled }).collect()
 }
 
-/// Every package and layer of the setup, with the hash of the copy that is on the keyboard, if one is. That
+/// Every package of the setup, with the hash of the copy that is on the keyboard, if one is. That
 /// includes the key sets, which only the layers name.
-fn applied_items(applied: &AppliedSetup) -> BTreeMap<String, Option<String>> {
-    let AppliedTheme { packages, layers } = applied.copies.clone();
-    let copies = packages.into_iter().map(|copy| (copy.package, copy.content_hash)).chain(layers.into_iter().map(|copy| (copy.layer.0, copy.content_hash)));
-    left_out(applied).into_iter().map(|id| (id, None)).chain(copies.map(|(id, hash)| (id, Some(hash)))).collect()
+fn applied_packages(applied: &AppliedSetup) -> BTreeMap<String, Option<String>> {
+    let AppliedTheme { packages } = applied.copies.clone();
+    left_out(applied).into_iter().map(|id| (id, None)).chain(packages.into_iter().map(|copy| (copy.package, Some(copy.content_hash)))).collect()
 }
 
-/// How the library's copy of an item differs from the one that was applied, if it does.
+/// How the library's copy of a package differs from the one that was applied, if it does.
 fn library_note(id: &str, applied: Option<&str>, library: &Path) -> Option<String> {
-    let found = ItemId::parse(id).and_then(|item| Ok((item.find_in_library(library)?, item)));
-    let Ok((path, item)) = found else {
+    let Ok(folder) = package_id(id).and_then(|id| find_in_library(&id, library)) else {
         let still = if applied.is_some() { ". The keyboard still has it" } else { "" };
         return Some(format!("{id} isn't in the library any more, so `read` can't give it{still}"));
     };
-    let now = match item {
-        ItemId::Package(_) => content_hash(&path),
-        ItemId::Layer { .. } => FoundLayer::at(path).read().and_then(|layer| json_hash(&layer)),
-    };
-    match now {
+    match content_hash(&folder) {
         Ok(now) => applied.filter(|applied| *applied != now).map(|_| changed_since_applied(id)),
         Err(e) => {
             let still = if applied.is_some() { ". The keyboard still shows it as it was applied" } else { "" };

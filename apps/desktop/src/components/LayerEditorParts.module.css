@@ -192,6 +192,11 @@
   cursor: grab;
 }
 
+.chip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .chipText {
   flex: 1;
   min-width: 0;

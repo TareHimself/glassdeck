@@ -26,8 +26,8 @@ test("an open editor with no unsaved edits and the library pages show imported f
   await page.goto("/layers");
   await expect(page.getByText("Music", { exact: true }).first()).toBeVisible();
   await page.evaluate(() => {
-    window.glassdeckMock?.changeLayer("imported", { name: "Imported layer", sets: {}, slots: {} });
-    window.glassdeckMock?.sendImported(["imported"]);
+    window.glassdeckMock?.replaceLayer("layer.local.user.imported", "Imported layer");
+    window.glassdeckMock?.sendImported(["layer.local.user.imported"]);
   });
   await expect(page.getByText("Imported layer", { exact: true }).first()).toBeVisible();
 });

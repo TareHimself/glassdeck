@@ -7,13 +7,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use glassdeck_mcp::TestMessage;
 use glassdeck_messages::{Messages, check_size, encode, from_json};
-use glassdeck_package::json_hash;
+use glassdeck_package::content_hash;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
-use crate::check::project::FoundLayer;
 use crate::picture::{changed_since_applied, left_out, not_shown};
-use crate::picture::request::run_for;
-use crate::projects::{ItemId, RunningApp};
+use crate::picture::request::{Package, run_for};
+use crate::projects::{RunningApp, find_in_library, package_id};
 
 /// What the Controlled layers are called.
 pub struct Names {
@@ -34,16 +33,16 @@ pub fn names(given: Option<&[String]>, library: &Path, app: &dyn RunningApp) -> 
         return Ok(Names { names: BTreeSet::new(), notes: vec![note.to_owned()] });
     }
     let mut notes = if left_out(&applied).iter().any(|id| controlled.contains(id)) { not_shown(&applied) } else { Vec::new() };
-    let copies: BTreeMap<String, String> = applied.copies.layers.into_iter().map(|copy| (copy.layer.0, copy.content_hash)).collect();
+    let copies: BTreeMap<String, String> = applied.copies.packages.into_iter().map(|copy| (copy.package, copy.content_hash)).collect();
     let mut names = BTreeSet::new();
     for id in controlled {
-        match ItemId::parse(&id).and_then(|item| item.find_in_library(library)).and_then(|path| FoundLayer::at(path).read()) {
+        match package_id(&id).and_then(|id| find_in_library(&id, library)).and_then(Package::open) {
             Ok(layer) => {
-                let now = json_hash(&layer)?;
+                let now = content_hash(&layer.folder)?;
                 if copies.get(&id).is_some_and(|applied| *applied != now) {
                     notes.push(changed_since_applied(&id));
                 }
-                names.insert(layer.name);
+                names.insert(layer.title);
             }
             Err(e) => notes.push(format!("the name of the Controlled layer {id} isn't known: {e:#}")),
         }
