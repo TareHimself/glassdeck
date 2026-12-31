@@ -934,7 +934,7 @@ fn resolve_links(text: &str, links: &Links, from: &str) -> Result<String> {
     Ok(out)
 }
 
-/// A sample from content/, whole or from the top-level statement that starts with `from`
+/// A sample, whole or from the top-level statement that starts with `from`
 fn sample(path: &str, text: &str, from: Option<&str>) -> Result<String> {
     let language = match path.rsplit_once('.').map(|(_, extension)| extension) {
         Some("luau") => "luau",
@@ -948,7 +948,7 @@ fn sample(path: &str, text: &str, from: Option<&str>) -> Result<String> {
         None => text.trim_end().to_owned(),
     };
     ensure!(!code.contains("```"), "{path} has ``` in it, which would end its code block");
-    let inside = path.strip_prefix("content/").map_or(path, |inside| inside.splitn(3, '/').nth(2).unwrap_or(inside));
+    let inside = path.strip_prefix("content/").map_or_else(|| path.rsplit('/').next().unwrap_or(path), |inside| inside.splitn(3, '/').nth(2).unwrap_or(inside));
     // The Resources tab shows a file without the assets folder it's kept in.
     let title = ["assets/keyboard/", "assets/host/"].iter().find_map(|folder| inside.strip_prefix(folder)).unwrap_or(inside);
     Ok(format!("```{language} title={}\n{code}\n```", quoted(title)))
@@ -1230,6 +1230,20 @@ end
         reference.files.push(parse("host.d.luau", "-- host\n\n-- what's playing\ndeclare media: number\n").unwrap());
         let error = build(TEST_PAGES, &reference, &[], &FakeRepo).unwrap_err();
         assert!(format!("{error:#}").ends_with("site.rs:\nhost.d.luau: media"), "{error:#}");
+    }
+
+    #[test]
+    fn a_change_to_any_sample_builds_the_docs_again() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let workflow = std::fs::read_to_string(repo.join(".github/workflows/docs.yml")).unwrap();
+        let watched: Vec<&str> = workflow.lines().filter_map(|line| line.trim().strip_prefix("- ")?.strip_suffix("**")).collect();
+        let guides = std::fs::read_dir(repo.join("docs/guides")).unwrap().map(|guide| std::fs::read_to_string(guide.unwrap().path()).unwrap());
+        for guide in guides {
+            let shown = guide.lines().filter_map(|line| line.trim().strip_prefix("<!-- sample ").or_else(|| line.trim().strip_prefix("<!-- package ")));
+            for path in shown.filter_map(|rest| rest.split(' ').next()) {
+                assert!(watched.iter().any(|folder| path.starts_with(folder)), "docs.yml doesn't run when {path} changes");
+            }
+        }
     }
 
     #[test]

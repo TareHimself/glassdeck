@@ -103,7 +103,7 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "api_types",
             description: "Get what you need to write a Glassdeck package: the Luau types each of its scripts is checked against, and a small example that passes `check`. \
-                          For a layer, how its manifest.json is written instead. Read this before writing one.",
+                          For a layer, also how its manifest.json is written. Read this before writing one.",
             arguments: arguments(&json!({ "kind": { "type": "string", "enum": ApiKind::ALL } }), &["kind"]),
             writes: Writes::Nothing,
             internet: false,
@@ -190,7 +190,7 @@ fn keyboard() -> Tool {
 fn picture() -> Tool {
     Tool {
         name: "picture",
-        description: "See what a widget, background, key effect or key set looks like on the keyboard: runs it for a moment and gives a picture, with what its scripts printed and \
+        description: "See what a widget, background, key effect, key set or layer looks like on the keyboard: runs it for a moment and gives a picture, with what its scripts printed and \
                       any error that stopped one. Use it to judge looks; `read` gives the facts. Works on a package in a project folder before it's imported. Nothing is playing, it gets no secrets, and its scripts may use the internet.",
         arguments: arguments(
             &json!({
@@ -199,6 +199,7 @@ fn picture() -> Tool {
                 "height": { "type": "integer", "description": "As width" },
                 "options": options_argument(),
                 "keys": keys_argument(PACKAGE_KEYS),
+                "messages": messages_argument("Only for a layer, which is drawn alone on the whole key area: what its keyboard.luau hears, in place of its host.luau. Without any, its host.luau runs"),
                 "seconds": seconds_argument("How long it runs, in real time, before the picture is taken. Left out, 0.2")
             }),
             &["target"],
@@ -212,7 +213,7 @@ fn keyboard_picture() -> Tool {
     let layer_ids = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
     Tool {
         name: "keyboard_picture",
-        description: "See the whole key area, 1920 x 1080 pixels, as the keyboard would show it: the background, the key effect over it, then the widgets and the keys. Starts from the setup the \
+        description: "See the whole key area, 1920 x 1080 pixels, as the keyboard would show it: the background, the key effect over it, then the widgets and the keys, with the layers' scripts running. Starts from the setup the \
                       user last applied, and each part you name replaces that part, in the picture only. Use it to judge looks; `keyboard` gives the same setup as text. Nothing is playing, no script gets secrets, and scripts may use the internet.",
         arguments: arguments(
             &json!({
@@ -244,7 +245,7 @@ fn keyboard_picture() -> Tool {
 fn run() -> Tool {
     Tool {
         name: "run",
-        description: "Run a widget, key effect, canvas or key set for a moment and read what its scripts printed, and the error that stopped one, with its file and line. Gives text only: use \
+        description: "Run a widget, key effect, canvas, key set or layer for a moment and read what its scripts printed, and the error that stopped one, with its file and line. Gives text only: use \
                       `picture` for how it looks. Works on a package in a project folder before it's imported. Nothing is playing, it gets no secrets, and the internet is off unless you ask for it.",
         arguments: arguments(
             &json!({
@@ -264,25 +265,15 @@ fn run() -> Tool {
 }
 
 fn test_controller() -> Tool {
-    let message = json!({
-        "type": "object",
-        "properties": {
-            "message": { "type": "string", "description": "Its name in bridge.luau, such as focus" },
-            "value": { "description": "What it carries, as bridge.luau says. null for an optional value that isn't there, \"#ff8800\" for a Color, [1, 2, 3] for a vector" },
-            "at": { "type": "number", "minimum": 0, "maximum": 10, "description": "In seconds from the start. Left out, right after the message before it" }
-        },
-        "required": ["message", "value"],
-        "additionalProperties": false
-    });
     Tool {
         name: "test_controller",
-        description: "Test which Controlled key layers a controller turns on: runs its keyboard.luau, sends it the messages you give in place of its host.luau, and says which layers are on at the start, \
-                      after each message, and when a timer changes them. Also gives what it printed and the error that stopped it. Works in a project folder. Nothing on the keyboard changes.",
+        description: "Test which Controlled key layers a controller turns on, or which of its own sub-layers a layer does: runs its keyboard.luau, sends it the messages you give in place of its host.luau, and says which are on at the start, \
+                      after each message, and when a timer changes them. For a layer, `filled` has the new keys of each dynamic sub-layer that got other ones, with option values by path such as look.size. A layer's keys are drawn and its key sets run, so their mistakes show too. Also gives what it printed and the error that stopped it. Works in a project folder. Nothing on the keyboard changes.",
         arguments: arguments(
             &json!({
                 "target": package_argument("controller.local.user.my-keys"),
-                "layers": { "type": "array", "items": { "type": "string" }, "description": "The names of the Controlled layers it can switch, such as Music. Left out, those of the setup the user last applied" },
-                "messages": { "type": "array", "items": message, "description": "In the order it hears them" },
+                "layers": { "type": "array", "items": { "type": "string" }, "description": "The names of the Controlled layers it can switch, such as Music. Left out, those of the setup the user last applied. Not for a layer" },
+                "messages": messages_argument("In the order it hears them"),
                 "seconds": seconds_argument("How long it runs, in real time. Left out, until right after the last message"),
                 "host": { "type": "boolean", "description": "Runs its real host.luau too, which sees the app that is in front on the user's PC" },
                 "internet": { "type": "boolean", "description": "Only with host: whether host.luau can use the internet. Left out, every request fails and says that the internet is off" }
@@ -367,10 +358,24 @@ fn or_null(mut schema: Value) -> Value {
     schema
 }
 
-const PACKAGE_KEYS: &str = "For a key set, a key's id in that set, such as play. Left out, a key effect gets J held";
+const PACKAGE_KEYS: &str = "For a key set, a key's id in that set, such as play. For a layer, the keyboard's keys. Left out, a key effect gets J held";
 
 fn package_argument(example: &str) -> Value {
     json!({ "type": "string", "description": format!("A library id, such as {example}, or the full path of one package's folder") })
+}
+
+fn messages_argument(description: &str) -> Value {
+    let message = json!({
+        "type": "object",
+        "properties": {
+            "message": { "type": "string", "description": "Its name in bridge.luau, such as focus" },
+            "value": { "description": "What it carries, as bridge.luau says. null for an optional value that isn't there, \"#ff8800\" for a Color, [1, 2, 3] for a vector" },
+            "at": { "type": "number", "minimum": 0, "maximum": 10, "description": "In seconds from the start. Left out, right after the message before it" }
+        },
+        "required": ["message", "value"],
+        "additionalProperties": false
+    });
+    json!({ "type": "array", "items": message, "description": description })
 }
 
 fn width_argument() -> Value {

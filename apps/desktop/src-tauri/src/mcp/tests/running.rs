@@ -8,15 +8,15 @@ use super::pictures::{add_image, changed_sample, play_on};
 use super::writing::{with_ai, write};
 use super::*;
 
-async fn run(ai: &mut Ai, arguments: Value) -> Result<Value, String> {
+pub(super) async fn run(ai: &mut Ai, arguments: Value) -> Result<Value, String> {
     ai.call("run", arguments).await
 }
 
-fn line(from: &str, kind: &str, text: &str) -> Value {
+pub(super) fn line(from: &str, kind: &str, text: &str) -> Value {
     json!({ "from": from, "kind": kind, "text": text })
 }
 
-fn heard(answer: &Value, kind: &str, text: &str) -> bool {
+pub(super) fn heard(answer: &Value, kind: &str, text: &str) -> bool {
     answer["log"].as_array().unwrap().iter().any(|line| line["kind"] == kind && line["text"].as_str().unwrap().contains(text))
 }
 
@@ -89,7 +89,7 @@ fn an_ai_runs_a_package_in_its_project_folder_with_options_and_keys() {
 }
 
 /// Answers every request with "sunny", and gives the first line of each one it got.
-fn internet() -> (u16, std::sync::mpsc::Receiver<String>) {
+pub(super) fn internet() -> (u16, std::sync::mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (heard, requests) = std::sync::mpsc::channel();
@@ -137,14 +137,12 @@ fn an_ai_is_told_what_to_use_when_there_is_nothing_to_run() {
     let photo = add_image(&room.library(), "photo", [200, 40, 90]);
     let controller = add_controller(&room, "", "");
     let clock = add_sample(&room.library(), "widgets/clock");
-    add_layer(&room.library(), "music", &empty_layer("Music"));
     with_ai(&room, async |ai| {
         for (tool, target, said) in [
             ("run", photo.as_str(), "it has no scripts to run. `picture` shows it"),
             ("run", &controller, "`test_controller` runs one"),
             ("picture", &controller, "`test_controller` runs one"),
-            ("run", "layer.local.user.music", "`keyboard_picture` shows it with its key sets"),
-            ("test_controller", &clock, "isn't a controller. `run` runs the scripts"),
+            ("test_controller", &clock, "isn't a controller or a layer. `run` runs the scripts"),
         ] {
             let refused = ai.call(tool, json!({ "target": target })).await.unwrap_err();
             assert!(refused.contains(said), "{tool} on {target} says {refused}");
@@ -184,7 +182,7 @@ pub(super) fn add_controller(room: &Room, keyboard: &str, host: &str) -> String 
     folder.to_str().unwrap().to_owned()
 }
 
-async fn test_controller(ai: &mut Ai, target: &str, mut arguments: Value) -> Result<Value, String> {
+pub(super) async fn test_controller(ai: &mut Ai, target: &str, mut arguments: Value) -> Result<Value, String> {
     arguments["target"] = json!(target);
     ai.call("test_controller", arguments).await
 }
@@ -236,7 +234,7 @@ fn a_message_that_the_controller_does_not_take_is_refused() {
             (json!({ "messages": [{ "message": "focus", "value": 3 }] }), "focus takes text, not 3"),
             (json!({ "messages": [track(json!(true))] }), "track.title takes text, not true"),
             (json!({ "messages": [{ "message": "focus", "value": null, "at": 1 }, { "message": "focus", "value": null, "at": 0.5 }] }), "before the message in front of it"),
-            (json!({ "messages": [{ "message": "focus", "value": null, "at": 1 }], "seconds": 0.5 }), "the test ends at 0.5"),
+            (json!({ "messages": [{ "message": "focus", "value": null, "at": 1 }], "seconds": 0.5 }), "the run ends at 0.5"),
             (json!({ "seconds": 11 }), "0 to 10 seconds"),
             (json!({ "internet": true }), "ask for `host` too"),
             (json!({ "host": true }), "has no host.luau"),

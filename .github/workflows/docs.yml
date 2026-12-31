@@ -9,6 +9,7 @@ on:
       - apps/docs/**
       - docs/**
       - content/**
+      - apps/desktop/src-tauri/src/mcp/layer_example/**
       - crates/glassdeck-docs/**
       - crates/glassdeck-luau/**
   workflow_dispatch:

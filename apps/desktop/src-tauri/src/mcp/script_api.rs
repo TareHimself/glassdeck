@@ -16,6 +16,14 @@ use crate::projects::starter::write_starter;
 
 const TITLE: &str = "Example";
 
+/// The scripts of the example layer. The guide on layers shows them too.
+const LAYER_SCRIPTS: [(ScriptFile, &str); 4] = [
+    (ScriptFile::Options, include_str!("layer_example/config.luau")),
+    (ScriptFile::Keyboard, include_str!("layer_example/keyboard.luau")),
+    (ScriptFile::Host, include_str!("layer_example/host.luau")),
+    (ScriptFile::Bridge, include_str!("layer_example/bridge.luau")),
+];
+
 pub fn api_types(kind: ApiKind, scratch: &Path) -> Result<ApiTypes> {
     in_own_folder(scratch, |project| {
         let package = write_example(kind, project, scratch).context("making the example")?;
@@ -31,18 +39,22 @@ fn write_example(kind: ApiKind, project: &Path, scratch: &Path) -> Result<Qualif
         let set = write_starter(project, ApiKind::KeySet, TITLE, None, scratch)?;
         let opened = open_layer(project, &example).map_err(|e| anyhow!("reading the layer: {e:?}"))?;
         save_layer(project, &example, Some(&opened.revision), &example_layer(set.as_str(), "main")).map_err(|e| anyhow!("writing the layer: {e:?}"))?;
+        for (script, text) in LAYER_SCRIPTS {
+            std::fs::write(project.join(example.as_str()).join(script.name()), text).with_context(|| format!("writing the layer's {}", script.name()))?;
+        }
     }
     Ok(example)
 }
 
-/// Two sub-layers, as a layer has more than one to show that the higher one covers the other.
+/// One sub-layer that the script turns on, one that it fills, and one that is always there.
 fn example_layer(set: &str, action: &str) -> Layer {
     let on = |key: &str| {
         let placed = Placed::Action { set: set.to_owned(), id: action.to_owned(), options: serde_json::Map::new() };
         SubLayerKeys::Fixed { slots: [(key.to_owned(), placed)].into() }
     };
     let sub_layer = |name: &str, on_by_default: bool, key: &str| SubLayer { name: name.to_owned(), on_by_default, keys: on(key) };
-    Layer { sets: [(set.to_owned(), serde_json::Map::new())].into(), sub_layers: vec![sub_layer("extra", false, "F8"), sub_layer("main", true, "F7")], ..Layer::starting(TITLE) }
+    let binds = SubLayer { name: "binds".to_owned(), on_by_default: true, keys: SubLayerKeys::Dynamic };
+    Layer { sets: [(set.to_owned(), serde_json::Map::new())].into(), sub_layers: vec![sub_layer("flight", false, "F8"), binds, sub_layer("main", true, "F7")], ..Layer::starting(TITLE) }
 }
 
 /// Blank scripts mean the same as none, so they are left out.
@@ -106,11 +118,15 @@ fn about(kind: ApiKind) -> String {
              the network and system. bridge.luau types the messages between the two."
         }
         ApiKind::Layer => {
-            "A layer puts keys from key sets on the keyboard's keys. manifest.json says it all, under `details`: `sets` lists every key set the layer uses, with that set's options, and \
+            "A layer puts keys on the keyboard's keys: actions and looks from key sets, and actions of its own. manifest.json says which, under `details`: `sets` lists every key set the layer uses, with that set's options, and \
              `sub_layers` lists its sub-layers, topmost first. While two that are on have the same key, the higher one shows, and a key that none of them has shows the layer below. \
              A sub-layer's `name` has only lowercase letters, digits and _. Those that are `on_by_default` show. The `slots` of a `fixed` one say what goes on which key, by the key's id: \
              each has a `set`, an `id` from that set, and a `type`. An `action` is one that config.luau of the set declares: a script draws it and runs when it's pressed, and it can have \
-             `options`. A `visual` is one of the `designed` ones in the set's manifest.json: it only changes how the key looks, the key still types as usual, and it has no `options`."
+             `options`. A `visual` is one of the `designed` ones in the set's manifest.json: it only changes how the key looks, the key still types as usual, and it has no `options`. A `dynamic` one has no `slots`: \
+             the layer's script fills it. The four scripts are optional, and run while the layer is on. keyboard.luau runs on the keyboard: `sublayers.<name>:set_active(on)` turns a sub-layer on or off, and \
+             `sublayers.<name>:set_keys(keys)` replaces all the keys of a dynamic one with actions that the layer's config.luau declares, which keyboard.luau draws as in a key set. `script.on_unload` runs when the layer goes off. \
+             host.luau runs on the PC, can use the network and system, and sends keyboard.luau the messages in bridge.luau. Nothing is kept while the layer is off, except host.luau's `store`. If either \
+             script fails, the layer goes off. Test it with `test_controller`, then look at it with `picture`."
         }
     };
     if kind == ApiKind::Layer { format!("{about} The key ids: {}.", placeable_ids().join(", ")) } else { about.to_owned() }

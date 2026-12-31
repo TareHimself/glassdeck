@@ -1,7 +1,7 @@
 ---
 title: Connecting an AI
 sidebar:
-  order: 7
+  order: 8
 ---
 
 An AI program that speaks MCP, like Claude Code, can make packages and key layers for you, check them for mistakes, see what they look like, and put them in your library. Nothing reaches your keyboard until you press Apply to keyboard in Glassdeck.
@@ -24,13 +24,13 @@ Keep Glassdeck open while the AI works, because the app does the checking. If it
 | --- | --- |
 | `list` | Every package and key layer in your library, and why one can't be read |
 | `read` | The files of one package or layer |
-| `api_types` | The script types for one kind of package, or the layer format, and a small example |
+| `api_types` | The script types for one kind of package, and a small example |
 | `check` | The mistakes in a package or layer, with their file and line |
 | `keyboard` | What you last applied, as text: the background, key effect, widgets and key layers, with the options you chose |
-| `picture` | What a widget, background, key effect or key set looks like, with what its scripts printed |
+| `picture` | What a widget, background, key effect, key set or layer looks like, with what its scripts printed |
 | `keyboard_picture` | The whole key area with several packages and key layers together |
 | `run` | What a package's scripts printed, and the error that stopped one |
-| `test_controller` | Which key layers a controller turns on, and when |
+| `test_controller` | Which key layers a controller turns on, or which sub-layers a layer does, and when |
 | `script_log` | What the scripts you applied printed, on your PC and on the keyboard, and the errors that stopped them |
 | `make` | A new package in its project folder, the same one the app's New button starts you with |
 | `copy` | A copy of packages from your library in its project folder, pictures and all |
@@ -49,11 +49,11 @@ A layer names each key by its id, such as `F7` or `PageUp`. `api_types` lists th
 
 ## Seeing what it made
 
-`picture` runs a package for a moment, with no window, and gives the AI a picture of it. That also works for a package in its project folder, before it's imported. The AI can choose the option values, a widget's size, which keys are held and for how long it runs, up to 10 seconds. A picture takes a few seconds to draw, and your AI program counts it as part of your usage.
+`picture` runs a package for a moment, with no window, and gives the AI a picture of it. That also works for a package in its project folder, before it's imported. The AI can choose the option values, a widget's size, which keys are held and for how long it runs, up to 10 seconds. A layer is drawn alone on the whole key area, and the AI can send its script messages first, such as "the game is in combat". A picture takes a few seconds to draw, and your AI program counts it as part of your usage.
 
 The scripts run for real, so a weather widget shows the real weather. A script the AI just wrote can reach the internet too, and some AI programs ask you first. Scripts in a picture never get your secrets, nothing is playing, and they can't press keys on your PC or change its volume.
 
-`keyboard_picture` shows the whole key area: the background, the key effect, the widgets and the keys. It starts from the setup you last applied, and the AI can put other packages in its place, in the picture only. Packages in the AI's project folder are used before the ones in your library. The AI can also hold Fn or Shift, turn on Controlled layers, or look closely at one part. If a live stream is your background, the picture shows the background under it. If you changed something in your library since you applied it, the picture shows it as it is now, and the AI is told.
+`keyboard_picture` shows the whole key area: the background, the key effect, the widgets and the keys, with the scripts of your layers running. It starts from the setup you last applied, and the AI can put other packages in its place, in the picture only. Packages in the AI's project folder are used before the ones in your library. The AI can also hold Fn or Shift, turn on Controlled layers, or look closely at one part. If a live stream is your background, the picture shows the background under it. If you changed something in your library since you applied it, the picture shows it as it is now, and the AI is told.
 
 Without glassdeckd running, Glassdeck doesn't know what you last applied. The AI is told so, and can start a picture from an empty keyboard instead.
 
@@ -61,9 +61,11 @@ If a script stops with an error, the picture shows what the keyboard would show,
 
 ## Finding out what a script does
 
-`run` runs a package for a moment and gives the AI what its scripts printed. When a script stops, the AI gets the error with its file and line. It works for a widget, key effect, canvas or key set, in your library or in the AI's project folder, with the option values and keys the AI chooses. It runs for a second unless the AI says otherwise, up to 10.
+`run` runs a package for a moment and gives the AI what its scripts printed. When a script stops, the AI gets the error with its file and line. It works for a widget, key effect, canvas, key set or layer, in your library or in the AI's project folder, with the option values and keys the AI chooses. It runs for a second unless the AI says otherwise, up to 10.
 
 `test_controller` runs a controller without touching your keyboard. The AI gives it messages, such as "Spotify came to the front", and is told which Controlled layers are on after each one, and when a timer changes them. It uses the layers you last applied, or names the AI gives. The AI can also run the controller's real `host.luau`, which sees the app that is in front on your PC.
+
+It tests a [layer with a script](page:guides/layers) the same way. The AI sends the messages that the layer's `host.luau` would send, and is told which sub-layers are on after each one and what the script put in the dynamic ones. So it can test a layer for a game without the game. If a mistake would turn the layer off on your keyboard, the AI gets the error.
 
 In both, the internet is off unless the AI asks for it, and a request fails and says so. Scripts never get your secrets, and nothing is playing.
 
@@ -94,7 +96,7 @@ An AI works on its own copies in a project folder, and Glassdeck remembers what 
 - If you deleted something, the import stops and tells the AI so. It has to say that it wants it back.
 - If the AI brings something with the same id as one of yours that it never copied, the import stops and shows it how the two differ.
 
-What an import replaces goes to the Recycle Bin. To get one back, drag it from the Recycle Bin into `%APPDATA%\Glassdeck\library`, or into its `layers` folder for a key layer. Delete the new one in Glassdeck first.
+What an import replaces goes to the Recycle Bin. To get one back, drag it from the Recycle Bin into `%APPDATA%\Glassdeck\library`. Delete the new one in Glassdeck first.
 
 If you have a package open in an editor, the editor shows the imported files right away. If you have unsaved edits there, they stay on screen, and saving asks which version to keep.
 

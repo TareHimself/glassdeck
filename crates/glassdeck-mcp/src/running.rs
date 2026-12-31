@@ -1,5 +1,7 @@
 //! What an AI asks of `run` and `test_controller`, and what it gets.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -63,7 +65,7 @@ pub struct AppliedLogLine {
 pub struct ControllerTest {
     /// A library id, or the full path of one package's folder
     pub target: String,
-    /// The names of the Controlled layers. None for those of the applied setup
+    /// The names of the Controlled layers. None for those of the applied setup. Refused for a layer
     #[serde(default)]
     pub layers: Option<Vec<String>>,
     #[serde(default)]
@@ -71,7 +73,7 @@ pub struct ControllerTest {
     /// None to end after the last message
     #[serde(default)]
     pub seconds: Option<f64>,
-    /// Runs the controller's own `host.luau` too
+    /// Runs its own `host.luau` too
     #[serde(default)]
     pub host: bool,
     #[serde(default)]
@@ -96,12 +98,27 @@ pub struct ControllerTested {
     pub notes: Vec<String>,
 }
 
-/// Which layers are on at the start, after a message, or after a timer changed them.
+/// What is on at the start, after a message, or after a timer changed it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ControllerStep {
     pub at: f64,
     /// The message that was just heard
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// A controller's layers, or a layer's sub-layers, topmost first
     pub on: Vec<String>,
+    /// The new keys of each dynamic sub-layer that got other ones
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub filled: BTreeMap<String, Filled>,
+}
+
+/// What is on the keys of a dynamic sub-layer, by the key's id.
+pub type Filled = BTreeMap<String, FilledKey>;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FilledKey {
+    /// The action
+    pub id: String,
+    #[serde(default, skip_serializing_if = "OptionValues::is_empty")]
+    pub options: OptionValues,
 }
