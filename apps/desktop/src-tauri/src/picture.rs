@@ -3,11 +3,17 @@
 mod area;
 mod background;
 mod effect;
+pub mod host;
 mod keys;
+pub mod layer_scripts;
+mod layered_keys;
 pub mod log;
+pub mod messages;
+mod one_layer;
 mod package;
 mod presses;
 pub mod request;
+mod running_keys;
 mod setup;
 mod stack;
 mod widget;
@@ -16,7 +22,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use base64::Engine;
 use glassdeck_host::Internet;
 use glassdeck_mcp::{AboutPicture, KeyboardPictureRequest, LogLine, Picture, PictureRequest, PressedKey, RunLog, RunRequest};
@@ -29,9 +35,9 @@ use area::KeyArea;
 use log::Log;
 use package::{Asked, run_package};
 use presses::{KeyChange, Press, changes};
-pub use keys::check_layers;
+pub use layered_keys::{LayeredKeys, check_layers};
 pub use request::Package;
-pub use setup::{Chosen, Layers, changed_since_applied, left_out, not_shown};
+pub use setup::{Chosen, Layers, alone, changed_since_applied, left_out, not_shown};
 pub(crate) use setup::Shelf;
 use setup::Setup;
 
@@ -56,18 +62,11 @@ trait Part {
 /// Where packages are built and run, and what they said.
 pub struct Studio<'a> {
     pub scratch: &'a Path,
+    pub library: &'a Path,
     native: &'a Path,
     pub internet: Internet,
     pub log: Log,
     pub notes: Vec<String>,
-}
-
-impl Studio<'_> {
-    pub fn note_once(&mut self, note: String) {
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
-    }
 }
 
 /// An encoded picture, with its size.
@@ -86,10 +85,11 @@ pub struct Outcome<T> {
 
 /// One package's picture.
 pub fn picture(asked: &PictureRequest, folders: &Folders) -> Result<Picture> {
-    let PictureRequest { target, width, height, options, keys, seconds } = asked;
+    let PictureRequest { target, width, height, options, keys, messages, seconds } = asked;
     let run_for = request::run_for(*seconds)?;
     let package = Package::find(target, &folders.library)?;
-    let asked = Asked { width: *width, height: *height, options, keys: keys.as_deref(), run_for };
+    ensure!(messages.is_empty() || matches!(package.kind, Kind::Layer(_)), "{} isn't a layer, and only a layer takes `messages`", package.id);
+    let asked = Asked { width: *width, height: *height, options, keys: keys.as_deref(), messages, run_for };
     in_studio(folders, Internet::On, |studio| run_package(&package, &asked, studio)?.picture()).map(seen)
 }
 
@@ -101,7 +101,7 @@ pub fn run(asked: &RunRequest, folders: &Folders) -> Result<RunLog> {
     if let Kind::Background(Content::Image { .. } | Content::Video { .. }) = package.kind {
         bail!("{} is a picture or a video, so it has no scripts to run. `picture` shows it", package.id);
     }
-    let asked = Asked { width: *width, height: *height, options, keys: keys.as_deref(), run_for };
+    let asked = Asked { width: *width, height: *height, options, keys: keys.as_deref(), messages: &[], run_for };
     let Outcome { made: (), log, notes } = in_studio(folders, internet_if(*internet), |studio| run_package(&package, &asked, studio).map(drop))?;
     Ok(RunLog { log, notes })
 }
@@ -139,8 +139,9 @@ pub fn in_studio<T: Send>(folders: &Folders, internet: Internet, work: impl FnOn
 
 fn work_in_studio<T>(folders: &Folders, internet: Internet, work: impl FnOnce(&mut Studio) -> Result<T>) -> Result<Outcome<T>> {
     in_own_folder(&folders.scratch, |scratch| {
-        let mut studio = Studio { scratch, native: &folders.native, internet, log: Log::default(), notes: Vec::new() };
+        let mut studio = Studio { scratch, library: &folders.library, native: &folders.native, internet, log: Log::default(), notes: Vec::new() };
         let made = work(&mut studio)?;
+        studio.notes.extend(studio.log.notes());
         let (log, dropped) = studio.log.lines();
         if dropped > 0 {
             studio.notes.push(format!("the log is cut: {dropped} earlier lines are left out"));

@@ -1,98 +1,141 @@
-//! Runs a controller for an AI, with messages the AI gives, and says which key layers it turns on.
+//! Runs a controller or a layer for an AI, with messages the AI gives, and says which key layers or
+//! sub-layers it turns on.
 
-mod asked;
+mod layer;
+mod names;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
-use glassdeck_host::{HostSide, Services};
 use glassdeck_luau::messages::read_messages;
-use glassdeck_mcp::{ControllerStep, ControllerTest, ControllerTested, LogKind};
-use glassdeck_package::Kind;
-use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
+use glassdeck_mcp::{ControllerStep, ControllerTest, ControllerTested, Filled, LogKind};
+use glassdeck_package::{Deck, Kind, is_blank_script};
 use glassdeck_widget::PackageScript;
 use glassdeck_widget::controller::Controller;
 
 use crate::check::Folders;
-use crate::host_half::{HostStart, host_does, run_host, start_host};
+use crate::picture::host::RunningHost;
 use crate::picture::log::Log;
-use crate::picture::request::Package;
-use crate::picture::{Outcome, STEP, Studio, in_studio, internet_if};
+use crate::picture::messages::{DueMessage, Schedule};
+use crate::picture::{Outcome, Package, STEP, Studio, in_studio, internet_if};
 use crate::projects::RunningApp;
-use asked::{DueMessage, Names, Schedule};
+use layer::TestedLayer;
+use names::Names;
 
 pub fn test_controller(asked: &ControllerTest, folders: &Folders, app: &dyn RunningApp) -> Result<ControllerTested> {
     let package = Package::find(&asked.target, &folders.library)?;
-    ensure!(matches!(package.kind, Kind::Controller(_)), "{} isn't a controller. `run` runs the scripts of other packages", package.id);
     ensure!(asked.host || !asked.internet, "only host.luau can use the internet, so ask for `host` too");
-    let Names { names, notes } = asked::names(asked.layers.as_deref(), &folders.library, app)?;
-    let Outcome { made: steps, log, notes } = in_studio(folders, internet_if(asked.internet), |studio| {
-        studio.notes.extend(notes);
-        Test::start(&package, names, asked, studio)?.run(studio)
-    })?;
+    let Outcome { made: steps, log, notes } = match package.kind {
+        Kind::Controller(_) => {
+            let Names { names, notes } = names::names(asked.layers.as_deref(), &folders.library, app)?;
+            in_studio(folders, internet_if(asked.internet), |studio| {
+                studio.notes.extend(notes);
+                run_test(&package, asked, studio, |deck, studio| TestedController::start(&package, deck, names, studio))
+            })?
+        }
+        Kind::Layer(_) => {
+            ensure!(asked.layers.is_none(), "{} is a layer, and its script only reaches its own sub-layers. Leave `layers` out", package.id);
+            in_studio(folders, internet_if(asked.internet), |studio| run_test(&package, asked, studio, |_, studio| TestedLayer::start(&package, studio)))?
+        }
+        _ => bail!("{} isn't a controller or a layer. `run` runs the scripts of other packages", package.id),
+    };
     Ok(ControllerTested { steps, log, notes })
 }
 
-struct Test {
+/// What a test sends messages to.
+trait Tested {
+    fn hear(&mut self, message: u16, payload: &[u8]) -> Result<()>;
+    fn run(&mut self, now: Instant) -> Result<()>;
+    fn host_stopped(&mut self) -> Result<()>;
+    /// What is on now, if that changed since the last call
+    fn take_change(&mut self) -> Option<Change>;
+}
+
+struct Change {
+    on: Vec<String>,
+    /// Only the dynamic sub-layers that got other keys
+    filled: BTreeMap<String, Filled>,
+}
+
+struct TestedController {
     id: String,
     controller: Controller,
-    schedule: Schedule,
-    /// The names of `bridge.luau`'s messages, by their number
-    message_names: Vec<String>,
-    host: Option<Host>,
-    on: BTreeSet<String>,
-    steps: Vec<ControllerStep>,
     stopped: bool,
     log: Log,
 }
 
-/// The controller's own `host.luau`, and the app in front that it last heard of.
-struct Host {
-    side: Option<HostSide>,
-    focused_app: Option<String>,
+impl TestedController {
+    fn start(package: &Package, deck: &Deck, names: BTreeSet<String>, studio: &Studio) -> Result<Self> {
+        let id = package.id.to_string();
+        let controller = Controller::start(package.installed(deck, studio.scratch)?, names, Some(studio.log.printer(&id)));
+        Ok(Self { id, controller, stopped: false, log: studio.log.clone() })
+    }
 }
 
-impl Test {
-    fn start(package: &Package, names: BTreeSet<String>, asked: &ControllerTest, studio: &Studio) -> Result<Self> {
-        let (id, log) = (package.id.to_string(), studio.log.clone());
-        let deck = Rc::new(package.deck(studio.scratch)?);
-        let bridge = read_messages(deck.bridge_script()?.as_deref()).map_err(|e| package.unbuildable(&e))?;
-        let schedule = Schedule::of(&asked.messages, asked.seconds, &bridge)?;
-        let installed = package.installed(&deck, studio.scratch)?;
-        let host = if asked.host {
-            if deck.host_script()?.is_none() {
-                bail!("{id} has no host.luau to run. Leave `host` out");
-            }
-            let services = Services::silent(studio.internet);
-            let options = serde_json::Map::new();
-            let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print: log.printer(&id), wake: None, options: &options };
-            let side = start_host(&deck, start).unwrap_or_else(|e| {
-                log.error(&id, &e.context("host.luau didn't start"));
-                None
-            });
-            Some(Host { side, focused_app: glassdeck_platform::focused_app()? })
-        } else {
-            None
-        };
-        let controller = Controller::start(installed, names, Some(log.printer(&id)));
-        let message_names = bridge.0.iter().map(|message| message.name.clone()).collect();
-        Ok(Self { id, controller, schedule, message_names, host, on: BTreeSet::new(), steps: Vec::new(), stopped: false, log })
+impl Tested for TestedController {
+    fn hear(&mut self, message: u16, payload: &[u8]) -> Result<()> {
+        self.controller.deliver_message(message, payload);
+        Ok(())
     }
 
-    fn run(mut self, studio: &mut Studio) -> Result<Vec<ControllerStep>> {
-        self.follow();
-        self.step(Duration::ZERO, None);
+    fn run(&mut self, now: Instant) -> Result<()> {
+        self.controller.tick(now);
+        Ok(())
+    }
+
+    /// A controller goes on without its `host.luau`, as on the keyboard.
+    fn host_stopped(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    fn take_change(&mut self) -> Option<Change> {
+        if !self.stopped && let Some(error) = self.controller.error() {
+            self.log.add(&self.id, LogKind::Error, error.to_owned());
+            self.stopped = true;
+        }
+        self.controller.take_on().map(|on| Change { on: on.into_iter().collect(), filled: BTreeMap::new() })
+    }
+}
+
+fn run_test<T: Tested>(package: &Package, asked: &ControllerTest, studio: &Studio, start: impl FnOnce(&Deck, &Studio) -> Result<T>) -> Result<Vec<ControllerStep>> {
+    let deck = Rc::new(package.deck(studio.scratch)?);
+    let bridge = read_messages(deck.bridge_script()?.as_deref()).map_err(|e| package.unbuildable(&e))?;
+    let schedule = Schedule::of(&asked.messages, asked.seconds, &bridge)?;
+    if asked.host && deck.host_script()?.is_none_or(|script| is_blank_script(&script)) {
+        bail!("{} has no host.luau to run. Leave `host` out", package.id);
+    }
+    let tested = start(&deck, studio)?;
+    let host = asked.host.then(|| RunningHost::start(&deck, studio));
+    let message_names = bridge.0.iter().map(|message| message.name.clone()).collect();
+    Test { tested, schedule, message_names, host, on: Vec::new(), steps: Vec::new() }.run()
+}
+
+struct Test<T> {
+    tested: T,
+    schedule: Schedule,
+    /// The names of `bridge.luau`'s messages, by their number
+    message_names: Vec<String>,
+    /// None without one, or once it has stopped
+    host: Option<RunningHost>,
+    on: Vec<String>,
+    steps: Vec<ControllerStep>,
+}
+
+impl<T: Tested> Test<T> {
+    fn run(mut self) -> Result<Vec<ControllerStep>> {
+        let first = self.tested.take_change();
+        self.step(Duration::ZERO, None, first);
         let start = Instant::now();
         loop {
             let at = start.elapsed().min(self.schedule.run_for);
             while let Some(DueMessage { at, name, number, payload }) = self.schedule.next_due(at) {
-                self.run_timers(start, at);
-                self.hear(at, name, number, &payload);
+                self.run_timers(start, at)?;
+                self.hear(at, name, number, &payload)?;
             }
-            self.run_host(at, studio);
-            self.run_timers(start, at);
+            self.run_host(at)?;
+            self.run_timers(start, at)?;
             if at == self.schedule.run_for {
                 return Ok(self.steps);
             }
@@ -100,52 +143,46 @@ impl Test {
         }
     }
 
-    fn run_timers(&mut self, start: Instant, at: Duration) {
-        self.controller.tick(start + at);
-        if self.follow() {
-            self.step(at, None);
-        }
+    fn run_timers(&mut self, start: Instant, at: Duration) -> Result<()> {
+        self.tested.run(start + at)?;
+        self.step_if_changed(at);
+        Ok(())
     }
 
-    fn hear(&mut self, at: Duration, name: String, number: u16, payload: &[u8]) {
-        self.controller.deliver_message(number, payload);
-        self.follow();
-        self.step(at, Some(name));
+    fn hear(&mut self, at: Duration, name: String, number: u16, payload: &[u8]) -> Result<()> {
+        self.tested.hear(number, payload)?;
+        let change = self.tested.take_change();
+        self.step(at, Some(name), change);
+        Ok(())
     }
 
-    /// Gives the controller what `host.luau` sent it.
-    fn run_host(&mut self, at: Duration, studio: &mut Studio) {
-        let Some(host) = &mut self.host else { return };
-        let (id, log) = (&self.id, &self.log);
-        let failed = |text| log.add(id, LogKind::Error, text);
-        match glassdeck_platform::focused_app() {
-            Ok(app) if app != host.focused_app => {
-                host_does(&mut host.side, &failed, |side| side.set_focused_app(app.as_deref()));
-                host.focused_app = app;
-            }
-            Ok(_) => {}
-            Err(e) => studio.note_once(format!("the test missed a change of the app in front: {e:#}")),
+    fn run_host(&mut self, at: Duration) -> Result<()> {
+        let Some(host) = &mut self.host else { return Ok(()) };
+        let sent = host.step();
+        if host.has_stopped() {
+            self.host = None;
+            self.tested.host_stopped()?;
+            self.step_if_changed(at);
         }
-        run_host(&mut host.side, &failed);
-        for sent in host.side.as_ref().map(HostSide::take_messages).unwrap_or_default() {
+        for sent in sent {
             let name = self.message_names[usize::from(sent.message)].clone();
-            self.hear(at, name, sent.message, &sent.payload);
+            self.hear(at, name, sent.message, &sent.payload)?;
+        }
+        Ok(())
+    }
+
+    fn step_if_changed(&mut self, at: Duration) {
+        if let Some(change) = self.tested.take_change() {
+            self.step(at, None, Some(change));
         }
     }
 
-    /// Follows which layers are on, and says whether that changed.
-    fn follow(&mut self) -> bool {
-        if !self.stopped && let Some(error) = self.controller.error() {
-            self.log.add(&self.id, LogKind::Error, error.to_owned());
-            self.stopped = true;
-        }
-        let Some(on) = self.controller.take_on() else { return false };
-        self.on = on;
-        true
-    }
-
-    fn step(&mut self, at: Duration, message: Option<String>) {
+    fn step(&mut self, at: Duration, message: Option<String>, change: Option<Change>) {
         let at = (at.as_secs_f64() * 1000.0).round() / 1000.0;
-        self.steps.push(ControllerStep { at, message, on: self.on.iter().cloned().collect() });
+        let filled = change.map(|Change { on, filled }| {
+            self.on = on;
+            filled
+        });
+        self.steps.push(ControllerStep { at, message, on: self.on.clone(), filled: filled.unwrap_or_default() });
     }
 }

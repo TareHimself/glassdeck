@@ -2,6 +2,7 @@
 
 mod asking;
 mod keyboard;
+mod layers;
 mod pictures;
 mod running;
 mod script_log;

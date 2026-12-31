@@ -111,7 +111,7 @@ class PlantedMistakes(unittest.TestCase):
 
         # Clippy only sees the exceptions of the system it runs for.
         listed = subprocess.check_output(["git", "ls-files", "crates/*.rs", "apps/*.rs"], cwd=REPO, text=True).split()
-        for name in listed:
+        for name in filter(lambda name: (REPO / name).is_file(), listed):
             code = (REPO / name).read_text(encoding="utf8")
             for exception in re.finditer(r"#!?\[(?:[^\]\n]*, )?(?:allow|expect)\([^\]]*\]", code):
                 self.assertIn("reason = ", exception[0], name)

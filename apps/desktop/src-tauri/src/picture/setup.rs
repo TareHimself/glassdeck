@@ -13,7 +13,7 @@ use glassdeck_package::{Kind, PackageType, QualifiedId, SourceCanvas, WidgetSize
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT};
 
 use super::request::{Package, widget_size};
-use crate::check::project::Project;
+use crate::check::project::{FoundPackage, Project};
 use crate::images::PANEL;
 use crate::projects::{AppliedSetup, RunningApp, find_in_library};
 
@@ -147,6 +147,17 @@ fn stacks(asked: &KeyboardPictureRequest, start: ThemeStacks) -> Result<Stacks> 
     Ok(Stacks { base: on(base), fn_: on(fn_) })
 }
 
+/// One layer, on in both stacks, with key sets from beside its folder before the library's.
+pub fn alone(layer: &Package, library: &Path) -> Result<Layers> {
+    let id = layer.id.as_str();
+    let Kind::Layer(details) = &layer.kind else { bail!("{id} isn't a layer") };
+    let beside = layer.folder.parent().map(Project::found_in).transpose()?;
+    let sets = beside.into_iter().flat_map(|project| project.packages).filter(|package| details.sets().contains_key(&package.id));
+    let packages = sets.chain([FoundPackage::at(&layer.folder)]).collect();
+    let on = StackEntry { layer: LayerId(id.to_owned()), priority: LayerPriority::Normal, controlled: false };
+    Places { project: Some(Project { packages, old_layers: Vec::new() }), library }.layers(Stacks::new(vec![on]))
+}
+
 /// The package may allow other sizes than when it was applied.
 fn size_note(PlacedWidget { package, placement: Placement { w, h, .. }, .. }: &PlacedWidget) -> Option<String> {
     let Kind::Widget(size) = &package.kind else { return None };
@@ -195,23 +206,20 @@ pub fn changed_since_applied(id: &str) -> String {
     format!("{id} changed since it was applied, so the keyboard still shows it as it was")
 }
 
-/// Finds packages in the project folder first, then in the library.
-pub(crate) struct Shelf<'a> {
+/// Where packages are: in the project folder first, then in the library.
+struct Places<'a> {
     project: Option<Project>,
     library: &'a Path,
+}
+
+/// The packages an AI can name for a setup.
+pub(crate) struct Shelf<'a> {
+    places: Places<'a>,
     app: &'a dyn RunningApp,
 }
 
-impl<'a> Shelf<'a> {
-    pub(crate) fn open(folder: Option<&str>, library: &'a Path, app: &'a dyn RunningApp) -> Result<Self> {
-        let project = folder.map(|folder| {
-            ensure!(Path::new(folder).is_absolute(), "{folder:?} isn't a full path, such as C:\\projects\\my-keys");
-            Project::folder(Path::new(folder))
-        });
-        Ok(Self { project: project.transpose()?, library, app })
-    }
-
-    pub(crate) fn package(&self, id: &str, wanted: PackageType) -> Result<Package> {
+impl Places<'_> {
+    fn package(&self, id: &str, wanted: PackageType) -> Result<Package> {
         let parsed = QualifiedId::parse(id).ok().filter(|id| id.package_type() == wanted);
         let parsed = parsed.with_context(|| format!("{id} isn't the id of a {wanted}, such as {wanted}.local.user.name"))?;
         let in_project = self.project.as_ref().and_then(|project| project.package(id)).map(|package| package.path.clone());
@@ -229,6 +237,32 @@ impl<'a> Shelf<'a> {
             Kind::Layer(details) => Ok(LayerPackage { details: details.clone(), package }),
             _ => bail!("{id} isn't a layer"),
         }
+    }
+
+    fn layers(&self, stacks: Stacks) -> Result<Layers> {
+        let ids: BTreeSet<&str> = stacks.base.iter().chain(&stacks.fn_).map(|entry| entry.layer.0.as_str()).collect();
+        let packages = ids.into_iter().map(|id| Ok((id.to_owned(), self.layer(id)?))).collect::<Result<BTreeMap<_, _>>>()?;
+        let sets: BTreeSet<&str> = packages.values().flat_map(|layer| layer.details.sets().keys()).map(String::as_str).collect();
+        let key_sets = sets.into_iter().map(|set| Ok((set.to_owned(), self.package(set, PackageType::KeySet)?))).collect::<Result<BTreeMap<_, _>>>()?;
+        Ok(Layers { packages, stacks, key_sets })
+    }
+}
+
+impl<'a> Shelf<'a> {
+    pub(crate) fn open(folder: Option<&str>, library: &'a Path, app: &'a dyn RunningApp) -> Result<Self> {
+        let project = folder.map(|folder| {
+            ensure!(Path::new(folder).is_absolute(), "{folder:?} isn't a full path, such as C:\\projects\\my-keys");
+            Project::folder(Path::new(folder))
+        });
+        Ok(Self { places: Places { project: project.transpose()?, library }, app })
+    }
+
+    pub(crate) fn package(&self, id: &str, wanted: PackageType) -> Result<Package> {
+        self.places.package(id, wanted)
+    }
+
+    pub(crate) fn layers(&self, stacks: Stacks) -> Result<Layers> {
+        self.places.layers(stacks)
     }
 
     /// What the AI names, with the options it gives.
@@ -287,7 +321,7 @@ impl<'a> Shelf<'a> {
     /// The library may have changed since; the keyboard shows it as it was then. A project's own copies are
     /// meant to differ.
     fn changed_since_applied(&self, setup: &Setup, copies: &AppliedTheme) -> Result<Vec<String>> {
-        let project = self.project.as_ref();
+        let project = self.places.project.as_ref();
         let mut changed = Vec::new();
         for package in setup.packages().filter(|package| project.is_none_or(|project| project.package(package.id.as_str()).is_none())) {
             let applied = copies.packages.iter().find(|copy| copy.package == package.id.as_str());
@@ -298,14 +332,6 @@ impl<'a> Shelf<'a> {
         changed.sort_unstable();
         changed.dedup();
         Ok(changed.into_iter().map(changed_since_applied).collect())
-    }
-
-    pub(crate) fn layers(&self, stacks: Stacks) -> Result<Layers> {
-        let ids: BTreeSet<&str> = stacks.base.iter().chain(&stacks.fn_).map(|entry| entry.layer.0.as_str()).collect();
-        let packages = ids.into_iter().map(|id| Ok((id.to_owned(), self.layer(id)?))).collect::<Result<BTreeMap<_, _>>>()?;
-        let sets: BTreeSet<&str> = packages.values().flat_map(|layer| layer.details.sets().keys()).map(String::as_str).collect();
-        let key_sets = sets.into_iter().map(|set| Ok((set.to_owned(), self.package(set, PackageType::KeySet)?))).collect::<Result<BTreeMap<_, _>>>()?;
-        Ok(Layers { packages, stacks, key_sets })
     }
 }
 

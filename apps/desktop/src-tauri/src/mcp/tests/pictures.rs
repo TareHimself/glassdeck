@@ -43,12 +43,12 @@ end)
 
 /// A picture with the text beside it.
 pub(super) struct Seen {
-    picture: RgbImage,
+    pub(super) picture: RgbImage,
     pub(super) about: Value,
 }
 
 impl Seen {
-    fn size(&self) -> (u32, u32) {
+    pub(super) fn size(&self) -> (u32, u32) {
         assert_eq!((self.about["width"].as_u64(), self.about["height"].as_u64()), (Some(self.picture.width().into()), Some(self.picture.height().into())));
         self.picture.dimensions()
     }
@@ -65,16 +65,16 @@ impl Seen {
         self.picture.pixels().filter(|pixel| near(pixel.0, like)).count()
     }
 
-    fn logged(&self, from: &str, kind: &str, text: &str) -> bool {
+    pub(super) fn logged(&self, from: &str, kind: &str, text: &str) -> bool {
         self.about["log"].as_array().unwrap().iter().any(|line| line["from"] == from && line["kind"] == kind && line["text"].as_str().unwrap().contains(text))
     }
 }
 
-fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+pub(super) fn near(a: [u8; 3], b: [u8; 3]) -> bool {
     a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 24)
 }
 
-fn differing(a: &RgbImage, b: &RgbImage) -> usize {
+pub(super) fn differing(a: &RgbImage, b: &RgbImage) -> usize {
     assert_eq!(a.dimensions(), b.dimensions());
     a.pixels().zip(b.pixels()).filter(|(a, b)| !near(a.0, b.0)).count()
 }
@@ -95,7 +95,7 @@ async fn see(ai: &mut Ai, tool: &str, arguments: Value) -> Result<Seen, String> 
     Ok(Seen { picture, about: serde_json::from_str(content[1]["text"].as_str().unwrap()).unwrap() })
 }
 
-async fn picture(ai: &mut Ai, arguments: Value) -> Result<Seen, String> {
+pub(super) async fn picture(ai: &mut Ai, arguments: Value) -> Result<Seen, String> {
     see(ai, "picture", arguments).await
 }
 
@@ -344,7 +344,7 @@ fn an_ai_is_told_what_is_allowed_when_it_asks_for_something_else() {
             (json!({ "target": filled, "seconds": 10.5 }), "0 to 10 seconds"),
             (json!({ "target": filled, "seconds": -1 }), "0 to 10 seconds"),
             (json!({ "target": "widget.local.user.nope" }), "the library has no"),
-            (json!({ "target": "layer.local.user.music" }), "`keyboard_picture` shows it with its key sets"),
+            (json!({ "target": "layer.local.user.music", "width": 100 }), "only a widget"),
         ] {
             let refused = picture(ai, asked.clone()).await.map(|_| ()).unwrap_err();
             assert!(refused.contains(allowed), "{asked} says {refused}");
@@ -401,7 +401,7 @@ fn f24_went_down() -> bool {
     unsafe { GetAsyncKeyState(VK_F24.0.into()) != 0 }
 }
 
-const RED: [u8; 3] = [255, 0, 0];
+pub(super) const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const PHOTO: [u8; 3] = [200, 40, 90];
@@ -416,7 +416,7 @@ fn key(id: &str) -> [u32; 4] {
 }
 
 impl Seen {
-    fn on_key(&self, id: &str) -> [u8; 3] {
+    pub(super) fn on_key(&self, id: &str) -> [u8; 3] {
         let [x, y, w, h] = key(id);
         self.at(x + w / 2, y + h * 3 / 4)
     }

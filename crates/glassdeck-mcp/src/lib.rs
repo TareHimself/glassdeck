@@ -17,7 +17,7 @@ pub use keyboard::{AppliedKeyboard, StackedLayer};
 pub use pictures::{
     AboutPicture, Area, ChosenBackground, ChosenPackage, ChosenWidget, KeyboardPictureRequest, LogKind, LogLine, OptionValues, Picture, PictureRequest, PressedKey, RunsOn, StartFrom,
 };
-pub use running::{AppliedLog, AppliedLogLine, ControllerStep, ControllerTest, ControllerTested, RunLog, RunRequest, TestMessage};
+pub use running::{AppliedLog, AppliedLogLine, ControllerStep, ControllerTest, ControllerTested, Filled, FilledKey, RunLog, RunRequest, TestMessage};
 pub use tools::{ApiKind, Call, Tool, Writes, tools};
 
 use serde::{Deserialize, Serialize};

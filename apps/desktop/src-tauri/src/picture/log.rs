@@ -1,4 +1,4 @@
-//! What the scripts of a picture printed, and the errors that stopped them.
+//! What the scripts of a picture printed, the errors that stopped them, and what an AI should know besides.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -17,6 +17,7 @@ pub struct Log(Rc<RefCell<Lines>>);
 struct Lines {
     kept: VecDeque<LogLine>,
     dropped: usize,
+    notes: Vec<String>,
 }
 
 impl Log {
@@ -31,6 +32,17 @@ impl Log {
 
     pub fn error(&self, from: &str, error: &anyhow::Error) {
         self.add(from, LogKind::Error, format!("{error:#}"));
+    }
+
+    pub fn note_once(&self, note: String) {
+        let mut lines = self.0.borrow_mut();
+        if !lines.notes.contains(&note) {
+            lines.notes.push(note);
+        }
+    }
+
+    pub fn notes(&self) -> Vec<String> {
+        self.0.borrow().notes.clone()
     }
 
     /// Takes what the package `from` prints.

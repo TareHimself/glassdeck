@@ -3,12 +3,14 @@
 use std::time::Duration;
 
 use anyhow::{Result, bail, ensure};
-use glassdeck_mcp::{OptionValues, PressedKey};
+use glassdeck_mcp::{OptionValues, PressedKey, TestMessage};
 use glassdeck_package::Kind;
 
 use super::background::Background;
 use super::effect::Effect;
 use super::keys::{self, KeySheet};
+use super::messages::Schedule;
+use super::one_layer::OneLayer;
 use super::presses::Press;
 use super::request::{self, Package};
 use super::stack::Sheet;
@@ -25,6 +27,8 @@ pub struct Asked<'a> {
     pub height: Option<u32>,
     pub options: &'a OptionValues,
     pub keys: Option<&'a [PressedKey]>,
+    /// Only for a layer
+    pub messages: &'a [TestMessage],
     pub run_for: Duration,
 }
 
@@ -34,11 +38,12 @@ pub enum Ran {
     Background(Box<Background>),
     Effect(Box<Effect>),
     KeySet(KeySheet),
+    Layer(Box<OneLayer>),
 }
 
-/// Runs it in real time. A controller and a layer can't run this way.
+/// Runs it in real time. A controller can't run this way.
 pub fn run_package(package: &Package, asked: &Asked, studio: &mut Studio) -> Result<Ran> {
-    let Asked { width, height, options, keys, run_for } = *asked;
+    let Asked { width, height, options, keys, messages, run_for } = *asked;
     let given = keys.unwrap_or_default();
     ensure!(matches!(package.kind, Kind::Widget(_)) || (width.is_none() && height.is_none()), "only a widget has a width and height to choose, and {} isn't one", package.id);
     Ok(match package.kind {
@@ -70,7 +75,12 @@ pub fn run_package(package: &Package, asked: &Asked, studio: &mut Studio) -> Res
             Ran::KeySet(played(sheet, &presses, run_for)?)
         }
         Kind::Controller(_) => bail!("{} is a controller. `test_controller` runs one and says which key layers it turns on", package.id),
-        Kind::Layer(_) => bail!("{} is a layer. `keyboard_picture` shows it with its key sets", package.id),
+        Kind::Layer(_) => {
+            ensure!(options.is_empty(), "{} has no options to choose. The options of its keys are in its manifest.json, and its script gives them to `set_keys`", package.id);
+            let presses = keyboard_presses(given, run_for)?;
+            let schedule = Schedule::for_run(package, messages, run_for, studio)?;
+            Ran::Layer(Box::new(played(OneLayer::start(package, schedule, studio)?, &presses, run_for)?))
+        }
     })
 }
 
@@ -100,6 +110,7 @@ impl Ran {
                 sheet.lay_all(&keys.layers());
                 sheet.png()
             }
+            Ran::Layer(layer) => layer.sheet().jpeg(),
         }
     }
 }

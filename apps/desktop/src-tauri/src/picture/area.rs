@@ -2,11 +2,12 @@
 
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::background::Background;
 use super::effect::Effect;
-use super::keys::LayeredKeys;
+use super::layer_scripts::Hosts;
+use super::layered_keys::LayeredKeys;
 use super::presses::KeyChange;
 use super::setup::{Chosen, Setup};
 use super::stack::Sheet;
@@ -39,7 +40,7 @@ impl KeyArea {
             Ok((widget, place.x, place.y))
         });
         let widgets = widgets.collect::<Result<Vec<_>>>()?;
-        let keys = LayeredKeys::start(&setup.layers, studio)?;
+        let keys = LayeredKeys::start(&setup.layers, Hosts::Run, studio).context("there is no picture")?;
         Ok(Self { background: background.transpose()?, effect: effect.transpose()?, widgets, keys })
     }
 

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::running::TestMessage;
+
 const DEFAULT_SECONDS: f64 = 0.2;
 
 fn default_seconds() -> f64 {
@@ -26,6 +28,9 @@ pub struct PictureRequest {
     pub options: OptionValues,
     #[serde(default)]
     pub keys: Option<Vec<PressedKey>>,
+    /// Only for a layer, in place of its `host.luau`
+    #[serde(default)]
+    pub messages: Vec<TestMessage>,
     #[serde(default = "default_seconds")]
     pub seconds: f64,
 }
