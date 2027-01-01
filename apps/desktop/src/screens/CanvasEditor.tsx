@@ -20,8 +20,9 @@ import { CardSideNote, editorClass, EditorUnopened, EditorActions } from "../com
 import pageStyles from "../components/Page.module.css";
 import { MediaStage, PlayButton, mediaClass } from "../components/MediaParts";
 import { LiveInputs } from "../components/LiveInputs";
+import { t } from "../texts";
 
-const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
+const LIBRARY = { to: "/backgrounds", label: t("common.backgrounds") };
 const FILES = ["canvas.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
 /** How long the button says the preview was set */
 const PREVIEW_SET_SHOWN_MS = 1500;
@@ -31,14 +32,14 @@ type Frame = { state: "none" } | { state: "frame"; time: number };
 function statusOf(check: Check<CanvasCheck>): { tone: StatusTone; line: string; details: string[] } {
   switch (check.state) {
     case "checking":
-      return { tone: undefined, line: "Checking…", details: [] };
+      return { tone: undefined, line: t("common.checking"), details: [] };
     case "unavailable":
-      return { tone: "problem", line: `The checks didn't run: ${check.reason}`, details: [] };
+      return { tone: "problem", line: t("checks.didntRun", { reason: check.reason }), details: [] };
     case "done": {
       const { shader_error, problems } = check.result;
-      if (shader_error) return { tone: "problem", line: "Slang didn't compile", details: [shader_error] };
-      if (problems.length > 0) return { tone: "problem", line: `Slang compiled, luau-check: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}`, details: problems };
-      return { tone: "ok", line: "Slang compiled, luau-check: no problems", details: [] };
+      if (shader_error) return { tone: "problem", line: t("checks.slangFailed"), details: [shader_error] };
+      if (problems.length > 0) return { tone: "problem", line: t("checks.slangCompiledProblems", { count: problems.length }), details: problems };
+      return { tone: "ok", line: t("checks.slangCompiledNoProblems"), details: [] };
     }
   }
 }
@@ -194,38 +195,38 @@ export function CanvasEditor({ id }: { id: string }) {
         />
 
         <div className={editorClass.previewSide}>
-          <Stack as="section" gap="md" aria-label="Preview">
+          <Stack as="section" gap="md" aria-label={t("common.preview")}>
             <MediaStage tone="sunken">
-              <canvas ref={live.ref} className={mediaClass.fill} aria-label={`${background.title} preview`} data-hidden={frame.state !== "frame" || undefined} />
+              <canvas ref={live.ref} className={mediaClass.fill} aria-label={t("library.previewOf", { title: background.title })} data-hidden={frame.state !== "frame" || undefined} />
               {showArea && layout && <div className={mediaClass.areaOutline} style={placed(layout.widget_area)} />}
               {showKeys && layout?.keys.map((key, i) => <div key={i} className={mediaClass.keyOutline} style={placed(key)} />)}
               <RunNote status={runStatus} />
             </MediaStage>
             <Inline gap="sm" wrap>
               <PlayButton playing={playing} disabled={false} onClick={togglePlay} />
-              <Button onClick={() => void commands.restartCanvas()}>Restart</Button>
+              <Button onClick={() => void commands.restartCanvas()}>{t("canvasEditor.restart")}</Button>
               <Text mono size="sm" tone="muted" className="px-sm" style={{ whiteSpace: "nowrap" }}>
-                frame.time {frame.state === "frame" ? frame.time.toFixed(2) : "0.00"} s
+                {t("canvasEditor.frameTime", { seconds: frame.state === "frame" ? frame.time.toFixed(2) : "0.00" })}
               </Text>
               <Button disabled={frame.state !== "frame"} onClick={() => frame.state === "frame" && void choosePreviewFrame(frame.time)}>
-                {previewSet ? "Preview set" : "Use this frame"}
+                {previewSet ? t("canvasEditor.previewSet") : t("common.useThisFrame")}
               </Button>
               <div className="flex-1" />
               <Button aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)}>
-                Keys
+                {t("common.keys")}
               </Button>
               <Button aria-pressed={showArea} onClick={() => setShowArea(!showArea)}>
-                Widget area
+                {t("canvasEditor.widgetArea")}
               </Button>
             </Inline>
           </Stack>
 
-          <Card label="Inputs" title="Inputs, live" side={<CardSideNote>set by keyboard.luau</CardSideNote>}>
+          <Card label={t("canvasEditor.inputs")} title={t("canvasEditor.inputsLive")} side={<CardSideNote>{t("canvasEditor.setByKeyboardLuau")}</CardSideNote>}>
             <LiveInputs colors={colors.map((input) => ({ name: input.name, hex: hexOf(input.values) }))} numbers={numbers.map((input) => ({ name: input.name, text: numbersOf(input.values), wide: input.values.length > VECTOR_WIDTH }))} />
           </Card>
 
           {hasOptions && (
-            <Card label="Options" title="Options" side={<CardSideNote>from config.luau</CardSideNote>}>
+            <Card label={t("common.options")} title={t("common.options")} side={<CardSideNote>{t("canvasEditor.fromConfigLuau")}</CardSideNote>}>
               {secret.problem && (
                 <Text mono size="xs" tone="danger" style={{ overflowWrap: "anywhere" }}>
                   {secret.problem}

@@ -11,6 +11,7 @@ import { describeLibraryError } from "../library";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
 import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "../components/backgroundKinds";
 import { VideoCutter, type Chosen, type Cut } from "../components/VideoCutter";
+import { t } from "../texts";
 
 function FilePicker({ label, path, choose, children }: { label: string; path?: string; choose: ReactNode; children?: ReactNode }) {
   return (
@@ -138,7 +139,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
   const chosenVideo: Chosen | null = video && cut ? { ...video, cut } : null;
 
   return (
-    <Dialog title="New background" width={880} onClose={onClose} header={<Segments compact label="Type" options={KINDS} value={kind} onChange={setKind} />}>
+    <Dialog title={t("newBackground.newBackground")} width={880} onClose={onClose} header={<Segments compact label={t("common.type")} options={KINDS} value={kind} onChange={setKind} />}>
       <NewItemColumns
         preview={
           <>
@@ -151,8 +152,8 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
             {kind === "video" && (chosenVideo ? <VideoCutter video={chosenVideo} onCut={setCut} /> : <PreviewStage />)}
             {kind === "image" && (
               <PreviewStage>
-                {picture && <img className={newItemClass.fill} alt="How the picture fills the keyboard" src={`data:image/jpeg;base64,${picture.value}`} />}
-                {pictures.picking.state === "loading" && <Loading label="Fitting the picture to the keyboard" />}
+                {picture && <img className={newItemClass.fill} alt={t("newBackground.pictureAlt")} src={`data:image/jpeg;base64,${picture.value}`} />}
+                {pictures.picking.state === "loading" && <Loading label={t("newBackground.fittingPicture")} />}
               </PreviewStage>
             )}
           </>
@@ -162,11 +163,11 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
 
           {kind === "image" && (
             <FilePicker
-              label="Image file"
+              label={t("newBackground.imageFile")}
               path={pictures.picking.state === "loading" ? pictures.picking.path : picture?.path}
               choose={
                 <Button size="sm" disabled={pictures.busy} onClick={() => void pictures.choose()}>
-                  {chooseLabel(pictures.picking, "Choose")}
+                  {chooseLabel(pictures.picking, t("common.choose"))}
                 </Button>
               }
             />
@@ -174,11 +175,11 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
 
           {kind === "video" && (
             <FilePicker
-              label="Video file"
+              label={t("newBackground.videoFile")}
               path={video?.path}
               choose={
                 <Button size="sm" onClick={() => void chooseVideo()}>
-                  Choose
+                  {t("common.choose")}
                 </Button>
               }
             >
@@ -189,12 +190,12 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
                     <span>
                       {video.facts.width} × {video.facts.height}
                     </span>
-                    <span>{Math.round(video.facts.fps ?? 0)} fps</span>
+                    <span>{t("common.fps", { fps: Math.round(video.facts.fps ?? 0) })}</span>
                     {video.facts.length !== null && <span>{clock(video.facts.length)}</span>}
                   </Inline>
                   {cut && reencodes(video.facts, cut) && (
                     <Text size="xs" className="text-note">
-                      Cropped and re-encoded on create
+                      {t("newBackground.croppedOnCreate")}
                     </Text>
                   )}
                 </>
@@ -203,7 +204,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
           )}
       </NewItemColumns>
 
-      <NewItemEnd item={item} create={kind === "video" ? "Convert" : "Create"} ready={content() !== null} onCreate={() => void create()} onClose={onClose}>
+      <NewItemEnd item={item} create={kind === "video" ? t("newBackground.convert") : t("newBackground.create")} ready={content() !== null} onCreate={() => void create()} onClose={onClose}>
         {kind === "image" && pictures.problem && <Problem>{describeLibraryError(pictures.problem)}</Problem>}
       </NewItemEnd>
     </Dialog>

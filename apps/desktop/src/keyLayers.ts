@@ -3,6 +3,7 @@ import { create } from "zustand";
 import type { Listed } from "./library";
 import { importsOf, useImportCount } from "./imports";
 import { commands, type KeySetSummary, type Layer, type LayerItem, type LayerPriority, type OnKey, type Placed, type SetKey, type StackEntry, type Theme, type UnreadablePackage, type Value } from "./bindings";
+import { t } from "./texts";
 
 type Library<T> = Listed<{ items: T[]; unreadable: UnreadablePackage[] }>;
 
@@ -63,14 +64,12 @@ export function placedOf(set: string, key: SetKey): Placed {
 
 export const optionsOf = (placed: Placed): Record<string, Value> => (placed.type === "action" ? placed.options : {});
 
-export function keysLabel(n: number): string {
-  return `${n} ${n === 1 ? "key" : "keys"}`;
-}
+export const keysLabel = (count: number): string => t("keyLayers.keys", { count });
 
 export const PRIORITIES: { id: LayerPriority; name: string }[] = [
-  { id: "high", name: "High" },
-  { id: "normal", name: "Normal" },
-  { id: "low", name: "Low" },
+  { id: "high", name: t("keyLayers.high") },
+  { id: "normal", name: t("keyLayers.normal") },
+  { id: "low", name: t("keyLayers.low") },
 ];
 
 export const priorityOf = (entry: StackEntry): LayerPriority => entry.priority ?? "normal";
@@ -263,5 +262,5 @@ export function usePlacedFaces(sets: KeySetSummary[], layers: KeysOnLayer[], wit
 
 /** What pressing a key does, in a few words. */
 export function whatKeyDoes(key: SetKey): string {
-  return key.prevents_default ? "Replaces the key's own code" : "The key still types as usual";
+  return key.prevents_default ? t("keyLayers.replacesKeyCode") : t("keyLayers.keyStillTypes");
 }

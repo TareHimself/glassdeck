@@ -6,6 +6,7 @@ import { BackgroundThumb, thumbClass } from "../components/Thumbs";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { useChooseSecret } from "../secrets";
 import { CONFIG_SCRIPT, useOptionsPanel } from "../sourceEditor";
+import { t } from "../texts";
 
 
 /** The canvas background's `config.luau`, or null when it has none (or isn't a canvas). */
@@ -48,13 +49,13 @@ export function BackgroundOptionsDrawer({
   const secret = useChooseSecret(background.id);
 
   return (
-    <Surface as="section" aria-label={`${background.title} options`} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>
+    <Surface as="section" aria-label={t("backgrounds.optionsOf", { title: background.title })} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>
       <Inline gap="md" className="px-lg py-lg" style={{ borderBottom: "1px solid var(--line)" }}>
         <BackgroundThumb className={thumbClass.small} background={background} values={chosen} />
         <Stack gap="0" grow>
           <Text weight="semibold">{background.title}</Text>
           <Text size="xs" tone="muted">
-            Background options
+            {t("backgrounds.backgroundOptions")}
           </Text>
         </Stack>
         <CloseBox onClick={onClose} />
@@ -82,10 +83,10 @@ export function BackgroundOptionsDrawer({
         )}
       </div>
       <Inline gap="sm" wrap className="px-lg py-md" style={{ borderTop: "1px solid var(--line)" }}>
-        <Button onClick={() => onChange({})}>Reset to defaults</Button>
+        <Button onClick={() => onChange({})}>{t("backgrounds.resetToDefaults")}</Button>
         <div className="flex-1" />
         <Button variant="primary" onClick={onClose}>
-          Done
+          {t("common.done")}
         </Button>
       </Inline>
     </Surface>

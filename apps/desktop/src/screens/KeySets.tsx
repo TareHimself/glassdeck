@@ -8,6 +8,7 @@ import { itemsOf, keysLabel, layerDraftOf, useFaces, useKeySets, withLayerDraft,
 import { describeLibraryError, describeUnreadable } from "../library";
 import { NewKeySetDialog } from "./NewKeySetDialog";
 import { useHeaderSearch } from "../components/HeaderSearch";
+import { t } from "../texts";
 
 const SHOWN_KEYS = 4;
 
@@ -55,18 +56,18 @@ function KeySetCard({ set, use, faceOf }: { set: KeySetSummary; use: CardUse; fa
             {keysLabel(set.keys.length)}
           </Text>
           {use.kind === "edit" && (
-            <ButtonLink size="sm" className="relative z-1" to={`/key-sets/${set.id}`} aria-label={`Edit ${set.title}`}>
-              Edit
+            <ButtonLink size="sm" className="relative z-1" to={`/key-sets/${set.id}`} aria-label={t("keySets.edit", { title: set.title })}>
+              {t("common.edit")}
             </ButtonLink>
           )}
           {use.kind === "add" && use.inLayer && (
             <Text size="xs" tone="faint">
-              In this layer
+              {t("keySets.inThisLayer")}
             </Text>
           )}
           {use.kind === "add" && !use.inLayer && (
             <Button size="sm" variant="primary" onClick={use.onAdd}>
-              Add
+              {t("common.add")}
             </Button>
           )}
         </Inline>
@@ -83,7 +84,7 @@ function KeySetGrid({ children }: { children: ReactNode }) {
   );
 }
 
-const useSearch = (sets: KeySetSummary[]) => useHeaderSearch(sets, (set) => set.title, "key sets");
+const useSearch = (sets: KeySetSummary[]) => useHeaderSearch(sets, (set) => set.title, "keySets");
 
 /** The key sets: the built-in ones, and the library's, each to edit in the code editor. */
 export function KeySets() {
@@ -96,11 +97,11 @@ export function KeySets() {
     <Stack gap="lg">
       <Inline gap="lg" wrap as="header">
         <Title className="flex-1">
-          Key sets
+          {t("common.keySets")}
         </Title>
         {box}
         <Button variant="primary" onClick={() => setCreating(true)}>
-          New key set
+          {t("keySets.newKeySet")}
         </Button>
       </Inline>
 
@@ -138,7 +139,7 @@ export function ChooseKeySet() {
       <Inline gap="lg" wrap as="header">
         <div className="flex-1">
           <QuietButton onClick={() => backTo({ ...draft, picked: null })}>← {layer.title}</QuietButton>
-          <Title>Add a key set</Title>
+          <Title>{t("keySets.addAKeySet")}</Title>
         </div>
         {box}
       </Inline>

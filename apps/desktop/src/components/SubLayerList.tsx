@@ -6,6 +6,7 @@ import { keysOf } from "../subLayers";
 import { Button, IconButton, Menu, MenuItem, PlainButton, Text, Tooltip } from "../ui";
 import { announcements, belowMiddle, underPointer, useDragSensors } from "./Drag";
 import styles from "./SubLayerList.module.css";
+import { t } from "../texts";
 
 type Drop = { over: string; after: boolean };
 
@@ -18,7 +19,7 @@ export type SubLayerActions = {
   remove: (name: string) => void;
 };
 
-const MOVED = announcements("moved to where");
+const MOVED = announcements("drag.movedToWhere");
 
 function dropOf(event: DragMoveEvent): Drop | null {
   const over = event.over?.data.current as { name: string } | undefined;
@@ -28,7 +29,7 @@ function dropOf(event: DragMoveEvent): Drop | null {
 function Grip({ name }: { name: string }) {
   const { setNodeRef, listeners, attributes } = useDraggable({ id: name, data: { name } });
   return (
-    <PlainButton className={styles.grip} ref={setNodeRef} {...attributes} {...listeners} aria-label={`Drag ${name} to reorder`}>
+    <PlainButton className={styles.grip} ref={setNodeRef} {...attributes} {...listeners} aria-label={t("layerEditor.dragToReorder", { name })}>
       <GripIcon />
     </PlainButton>
   );
@@ -36,8 +37,8 @@ function Grip({ name }: { name: string }) {
 
 function OnByDefault({ name, on, onToggle }: { name: string; on: boolean; onToggle: () => void }) {
   return (
-    <Tooltip label={on ? "On by default" : "Off by default"} align="end">
-      <button type="button" role="switch" aria-checked={on} aria-label={`${name} on by default`} className={styles.toggle} onClick={onToggle}>
+    <Tooltip label={on ? t("layerEditor.onByDefault") : t("layerEditor.offByDefault")} align="end">
+      <button type="button" role="switch" aria-checked={on} aria-label={t("layerEditor.onByDefaultNamed", { name })} className={styles.toggle} onClick={onToggle}>
         <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <circle className={styles.ring} cx="10" cy="10" r="9" strokeWidth="1.8" />
           {on && <circle className={styles.dot} cx="10" cy="10" r="5" />}
@@ -67,14 +68,14 @@ function Row({ subLayer, picked, last, moving, drop, actions }: RowProps) {
         <Menu
           label={name}
           trigger={
-            <IconButton size="xxs" aria-label={`More for ${name}`}>
+            <IconButton size="xxs" aria-label={t("layerEditor.moreFor", { name })}>
               <MoreIcon />
             </IconButton>
           }
         >
-          <MenuItem onSelect={() => actions.rename(name)}>Rename</MenuItem>
+          <MenuItem onSelect={() => actions.rename(name)}>{t("common.rename")}</MenuItem>
           <MenuItem danger disabled={last} onSelect={() => actions.remove(name)}>
-            Delete
+            {t("common.delete")}
           </MenuItem>
         </Menu>
       )}
@@ -90,7 +91,7 @@ export function SubLayerList({ subLayers, picked, actions }: { subLayers: SubLay
   return (
     <>
       <span aria-hidden="true" className={styles.heading}>
-        On by default
+        {t("layerEditor.onByDefault")}
       </span>
       <DndContext
         sensors={sensors}
@@ -105,7 +106,7 @@ export function SubLayerList({ subLayers, picked, actions }: { subLayers: SubLay
         }}
         onDragCancel={() => setDrag(null)}
       >
-        <div className={styles.rows} role="group" aria-label="Sub-layers">
+        <div className={styles.rows} role="group" aria-label={t("layerEditor.subLayers")}>
           {subLayers.map((subLayer) => (
             <Row
               key={subLayer.name}
@@ -121,7 +122,7 @@ export function SubLayerList({ subLayers, picked, actions }: { subLayers: SubLay
       </DndContext>
       <Button size="sm" className="m-xs" onClick={actions.add}>
         <AddIcon />
-        Add sub-layer
+        {t("layerEditor.addSubLayer")}
       </Button>
     </>
   );

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { commands, events, type Event, type GlassdeckOffer, type GlassdeckdError, type GlassdeckdUpdate, type KeyboardLink, type Status, type StreamEntry, type Theme } from "./bindings";
+import { t } from "./texts";
 
 export type Connection =
   | { state: "connecting" }
@@ -61,15 +62,15 @@ function applyEvent(current: Connection, event: Event): Connection {
 export function describeError(error: GlassdeckdError): string {
   switch (error.kind) {
     case "not_running":
-      return "glassdeckd isn't running";
+      return t("connection.glassdeckdNotRunning");
     case "wont_start":
-      return "glassdeckd won't start. The app log has the details.";
+      return t("connection.glassdeckdWontStart");
     case "unreachable":
-      return "glassdeckd isn't answering.";
+      return t("connection.glassdeckdNotAnswering");
     case "refused":
       return error.error.error;
     case "bad_answer":
-      return "glassdeckd sent an answer the app can't read.";
+      return t("connection.glassdeckdBadAnswer");
   }
 }
 
@@ -79,15 +80,15 @@ export function keyboardProblem(link: KeyboardLink): string | null {
     case "connected":
       return null;
     case "unreachable":
-      return "The keyboard isn't answering. Check that it's on and on the same network as this PC.";
+      return t("connection.keyboardUnreachable");
     case "incompatible":
       switch (link.behind) {
         case "keyboard":
-          return "The keyboard's Glassdeck software is older than this PC's. Update the keyboard, then apply again.";
+          return t("connection.keyboardOlder");
         case "glassdeck":
-          return "This PC's Glassdeck is older than the keyboard's. Update it, then apply again.";
+          return t("connection.pcOlder");
         case "unknown":
-          return "The keyboard and this PC have different builds of Glassdeck. Use the same build on both, then apply again.";
+          return t("connection.differentBuilds");
       }
   }
 }
@@ -100,13 +101,13 @@ function mismatchLabel(look: BuildLook): string {
   switch (look) {
     case "checking":
     case "glassdeckd_unknown":
-      return "Checking versions";
+      return t("connection.checkingVersions");
     case "update":
-      return "Keyboard needs an update";
+      return t("connection.keyboardNeedsAnUpdate");
     case "app_is_older":
-      return "Glassdeck needs an update";
+      return t("connection.glassdeckNeedsAnUpdate");
     default:
-      return "Builds don't match";
+      return t("connection.buildsDontMatch");
   }
 }
 
@@ -114,15 +115,15 @@ function mismatchLabel(look: BuildLook): string {
 export function keyboardLabel(link: KeyboardLink, look: BuildLook): string {
   switch (link.state) {
     case "connected":
-      return "Keyboard connected";
+      return t("connection.keyboardConnected");
     case "unreachable":
-      return "Keyboard not connected";
+      return t("connection.keyboardNotConnected");
     case "incompatible":
       switch (link.behind) {
         case "keyboard":
-          return "Keyboard needs an update";
+          return t("connection.keyboardNeedsAnUpdate");
         case "glassdeck":
-          return "Glassdeck needs an update";
+          return t("connection.glassdeckNeedsAnUpdate");
         case "unknown":
           return mismatchLabel(look);
       }

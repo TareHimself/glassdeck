@@ -7,6 +7,7 @@ import { OptionControls } from "../components/OptionControls";
 import { Button, ButtonLink, Card, Inline, Text, Title } from "../ui";
 import { editorClass } from "../components/EditorParts";
 import { CONFIG_SCRIPT, useOptionsPanel } from "../sourceEditor";
+import { t } from "../texts";
 
 
 /** The selected widget's `config.luau`, read once per widget. */
@@ -51,7 +52,7 @@ function ReadOptions({ id, source, chosen, onChange }: { id: string; source: str
 function NoOptions() {
   return (
     <Text size="sm" tone="muted">
-      This widget has no options.
+      {t("overview.thisWidgetHasNoOptions")}
     </Text>
   );
 }
@@ -74,16 +75,16 @@ export function SelectedWidget({
           {summary?.title ?? widget.package}
         </Title>
         <Button size="compact" variant="danger" onClick={onRemove}>
-          Remove
+          {t("common.remove")}
         </Button>
         {summary && (
           <ButtonLink size="compact" to={`/widgets/${widget.package}`} state={BACK_TO_OVERVIEW}>
-            Edit
+            {t("common.edit")}
           </ButtonLink>
         )}
       </Inline>
       {!summary ? (
-        <Text className={editorClass.failed}>{widget.package} isn't in the library</Text>
+        <Text className={editorClass.failed}>{t("overview.widgetMissing", { package: widget.package })}</Text>
       ) : summary.has_options ? (
         <Options id={widget.package} chosen={widget.options ?? {}} onChange={onOptions} />
       ) : (

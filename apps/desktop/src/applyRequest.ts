@@ -3,6 +3,7 @@ import { sendTheme } from "./applying";
 import { commands, events, type ApplyQuestion, type ChangeRow, type Difference, type Pressed, type SetupChange, type Theme, type ThemePart } from "./bindings";
 import { replaceDraft } from "./draft";
 import { activeTheme, useGlassdeckd } from "./glassdeckd";
+import { t } from "./texts";
 
 /** What an AI asks to apply, as the app last told it: only the app decides how far that is. */
 export const useApplyRequest = create<{ question: ApplyQuestion | null }>(() => ({ question: null }));
@@ -78,28 +79,28 @@ export async function showInOverview(question: ApplyQuestion, toOverview: () => 
 }
 
 const HEADINGS: Record<ThemePart, string> = {
-  key_layers: "Key layers, top first",
-  fn_layers: "Fn layers, top first",
-  controller: "Controller",
-  background: "Background",
-  key_effect: "Key effect",
-  widgets: "Widgets",
+  key_layers: t("applyRequest.keyLayersTopFirst"),
+  fn_layers: t("applyRequest.fnLayersTopFirst"),
+  controller: t("common.controller"),
+  background: t("common.background"),
+  key_effect: t("common.keyEffect"),
+  widgets: t("common.widgets"),
 };
 
-export const headingOf = (part: ThemePart | null): string => (part === null ? "Key sets" : HEADINGS[part]);
+export const headingOf = (part: ThemePart | null): string => (part === null ? t("common.keySets") : HEADINGS[part]);
 
 const DIFFERENCES: Record<Difference, string> = {
-  added: "Added",
-  removed: "Removed",
-  moved: "Moved",
-  resized: "Resized",
-  new_options: "New options",
-  now_controlled: "Set to Controlled",
-  now_always_on: "Set to always on",
-  now_on_pc: "Now on this device",
-  now_on_keyboard: "Now on the keyboard",
-  new_version: "New version",
-  not_on_keyboard: "Not on the keyboard",
+  added: t("applyRequest.added"),
+  removed: t("applyRequest.removed"),
+  moved: t("applyRequest.moved"),
+  resized: t("applyRequest.resized"),
+  new_options: t("applyRequest.newOptions"),
+  now_controlled: t("applyRequest.setToControlled"),
+  now_always_on: t("applyRequest.setToAlwaysOn"),
+  now_on_pc: t("applyRequest.nowOnThisDevice"),
+  now_on_keyboard: t("applyRequest.nowOnTheKeyboard"),
+  new_version: t("applyRequest.newVersion"),
+  not_on_keyboard: t("applyRequest.notOnTheKeyboard"),
 };
 
 /** Such as "Moved, new version". */

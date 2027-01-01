@@ -14,5 +14,5 @@ export { ColorField } from "./colorField";
 export { Select } from "./select";
 export { Tabs } from "./tabs";
 export { Tag } from "./tag";
-export { QuietButton, QuietLink, SectionTitle, Text, TextLink, Title, type TextSize, type TextTone } from "./text";
+export { Emphasized, QuietButton, QuietLink, SectionTitle, Text, TextLink, Title, type TextSize, type TextTone } from "./text";
 export { Toast, useUndoToast, type UndoToast } from "./toast";

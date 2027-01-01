@@ -31,9 +31,10 @@ import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./Backgroun
 import type { OverviewTab, Picture } from "./OverviewPicture";
 import { SelectedWidget } from "./SelectedWidget";
 import { addedWidget } from "./Widgets";
+import { t } from "../texts";
 
-const MISSING_EFFECT = "Missing effect";
-const NO_EFFECT = "None";
+const MISSING_EFFECT = t("overview.missingEffect");
+const NO_EFFECT = t("common.none");
 
 /** The effect's still in the Key effect card, or nothing for None. */
 function EffectThumb({ id }: { id: string }) {
@@ -109,7 +110,7 @@ const RUNS_ON: { value: RunsOn; name: ReactNode }[] = [
           <rect x="1.5" y="5" width="19" height="12" rx="2.5" />
           <path d="M5 9h1M8 9h1M11 9h1M14 9h1M17 9h1M7 13h8" />
         </svg>
-        Keyboard
+        {t("common.keyboard")}
       </>
     ),
   },
@@ -121,7 +122,7 @@ const RUNS_ON: { value: RunsOn; name: ReactNode }[] = [
           <rect x="2" y="3" width="18" height="12" rx="2" />
           <path d="M8 19h6M11 15v4" />
         </svg>
-        This device
+        {t("overview.thisDevice")}
       </>
     ),
   },
@@ -198,20 +199,20 @@ function useArrowNudge(selected: number | null, panel: RefObject<HTMLDivElement 
 function StreamCard({ chosen, attached, streams }: { chosen: string | null; attached: boolean; streams: StreamEntry[] }) {
   return (
     <Card
-      title="Stream"
+      title={t("overview.stream")}
       side={
         <span className={overviewClass.live} data-live={attached || undefined} data-hidden={!chosen || undefined} aria-hidden={!chosen || undefined}>
-          Live
+          {t("overview.live")}
         </span>
       }
     >
       <Select
-        label="Stream"
+        label={t("overview.stream")}
         mono
         value={chosen ?? ""}
         onChange={(stream) => setDraft((d) => ({ ...d, stream: stream || null }))}
         options={[
-          { value: "", label: "None" },
+          { value: "", label: t("common.none") },
           ...(chosen && !attached ? [{ value: chosen, label: chosen }] : []),
           ...streams.map((s) => ({ value: s.name, label: s.name })),
         ]}
@@ -237,7 +238,7 @@ function BackgroundCard({
   onRunsOn: (runsOn: RunsOn) => void;
 }) {
   return (
-    <Card title="Background">
+    <Card title={t("common.background")}>
       <Inline gap="md">
         <BackgroundThumb className={thumbClass.small} background={background} />
         <Text weight="semibold" className="flex-1 min-w-0">
@@ -247,29 +248,29 @@ function BackgroundCard({
       </Inline>
       <Columns cols={3} gap="sm">
         <ButtonLink size="compact" to="/choose/background">
-          Change
+          {t("common.change")}
         </ButtonLink>
         {editable ? (
           <ButtonLink size="compact" to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
-            Edit
+            {t("common.edit")}
           </ButtonLink>
         ) : (
           <Button size="compact" disabled>
-            Edit
+            {t("common.edit")}
           </Button>
         )}
         <Button size="compact" className={overviewClass.optionsButton} disabled={!hasOptions} onClick={onOptions}>
-          Options
+          {t("common.options")}
         </Button>
       </Columns>
-      {runsOn && <Segments fill label="Runs on" options={RUNS_ON} value={runsOn} onChange={onRunsOn} />}
+      {runsOn && <Segments fill label={t("overview.runsOn")} options={RUNS_ON} value={runsOn} onChange={onRunsOn} />}
     </Card>
   );
 }
 
 function EffectCard({ id, title, saved }: { id: string | null; title: string; saved: EffectSummary | undefined }) {
   return (
-    <Card title="Key effect">
+    <Card title={t("common.keyEffect")}>
       <Inline gap="md">
         <div className={overviewClass.effectThumb}>{id && <EffectThumb id={id} />}</div>
         <Text weight="semibold" className="flex-1 min-w-0">
@@ -279,15 +280,15 @@ function EffectCard({ id, title, saved }: { id: string | null; title: string; sa
       </Inline>
       <Columns cols={2} gap="sm">
         <ButtonLink size="compact" to="/choose/effect">
-          Change
+          {t("common.change")}
         </ButtonLink>
         {saved ? (
           <ButtonLink size="compact" to={`/effects/${saved.id}`} state={BACK_TO_OVERVIEW}>
-            Edit
+            {t("common.edit")}
           </ButtonLink>
         ) : (
           <Button size="compact" disabled>
-            Edit
+            {t("common.edit")}
           </Button>
         )}
       </Columns>
@@ -305,7 +306,7 @@ type WidgetsCardProps = {
 
 function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: WidgetsCardProps) {
   return (
-    <Card title="Widgets" list side={<AddLink label="Add widget" to="/choose/widget" />}>
+    <Card title={t("common.widgets")} list side={<AddLink label={t("overview.addWidget")} to="/choose/widget" />}>
       <Stack gap="xs" className="overflow-y-auto" style={{ maxHeight: 232 }}>
         {widgets.map((widget, i) => (
           <PlainButton className={overviewClass.widgetRow} key={i} aria-pressed={selected === i} onClick={() => onSelect(i)}>

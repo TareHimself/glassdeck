@@ -17,10 +17,11 @@ import { useChooseSecret } from "../secrets";
 import { ResourceGallery } from "../components/ResourceGallery";
 import { CardNote, ChoiceGrid, PackageDetails, editorClass, EditorUnopened, EditorActions } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
+import { t } from "../texts";
 
-const LIBRARY = { to: "/widgets", label: "Widgets" };
+const LIBRARY = { to: "/widgets", label: t("common.widgets") };
 const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
-const RESOURCES_TAB = "Resources";
+const RESOURCES_TAB = t("common.resources");
 const PREVIEW_ROOM = { w: 300, h: 200 };
 
 type Frame = { state: "none" } | { state: "frame"; png: string };
@@ -28,17 +29,17 @@ type Frame = { state: "none" } | { state: "frame"; png: string };
 function sizesOf(sizing: Sizing): { name: string; dims: Dims }[] {
   switch (sizing.kind) {
     case "fixed":
-      return [{ name: "Size", dims: sizing.size }];
+      return [{ name: t("common.size"), dims: sizing.size }];
     case "range":
       return [
-        { name: "Min", dims: sizing.min },
-        { name: "Default", dims: sizing.size },
-        { name: "Max", dims: sizing.max },
+        { name: t("common.min"), dims: sizing.min },
+        { name: t("common.default"), dims: sizing.size },
+        { name: t("common.max"), dims: sizing.max },
       ];
     case "any":
       return [
-        { name: "Default", dims: sizing.size },
-        { name: "Max", dims: PANEL_SIZE },
+        { name: t("common.default"), dims: sizing.size },
+        { name: t("common.max"), dims: PANEL_SIZE },
       ];
   }
 }
@@ -171,13 +172,13 @@ export function WidgetEditor() {
 
         <aside className={editorClass.aside}>
           <Card
-            label="Preview"
-            title="Preview"
+            label={t("common.preview")}
+            title={t("common.preview")}
             side={
               size && (
                 <CardNote>
                   {size.w} × {size.h}
-                  {scale < 1 ? `  at ${Math.round(scale * 100)}%` : ""}
+                  {scale < 1 ? `  ${t("widgetEditor.atScale", { percent: Math.round(scale * 100) })}` : ""}
                 </CardNote>
               )
             }
@@ -185,25 +186,25 @@ export function WidgetEditor() {
             <div className={editorClass.wallpaperStage}>
               {size && (
                 <div className={editorClass.outlinedBox} style={{ width: size.w * scale, height: size.h * scale }}>
-                  {frame.state === "frame" && <img alt={`${widget.title} preview`} src={`data:image/png;base64,${frame.png}`} />}
+                  {frame.state === "frame" && <img alt={t("library.previewOf", { title: widget.title })} src={`data:image/png;base64,${frame.png}`} />}
                 </div>
               )}
               <RunNote status={runStatus} />
             </div>
             <ChoiceGrid
-              label="Size"
+              label={t("common.size")}
               choices={sizes.map((s, i) => ({ key: String(i), value: i, name: s.name, detail: `${s.dims.w}×${s.dims.h}` }))}
               chosen={String(sizeIndex)}
               onChoose={setSizeIndex}
             />
           </Card>
 
-          <Card label="Details">
+          <Card label={t("common.details")}>
             <PackageDetails idPrefix="we" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
           </Card>
 
           {panel && !(panel.state === "ready" && panel.items.length === 0) && (
-            <Card label="Options" title="Options" side={<CardNote>from config.luau</CardNote>}>
+            <Card label={t("common.options")} title={t("common.options")} side={<CardNote>{t("widgetEditor.fromConfigLuau")}</CardNote>}>
               {secret.problem && <div className={classes(editorClass.failed, "p-md")}>{secret.problem}</div>}
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={secret.choose} />

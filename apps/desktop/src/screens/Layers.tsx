@@ -13,6 +13,7 @@ import { LibraryProblems } from "../components/LibraryGrid";
 import { describeLibraryError } from "../library";
 import { usePackageActions } from "../packageActions";
 import { useHeaderSearch } from "../components/HeaderSearch";
+import { t } from "../texts";
 
 function TrashIcon() {
   return (
@@ -36,7 +37,7 @@ function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: Panel
       {layout && (
         <MiniKeyboard
           layout={layout}
-          label={`${layer.title} on the keyboard`}
+          label={t("layers.onTheKeyboard", { title: layer.title })}
           placed={(i) => {
             const slot = layout.slots[i];
             const placed = slot ? shown[slot] : undefined;
@@ -51,22 +52,22 @@ function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: Panel
         </Text>
         {use.kind === "edit" && (
           <>
-            <ButtonLink size="sm" to={`/layers/${id}`} aria-label={`Edit ${layer.title}`}>
-              Edit
+            <ButtonLink size="sm" to={`/layers/${id}`} aria-label={t("layers.edit", { title: layer.title })}>
+              {t("common.edit")}
             </ButtonLink>
-            <IconButton aria-label={`Delete ${layer.title}`} title="Delete layer" onClick={use.onDelete}>
+            <IconButton aria-label={t("layers.delete", { title: layer.title })} title={t("layers.deleteLayer")} onClick={use.onDelete}>
               <TrashIcon />
             </IconButton>
           </>
         )}
         {use.kind === "add" && use.added && (
           <Text size="xs" tone="muted">
-            Added
+            {t("layers.added")}
           </Text>
         )}
         {use.kind === "add" && !use.added && (
-          <Button size="sm" variant="primary" aria-label={`Add ${layer.title}`} onClick={use.onAdd}>
-            Add
+          <Button size="sm" variant="primary" aria-label={t("layers.add", { title: layer.title })} onClick={use.onAdd}>
+            {t("common.add")}
           </Button>
         )}
       </Inline>
@@ -95,12 +96,12 @@ export function Layers() {
     <Stack gap="lg">
       <Inline gap="lg" wrap as="header">
         <Title className="flex-1">
-          Layers
+          {t("common.layers")}
         </Title>
         {box}
-        <Button onClick={() => void importDeck()}>Import .deck</Button>
+        <Button onClick={() => void importDeck()}>{t("common.importDeck")}</Button>
         <ButtonLink variant="primary" to="/layers/new">
-          New layer
+          {t("layers.newLayer")}
         </ButtonLink>
       </Inline>
 
@@ -139,8 +140,8 @@ export function ChooseLayer() {
     <Stack gap="lg">
       <Inline gap="lg" wrap as="header">
         <div className="flex-1">
-          <QuietButton onClick={() => back()}>← Key layers</QuietButton>
-          <Title>Add a layer</Title>
+          <QuietButton onClick={() => back()}>{t("layers.keyLayers")}</QuietButton>
+          <Title>{t("layers.addALayer")}</Title>
         </div>
         {box}
       </Inline>

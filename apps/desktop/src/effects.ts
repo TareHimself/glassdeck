@@ -16,8 +16,9 @@ import { importsOf, useImportCount } from "./imports";
 import { Latest } from "./latest";
 import { describeLibraryError, useListed } from "./library";
 import { nextPreviewRun } from "./previews";
+import { t } from "./texts";
 
-export const RING_TITLE = "Ring";
+export const RING_TITLE = t("effects.ring");
 /** The keys the effect strips show, in this order */
 const STRIP_LABELS = ["H", "J", "K", "L"];
 /** The key a still shows a press of */

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { Inline, Text, TextLink, Title } from "../ui";
+import { t } from "../texts";
 
 /** `state` is what the page it goes back to was opened with. */
 export type Back = { to: string; label: string; state?: unknown };
@@ -18,7 +19,7 @@ export function useBack(fallback: Back): Back {
 }
 
 /** Link state that makes the opened page's back link return to the Overview. */
-export const BACK_TO_OVERVIEW = { back: { to: "/", label: "Overview" } satisfies Back };
+export const BACK_TO_OVERVIEW = { back: { to: "/", label: t("common.overview") } satisfies Back };
 
 export function PageHeader(props: { title: ReactNode; back?: Back; id?: string; actions?: ReactNode }) {
   return (

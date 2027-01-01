@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { PlainButton } from "./button";
+import { t } from "../texts";
 
 const TOAST_MS = 6000;
 
@@ -30,7 +31,7 @@ export function Toast({ toast, bottom, onClose }: { toast: UndoToast | null; /**
           void toast.undo();
         }}
       >
-        Undo
+        {t("common.undo")}
       </PlainButton>
     </div>
   );

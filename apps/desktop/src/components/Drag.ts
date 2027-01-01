@@ -1,4 +1,5 @@
 import { closestCenter, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors, type Active, type Announcements, type CollisionDetection, type DragMoveEvent, type Modifier, type Over } from "@dnd-kit/core";
+import { t } from "../texts";
 
 /** A press moves this far before it becomes a drag, so a click on a drag handle stays a click. */
 const DRAG_START_PX = 4;
@@ -11,16 +12,16 @@ export function useDragSensors() {
 export const underPointer: CollisionDetection = (args) => (args.pointerCoordinates ? pointerWithin(args) : closestCenter(args));
 
 /** What a screen reader hears during a drag, from each draggable's and drop target's `name` data. */
-export function announcements(verb: string): Announcements {
+export function announcements(landed: "drag.movedTo" | "drag.movedToWhere" | "drag.placedOn"): Announcements {
   const named = (item: { data: { current?: Record<string, unknown> } } | null) => {
     const name = item?.data.current?.name;
     return typeof name === "string" ? name : "";
   };
   return {
-    onDragStart: ({ active }) => `Picked up ${named(active)}.`,
-    onDragOver: ({ active, over }) => (over ? `${named(active)} is over ${named(over)}.` : `${named(active)} is over nothing.`),
-    onDragEnd: ({ active, over }) => (over ? `${named(active)} ${verb} ${named(over)}.` : `${named(active)} put back.`),
-    onDragCancel: ({ active }) => `${named(active)} put back.`,
+    onDragStart: ({ active }) => t("drag.pickedUp", { name: named(active) }),
+    onDragOver: ({ active, over }) => (over ? t("drag.isOver", { name: named(active), over: named(over) }) : t("drag.isOverNothing", { name: named(active) })),
+    onDragEnd: ({ active, over }) => (over ? t(landed, { name: named(active), over: named(over) }) : t("drag.putBack", { name: named(active) })),
+    onDragCancel: ({ active }) => t("drag.putBack", { name: named(active) }),
   };
 }
 

@@ -13,8 +13,9 @@ import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEditor";
 import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
 import { EditorUnopened, EditorActions } from "../components/EditorParts";
+import { t } from "../texts";
 
-const LIBRARY = { to: "/key-sets", label: "Key sets" };
+const LIBRARY = { to: "/key-sets", label: t("common.keySets") };
 const CONFIG = "config.luau";
 const SCRIPT = "keyboard.luau";
 const SCRIPT_ORDER = [CONFIG, SCRIPT];
@@ -37,7 +38,7 @@ function freeId(prefix: string, taken: string[]): string {
   for (let n = 1; ; n++) if (!taken.includes(`${prefix}_${n}`)) return `${prefix}_${n}`;
 }
 
-const NEW_SCRIPTED_TITLE = "New scripted key";
+const NEW_SCRIPTED_TITLE = t("keySetEditor.newScriptedKey");
 
 const scriptedKeyConfig = (id: string) => `action("${id}", "${NEW_SCRIPTED_TITLE}", { prevents_default = true })\n`;
 
@@ -114,7 +115,7 @@ export function KeySetEditor() {
     edited: (summary) => JSON.stringify(designedOf(summary)) !== JSON.stringify(designed),
     refuse: (): LibraryError | null => {
       const lookless = designedRef.current.find((key) => !key.design.look);
-      return lookless ? { kind: "invalid_title", reason: `Pick a look for ${lookless.title}` } : null;
+      return lookless ? { kind: "invalid_title", reason: t("keySetEditor.pickALookFor", { title: lookless.title }) } : null;
     },
   });
   const { loaded, files, setFiles, check } = editor;
@@ -151,7 +152,7 @@ export function KeySetEditor() {
   const highlighted = useMemo(() => (pickedScript ? keyLines(open, pickedScript) : NO_LINES), [open, pickedScript]);
   const lookUsers = (file: ResourceFile) => {
     const users = designed.filter((key) => key.design.look === file.path).map((key) => key.title);
-    return users.length > 0 ? `Look of ${users.join(", ")}` : null;
+    return users.length > 0 ? t("keySetEditor.lookOf", { keys: users.join(", ") }) : null;
   };
 
   if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
@@ -184,7 +185,7 @@ export function KeySetEditor() {
 
   const addDesigned = () => {
     const keyId = freeId("key", takenIds);
-    setDesigned((keys) => [...keys, { id: keyId, title: "New key", design: { look: looks[0]?.path ?? "", tint: null } }]);
+    setDesigned((keys) => [...keys, { id: keyId, title: t("keySetEditor.newKey"), design: { look: looks[0]?.path ?? "", tint: null } }]);
     setPicked({ kind: "designed", id: keyId });
     setKeyTab("designed");
     setKeyQuery("");
@@ -244,11 +245,11 @@ export function KeySetEditor() {
       <div style={{ display: "grid", gap: "var(--space-lg)", alignItems: "start", ...(narrow ? NARROW : WIDE) }}>
         <div style={{ gridArea: "switch", justifySelf: "start" }}>
           <Segments
-            label="Editing"
+            label={t("keySetEditor.editing")}
             compact
             options={[
-              { value: "editor", name: "Editor" },
-              { value: "resources", name: "Resources" },
+              { value: "editor", name: t("keySetEditor.editor") },
+              { value: "resources", name: t("common.resources") },
             ]}
             value={mode}
             onChange={setMode}
@@ -257,11 +258,11 @@ export function KeySetEditor() {
 
         <Stack gap="0" className="min-w-0" style={{ gridArea: "main", alignSelf: "stretch" }}>
           {mode === "resources" ? (
-            <Surface as="section" aria-label="Resources" className={keySetClass.resources}>
+            <Surface as="section" aria-label={t("common.resources")} className={keySetClass.resources}>
               <ResourceGallery id={id} files={files} shown sides="keyboard" first={designedKey?.design.look} usedBy={lookUsers} onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />
             </Surface>
           ) : designedKey ? (
-            <Card label="Design">
+            <Card label={t("keySetEditor.design")}>
               <Stack gap="lg">
                 <Inline gap="lg">
                   <LookPicker setId={id} looks={looks} thumbs={thumbs} chosen={designedKey.design.look} onPick={(look) => editDesigned({ look })} onAdd={() => void addLook()}>
@@ -269,17 +270,17 @@ export function KeySetEditor() {
                   </LookPicker>
                   <Stack gap="sm" grow>
                     <Text as="label" size="sm" tone="muted" weight="semibold" htmlFor="dk-title">
-                      Title
+                      {t("common.title")}
                     </Text>
                     <Input id="dk-title" type="text" variant="compact" value={designedKey.title} onChange={(e) => editDesigned({ title: e.target.value })} />
                     <Text mono size="xs" tone="faint">
-                      {designedKey.id} · {designedKey.design.look ? lookName(designedKey.design.look) : "No look"}
+                      {designedKey.id} · {designedKey.design.look ? lookName(designedKey.design.look) : t("keySetEditor.noLook")}
                     </Text>
                   </Stack>
                 </Inline>
                 <Inline gap="sm" wrap>
                   <Text as="label" size="xs" tone="muted" htmlFor="dk-tint" style={{ width: 80 }}>
-                    Tint
+                    {t("keySetEditor.tint")}
                   </Text>
                   <ColorField id="dk-tint" value={designedKey.design.tint} alpha onChange={(tint) => editDesigned({ tint })} />
                   {designedKey.design.tint && <ClearTint onClick={() => editDesigned({ tint: null })} />}
@@ -295,13 +296,13 @@ export function KeySetEditor() {
               {...sourceProps(editor, log, id, definitions)}
               status={luauStatus(check)}
               highlighted={highlighted}
-              tips={{ [CONFIG]: "Declares the scripted keys and their options", [SCRIPT]: "Runs the scripted keys" }}
+              tips={{ [CONFIG]: t("keySetEditor.configTip"), [SCRIPT]: t("keySetEditor.keyboardTip") }}
             />
           )}
         </Stack>
 
         <Stack as="aside" gap="lg" className="min-w-0" style={{ gridArea: "side" }}>
-          <Card label="Preview" title="Preview" side={<Text size="xs" tone="muted">Click to press</Text>}>
+          <Card label={t("common.preview")} title={t("common.preview")} side={<Text size="xs" tone="muted">{t("keySetEditor.clickToPress")}</Text>}>
             <PressStage label={current?.title ?? null} down={pressed} onPress={press}>
               {current && face(current.kind, current.id, current.title, 72, pressed)}
             </PressStage>
@@ -309,25 +310,25 @@ export function KeySetEditor() {
         </Stack>
 
         <div className="min-w-0" style={{ gridArea: "keys" }}>
-          <Card label="Keys in this set">
+          <Card label={t("keySetEditor.keysInThisSet")}>
             <Stack gap="md">
             <Inline gap="sm">
               <div className="flex-1 min-w-0">
                 <Segments
-                  label="Kind of key"
+                  label={t("keySetEditor.kindOfKey")}
                   compact
                   fill
                   options={[
-                    { value: "scripted", name: <>Scripted <Text as="span" size="xs" tone="muted">{matching(scripted).length}</Text></> },
-                    { value: "designed", name: <>Designed <Text as="span" size="xs" tone="muted">{matching(designed).length}</Text></> },
+                    { value: "scripted", name: <>{t("keySetEditor.scripted")} <Text as="span" size="xs" tone="muted">{matching(scripted).length}</Text></> },
+                    { value: "designed", name: <>{t("keySetEditor.designed")} <Text as="span" size="xs" tone="muted">{matching(designed).length}</Text></> },
                   ]}
                   value={keyTab}
                   onChange={setKeyTab}
                 />
               </div>
-              <AddButton aria-label={keyTab === "scripted" ? "Add a scripted key" : "Add a designed key"} onClick={keyTab === "scripted" ? addScripted : addDesigned} />
+              <AddButton aria-label={keyTab === "scripted" ? t("keySetEditor.addAScriptedKey") : t("keySetEditor.addADesignedKey")} onClick={keyTab === "scripted" ? addScripted : addDesigned} />
             </Inline>
-            <Input type="search" variant="search" style={{ width: "100%" }} placeholder="Search keys" aria-label="Search keys" value={keyQuery} onChange={(e) => setKeyQuery(e.target.value)} />
+            <Input type="search" variant="search" style={{ width: "100%" }} placeholder={t("keySetEditor.searchKeys")} aria-label={t("keySetEditor.searchKeys")} value={keyQuery} onChange={(e) => setKeyQuery(e.target.value)} />
             <Stack gap="sm" role="tabpanel" style={{ maxHeight: 420, overflow: "auto" }}>
               {listed.map((key) => (
                 <KeyRow
@@ -343,7 +344,7 @@ export function KeySetEditor() {
               ))}
               {listed.length === 0 && (
                 <Text size="xs" tone="muted" className="p-sm">
-                  {query ? "No keys match" : keyTab === "scripted" ? "No scripted keys" : "No designed keys"}
+                  {query ? t("keySetEditor.noKeysMatch") : keyTab === "scripted" ? t("keySetEditor.noScriptedKeys") : t("keySetEditor.noDesignedKeys")}
                 </Text>
               )}
             </Stack>

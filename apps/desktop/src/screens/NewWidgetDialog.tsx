@@ -2,14 +2,15 @@ import { useState } from "react";
 import { commands, PANEL_SIZE, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type Sizing } from "../bindings";
 import { Dialog, Inline, Input, Segments, Stack, Text } from "../ui";
 import { PreviewStage, newItemClass, useNewItem, NewItemTitle, NewItemEnd } from "../components/NewItem";
+import { t } from "../texts";
 
 type Mode = Sizing["kind"];
 type Bound = "min" | "size" | "max";
 
 const MODES: { value: Mode; name: string }[] = [
-  { value: "fixed", name: "Fixed" },
-  { value: "range", name: "Range" },
-  { value: "any", name: "Any size" },
+  { value: "fixed", name: t("common.fixed") },
+  { value: "range", name: t("widgets.range") },
+  { value: "any", name: t("common.anySize") },
 ];
 
 const START: Record<Bound, Dims> = { min: { w: 160, h: 80 }, size: { w: 320, h: 160 }, max: { w: 640, h: 240 } };
@@ -17,15 +18,15 @@ const START: Record<Bound, Dims> = { min: { w: 160, h: 80 }, size: { w: 320, h: 
 function boundsOf(mode: Mode): { bound: Bound; name: string }[] {
   switch (mode) {
     case "fixed":
-      return [{ bound: "size", name: "Size" }];
+      return [{ bound: "size", name: t("common.size") }];
     case "range":
       return [
-        { bound: "min", name: "Min" },
-        { bound: "size", name: "Default" },
-        { bound: "max", name: "Max" },
+        { bound: "min", name: t("common.min") },
+        { bound: "size", name: t("common.default") },
+        { bound: "max", name: t("common.max") },
       ];
     case "any":
-      return [{ bound: "size", name: "Default" }];
+      return [{ bound: "size", name: t("common.default") }];
   }
 }
 
@@ -98,7 +99,7 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
   const create = () => item.create((title, id) => commands.createWidget({ title, id, sizing: sizingOf(mode, dims) }));
 
   return (
-    <Dialog title="New widget" width={600} onClose={onClose}>
+    <Dialog title={t("widgets.newWidget")} width={600} onClose={onClose}>
       <PreviewStage wallpaper className={newItemClass.sizes} style={{ aspectRatio: `${WIDGET_AREA.w} / ${WIDGET_AREA.h}` }}>
         {mode === "range" && <div className={newItemClass.bound} style={centred(dims.max)} />}
         {mode === "range" && <div className={newItemClass.bound} style={centred(dims.min)} />}
@@ -111,8 +112,8 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
 
       <Stack gap="md">
         <Inline gap="md" wrap justify="between">
-          <Text weight="medium">Size</Text>
-          <Segments compact label="Resizing" options={MODES} value={mode} onChange={setMode} />
+          <Text weight="medium">{t("common.size")}</Text>
+          <Segments compact label={t("widgets.resizing")} options={MODES} value={mode} onChange={setMode} />
         </Inline>
         {boundsOf(mode).map(({ bound, name }) => (
           <DimsInput key={bound} name={name} dims={dims[bound]} onChange={(next) => setDims({ ...dims, [bound]: next })} />

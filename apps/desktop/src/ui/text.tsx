@@ -30,6 +30,11 @@ export function Text<T extends ElementType = "p">({ as, size = "md", tone, weigh
   return <Element className={classes("m-0", !inherit && SIZE[size], tone && TONE[tone], weight && WEIGHT[weight], mono && "font-mono", truncate && "truncate", className)} {...rest} />;
 }
 
+/** A text with its `**marked**` parts in bold. */
+export function Emphasized({ text }: { text: string }) {
+  return text.split("**").map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : part));
+}
+
 /** Level 1 is the page title, level 2 a section or card title. */
 export function Title({ level = 1, className, children, ...rest }: { level?: 1 | 2 | 3; className?: string; children: ReactNode } & Omit<ComponentProps<"h1">, "className" | "children">) {
   if (level === 1)

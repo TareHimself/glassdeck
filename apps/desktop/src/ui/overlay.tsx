@@ -20,6 +20,7 @@ import { useHref } from "react-router";
 import { CloseIcon, IconButton } from "./button";
 import { classes } from "./classes";
 import { asTrigger } from "./trigger";
+import { t } from "../texts";
 
 /** How long the pointer rests on something before its tooltip shows */
 const TOOLTIP_DELAY_MS = 400;
@@ -188,7 +189,7 @@ export function Dialog({
             </Heading>
             {header}
             {closable && (
-              <IconButton aria-label="Close" size="row" onClick={onClose}>
+              <IconButton aria-label={t("common.close")} size="row" onClick={onClose}>
                 <CloseIcon />
               </IconButton>
             )}

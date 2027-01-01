@@ -5,6 +5,7 @@ import { useLatest, type Latest } from "../latest";
 import { pngUrl } from "../previews";
 import { classes } from "../ui";
 import styles from "./EffectStrip.module.css";
+import { t } from "../texts";
 
 /** How tall a key is drawn, in CSS pixels; everything else scales with it. */
 const KEY_SIZE = 44;
@@ -55,7 +56,7 @@ export function EffectStrip({ keys, picture, onKey, outlined = null, className, 
     <div className={classes(styles.strip, className)}>
       <div
         role={onKey ? "group" : undefined}
-        aria-label={onKey ? "Keys" : undefined}
+        aria-label={onKey ? t("common.keys") : undefined}
         aria-hidden={onKey ? undefined : true}
         className={styles.keys}
         style={{ width: (right - origin.x) * scale, height: (bottom - origin.y) * scale }}

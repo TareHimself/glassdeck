@@ -1,5 +1,6 @@
 import type { Half, ResourceFile } from "./bindings";
 import { editLines } from "./lineEdits";
+import { t } from "./texts";
 
 type Files = Record<string, string>;
 
@@ -37,9 +38,9 @@ export function usages(files: Files, at: ResourceAt): { script: string; lines: n
 
 /** "Used in keyboard.luau, line 5" for the drawer, or "Not used yet". */
 export function usageLine(found: { script: string; lines: number[] }[]): string {
-  if (found.length === 0) return "Not used yet";
-  const each = found.map(({ script, lines }) => `${script}, ${lines.length === 1 ? "line" : "lines"} ${lines.join(", ")}`);
-  return `Used in ${each.join("; ")}`;
+  if (found.length === 0) return t("resources.notUsedYet");
+  const each = found.map(({ script, lines }) => t("resources.scriptLines", { script, lines: lines.join(", "), count: lines.length }));
+  return t("resources.usedIn", { scripts: each.join("; ") });
 }
 
 /**
@@ -92,7 +93,7 @@ export function movesFor(before: ResourceFile[], after: ResourceFile[], from: { 
   return moves;
 }
 
-/** "updated 1 line in keyboard.luau", for the toast after a move. */
+/** "updated 1 line in keyboard.luau", for the toast after a move that changed at least one. */
 export function changedLine(changed: { script: string; lines: number }[]): string {
-  return changed.map(({ script, lines }) => `updated ${lines} ${lines === 1 ? "line" : "lines"} in ${script}`).join(" and ");
+  return changed.map(({ script, lines }): string => t("resources.updatedLines", { count: lines, script })).reduce((first, last) => t("common.and", { first, last }));
 }

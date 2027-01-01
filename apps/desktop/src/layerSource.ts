@@ -4,10 +4,11 @@ import { commands, type Layer, type LayerItem, type LibraryError } from "./bindi
 import { reloadLayers, type LayerDraft, type OpenedLayer } from "./keyLayers";
 import { useSavingOver } from "./savingOver";
 import { newSubLayer } from "./subLayers";
+import { t } from "./texts";
 
 type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; error: LibraryError };
 
-const EMPTY_LAYER: Layer = { title: "New layer", version: "1.0.0", sets: {}, sub_layers: [newSubLayer("main", "fixed")], keyboard_script: "" };
+const EMPTY_LAYER: Layer = { title: t("layers.newLayer"), version: "1.0.0", sets: {}, sub_layers: [newSubLayer("main", "fixed")], keyboard_script: "" };
 
 const openedFrom = (item: LayerItem): OpenedLayer => ({ title: item.layer.title, text: JSON.stringify(item.layer), revision: item.revision });
 

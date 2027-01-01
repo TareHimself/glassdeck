@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Inline, SegmentLinks, Title } from "../ui";
+import { t } from "../texts";
 
 export const KEY_LAYERS_PATH = "/key-layers";
 
@@ -7,12 +8,12 @@ export const KEY_LAYERS_PATH = "/key-layers";
 export function OverviewHeader({ actions }: { actions?: ReactNode }) {
   return (
     <Inline gap="lg" wrap as="header">
-      <Title>Overview</Title>
+      <Title>{t("common.overview")}</Title>
       <SegmentLinks
-        label="Overview"
+        label={t("common.overview")}
         links={[
-          { to: "/", name: "Layout", end: true },
-          { to: KEY_LAYERS_PATH, name: "Key layers" },
+          { to: "/", name: t("overview.layout"), end: true },
+          { to: KEY_LAYERS_PATH, name: t("common.keyLayers") },
         ]}
       />
       <div className="flex-1" />

@@ -8,6 +8,7 @@ import { PageHeader, type Back } from "./PageHeader";
 import pageStyles from "./Page.module.css";
 import { Problem } from "./Problem";
 import styles from "./EditorParts.module.css";
+import { t } from "../texts";
 
 export function Setting({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
@@ -22,8 +23,8 @@ export function Setting({ label, htmlFor, children }: { label: string; htmlFor?:
 export function PackageDetails({ idPrefix, title, version, onTitle, onVersion }: { idPrefix: string; title: string; version: string; onTitle: (title: string) => void; onVersion: (version: string) => void }) {
   return (
     <div className={styles.details}>
-      <SettingLabel htmlFor={`${idPrefix}-title`}>Title</SettingLabel>
-      <SettingLabel htmlFor={`${idPrefix}-version`}>Version</SettingLabel>
+      <SettingLabel htmlFor={`${idPrefix}-title`}>{t("common.title")}</SettingLabel>
+      <SettingLabel htmlFor={`${idPrefix}-version`}>{t("common.version")}</SettingLabel>
       <Input id={`${idPrefix}-title`} type="text" variant="compact" value={title} onChange={(e) => onTitle(e.target.value)} />
       <Input id={`${idPrefix}-version`} type="text" variant="code" value={version} spellCheck={false} onChange={(e) => onVersion(e.target.value)} />
     </div>
@@ -77,10 +78,10 @@ export function EditorActions({ editor, pack = true, apply }: { editor: EditorRu
   const saveLook = apply ? undefined : editor.dirty ? "primary" : "saved";
   return (
     <>
-      <Button onClick={() => void editor.runCheck()}>Check</Button>
-      {pack && <Button onClick={() => void editor.pack()}>Pack .deck</Button>}
+      <Button onClick={() => void editor.runCheck()}>{t("editor.check")}</Button>
+      {pack && <Button onClick={() => void editor.pack()}>{t("common.packDeck")}</Button>}
       <Button variant={saveLook} onClick={() => void (editor.dirty && editor.save())}>
-        {editor.dirty ? "Save" : "Saved"}
+        {editor.dirty ? t("common.save") : t("common.saved")}
       </Button>
       {apply}
       {editor.loaded.state === "ready" && <ChangedOnDisk title={editor.loaded.summary.title} asked={editor.asked} />}

@@ -9,9 +9,10 @@ import { ResourceGallery } from "../components/ResourceGallery";
 import { SourcePanel, useDebugLog } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { luauStatus, openedAs, sourceProps, useSourceEditor } from "../sourceEditor";
+import { t } from "../texts";
 
 const SCRIPT_ORDER = ["config.luau", "keyboard.luau", "host.luau", "bridge.luau"];
-const RESOURCES_TAB = "Resources";
+const RESOURCES_TAB = t("common.resources");
 
 /** A layer's own script, which switches its sub-layers. The layer's name and version are in the layer editor. */
 export function LayerScriptEditor() {
@@ -29,13 +30,13 @@ export function LayerScriptEditor() {
   const { loaded, files, setFiles, check } = editor;
   const [resourcesVersion, setResourcesVersion] = useState(0);
   const definitions = useMemo(() => (check.state === "checking" ? null : { check, resources: resourcesVersion }), [check, resourcesVersion]);
-  const back = { to: `/layers/${id}`, label: loaded.state === "ready" ? loaded.summary.title : "Layer", state };
+  const back = { to: `/layers/${id}`, label: loaded.state === "ready" ? loaded.summary.title : t("layerEditor.layer"), state };
 
   if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
 
   return (
     <div className={pageStyles.page}>
-      <PageHeader back={back} title="Script" actions={<EditorActions editor={editor} pack={false} />} />
+      <PageHeader back={back} title={t("common.script")} actions={<EditorActions editor={editor} pack={false} />} />
 
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
 
@@ -47,7 +48,7 @@ export function LayerScriptEditor() {
           onTab={setTab}
           {...sourceProps(editor, log, id, definitions)}
           status={luauStatus(check)}
-          tips={{ "config.luau": "The layer's own keys", "keyboard.luau": "Turns sub-layers on and off, and fills dynamic ones" }}
+          tips={{ "config.luau": t("layerEditor.configTip"), "keyboard.luau": t("layerEditor.keyboardTip") }}
           extra={{
             name: RESOURCES_TAB,
             content: <ResourceGallery id={id} files={files} shown={tab === RESOURCES_TAB} onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />,

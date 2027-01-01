@@ -3,6 +3,7 @@ import { Dialog, DialogTrigger, Popover, Pressable, Slider, SliderThumb, SliderT
 import { fromHsva, parseColor, toHsva, type Hsva } from "../color";
 import styles from "./colorField.module.css";
 import { OVERLAY_OFFSET } from "./overlay";
+import { t } from "../texts";
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const percentOf = (alpha: number) => Math.round(alpha * 100);
@@ -57,11 +58,11 @@ function Shades({ color, onChange }: { color: Hsva; onChange: (color: Hsva) => v
     <div
       role="slider"
       tabIndex={0}
-      aria-label="Saturation and brightness"
+      aria-label={t("color.saturationAndBrightness")}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percentOf(color.s)}
-      aria-valuetext={`${percentOf(color.s)}% saturation, ${percentOf(color.v)}% brightness`}
+      aria-valuetext={t("color.shade", { saturation: percentOf(color.s), brightness: percentOf(color.v) })}
       className={styles.shades}
       onKeyDown={step}
       onPointerDown={(e) => {
@@ -113,18 +114,18 @@ export function ColorField({ id, value: chosen, alpha, onChange }: { id: string;
           <span className={styles.chip}>
             <span style={{ background: chosen ?? "transparent" }} />
           </span>
-          <span className={styles.code}>{chosen === null ? "None" : opaque}</span>
+          <span className={styles.code}>{chosen === null ? t("common.none") : opaque}</span>
           {chosen !== null && percent < 100 && <span className={styles.percent}>{percent}%</span>}
         </button>
       </Pressable>
       <Popover placement="bottom end" offset={OVERLAY_OFFSET} containerPadding={8} className={styles.popover}>
-        <Dialog aria-label="Colour" className={styles.picker} style={{ "--hue": `hsl(${color.h} 100% 50%)`, "--opaque": opaque } as CSSProperties}>
+        <Dialog aria-label={t("color.colour")} className={styles.picker} style={{ "--hue": `hsl(${color.h} 100% 50%)`, "--opaque": opaque } as CSSProperties}>
           <Shades color={color} onChange={pick} />
-          <Track label="Hue" className={styles.hues} value={Math.round(color.h)} max={359} unit="degree" onChange={(h) => pick({ ...color, h })} />
-          {alpha && <Track label="Opacity" className={styles.opacities} value={percent} max={100} unit="percent" onChange={(p) => pick({ ...color, a: p / 100 })} />}
+          <Track label={t("color.hue")} className={styles.hues} value={Math.round(color.h)} max={359} unit="degree" onChange={(h) => pick({ ...color, h })} />
+          {alpha && <Track label={t("color.opacity")} className={styles.opacities} value={percent} max={100} unit="percent" onChange={(p) => pick({ ...color, a: p / 100 })} />}
           <div className={styles.typed}>
-            <TypedValue label="Hex" shown={opaque} parse={parseOpaque} onChange={(hex) => onChange(`${hex}${value.slice(7)}`)} />
-            {alpha && <TypedValue label="Opacity percent" className={styles.typedPercent} shown={`${percent}%`} parse={parsePercent} onChange={(p) => pick({ ...color, a: p / 100 })} />}
+            <TypedValue label={t("color.hex")} shown={opaque} parse={parseOpaque} onChange={(hex) => onChange(`${hex}${value.slice(7)}`)} />
+            {alpha && <TypedValue label={t("color.opacityPercent")} className={styles.typedPercent} shown={`${percent}%`} parse={parsePercent} onChange={(p) => pick({ ...color, a: p / 100 })} />}
           </div>
         </Dialog>
       </Popover>

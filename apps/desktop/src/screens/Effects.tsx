@@ -16,6 +16,7 @@ import { describeLibraryError } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewEffectDialog } from "./NewEffectDialog";
+import { t } from "../texts";
 
 
 /** How often a hovered card presses J again, and how long each press is held */
@@ -64,7 +65,7 @@ function EffectCard({ choice, keys, inUse, use }: { choice: EffectChoice; keys: 
       preview={(live) => (live ? <LiveStrip id={id} keys={keys} className={previewClass.strip} /> : <StillStrip id={id} keys={keys} className={previewClass.strip} />)}
       tags={
         choice.kind === "built_in" ? (
-          <Tag>Built in</Tag>
+          <Tag>{t("effects.builtIn")}</Tag>
         ) : (
           <>
             <Tag tone={choice.effect.program}>{PROGRAM_NAMES[choice.effect.program]}</Tag>
@@ -76,12 +77,12 @@ function EffectCard({ choice, keys, inUse, use }: { choice: EffectChoice; keys: 
   );
 }
 
-const PROGRAM_NAMES: Record<Program, string> = { script: "Script", shader: "Shader" };
+const PROGRAM_NAMES: Record<Program, string> = { script: t("common.script"), shader: t("common.shader") };
 
 type Filter = "all" | Program;
 
 const FILTERS: { value: Filter; name: string }[] = [
-  { value: "all", name: "All" },
+  { value: "all", name: t("common.all") },
   { value: "script", name: PROGRAM_NAMES.script },
   { value: "shader", name: PROGRAM_NAMES.shader },
 ];
@@ -94,11 +95,11 @@ function useShown(effects: EffectSummary[], withRing: boolean) {
   const fits = (choice: EffectChoice) => filter === "all" || (choice.kind === "script" && choice.effect.program === filter);
   const shown = choices.filter((choice) => fits(choice) && matchesQuery(query, choiceTitle(choice)));
   const search = (
-    <SearchRow label="Search effects" query={query} onQuery={setQuery}>
-      <Segments compact label="Filter effects" options={FILTERS} value={filter} onChange={setFilter} />
+    <SearchRow label={t("effects.searchEffects")} query={query} onQuery={setQuery}>
+      <Segments compact label={t("effects.filterEffects")} options={FILTERS} value={filter} onChange={setFilter} />
     </SearchRow>
   );
-  const noMatch = query.trim() !== "" && shown.length === 0 && <NoMatch>No effects match “{query}”.</NoMatch>;
+  const noMatch = query.trim() !== "" && shown.length === 0 && <NoMatch>{t("effects.noEffectsMatch", { query })}</NoMatch>;
   return { shown, search, noMatch };
 }
 
@@ -121,12 +122,12 @@ export function Effects() {
   return (
     <Stack gap="lg">
       <PageHeader
-        title="Effects"
+        title={t("common.effects")}
         actions={
           <>
-            <Button onClick={() => void importDeck()}>Import .deck</Button>
+            <Button onClick={() => void importDeck()}>{t("common.importDeck")}</Button>
             <Button variant="primary" onClick={() => setCreating(true)}>
-              New effect
+              {t("effects.newEffect")}
             </Button>
           </>
         }
@@ -143,12 +144,12 @@ export function Effects() {
               key={id}
               choice={choice}
               keys={keys}
-              inUse={active === id ? "Active" : null}
+              inUse={active === id ? t("common.active") : null}
               use={choice.kind === "built_in" ? { kind: "copy", onCopy: () => void run(commands.copyRing()) } : { kind: "edit", href: `/effects/${id}`, actions }}
             />
           );
         })}
-        <NewTile label="New effect" onClick={() => setCreating(true)} />
+        <NewTile label={t("effects.newEffect")} onClick={() => setCreating(true)} />
       </LibraryGrid>
       {noMatch}
       {creating && <NewEffectDialog onClose={() => setCreating(false)} />}
@@ -175,13 +176,13 @@ export function ChooseEffect() {
 
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a key effect" />
+      <PageHeader back={{ to: "/", label: t("common.overview") }} title={t("effects.chooseAKeyEffect")} />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       <LibraryGrid>
         <LibraryCard
           id={NONE_CARD}
-          title="None"
+          title={t("common.none")}
           version=""
           inUse={null}
           use={{ kind: "pick", onPick: () => pick(null) }}
@@ -189,7 +190,7 @@ export function ChooseEffect() {
         />
         {shown.map((choice) => {
           const id = choiceId(choice);
-          return <EffectCard key={id} choice={choice} keys={keys} inUse={current === id ? "Active" : null} use={{ kind: "pick", onPick: () => pick(id) }} />;
+          return <EffectCard key={id} choice={choice} keys={keys} inUse={current === id ? t("common.active") : null} use={{ kind: "pick", onPick: () => pick(id) }} />;
         })}
       </LibraryGrid>
       {noMatch}

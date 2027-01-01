@@ -5,6 +5,7 @@ import { KeyFace } from "./KeyFace";
 import { centerOnPointer } from "./Drag";
 import styles from "./LayerEditorParts.module.css";
 import { Inline, PlainButton, PlainLink, Text } from "../ui";
+import { t } from "../texts";
 
 export const layerClass = { fit: styles.fit, sets: styles.sets, setList: styles.setList, setRows: styles.setRows, addSet: styles.addSet, palette: styles.palette, setSettings: styles.setSettings };
 
@@ -20,10 +21,10 @@ export function SetSettings({ name, onDone, children }: { name: string; onDone: 
     <div className={styles.setSettings}>
       <Inline gap="sm">
         <Text as="span" size="sm" weight="semibold" className="flex-1">
-          {name} settings
+          {t("layerEditor.settings", { name })}
         </Text>
         <PlainButton className={styles.settingsDone} onClick={onDone}>
-          Done
+          {t("common.done")}
         </PlainButton>
       </Inline>
       {children}
@@ -43,7 +44,7 @@ export function LayerBack({ to, label }: { to: string; label: string }) {
 }
 
 export function LayerName({ value, onChange }: { value: string; onChange: (name: string) => void }) {
-  return <input className={styles.name} value={value} onChange={(e) => onChange(e.target.value)} aria-label="Layer name" />;
+  return <input className={styles.name} value={value} onChange={(e) => onChange(e.target.value)} aria-label={t("layerEditor.layerName")} />;
 }
 
 /** A key's face in a framed square: small in the palette, big for the picked key. */
@@ -68,14 +69,14 @@ export function SetRow({ name, count, on, onPick, settings, onRemove }: { name: 
         </Text>
       </PlainButton>
       {settings && (
-        <PlainButton className={styles.setGear} aria-label={`${name} settings`} aria-pressed={settings.open} onClick={settings.onToggle}>
+        <PlainButton className={styles.setGear} aria-label={t("layerEditor.settings", { name })} aria-pressed={settings.open} onClick={settings.onToggle}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d={GEAR} />
           </svg>
         </PlainButton>
       )}
       {onRemove && (
-        <PlainButton className={styles.setRemove} aria-label={`Take ${name} out of this layer`} onClick={onRemove}>
+        <PlainButton className={styles.setRemove} aria-label={t("layerEditor.takeOut", { name })} onClick={onRemove}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
@@ -92,7 +93,7 @@ export type ChipData = { set: string; key: string };
 export function KeyChip({ chip, title, setName, face, prevents, disabled }: { chip: ChipData; title: string; setName: string; face: Face | null; prevents: boolean; disabled: boolean }) {
   const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: `${chip.set}/${chip.key}`, disabled, data: { ...chip, name: title } });
   return (
-    <PlainButton className={styles.chip} ref={setNodeRef} data-held={isDragging || undefined} {...attributes} {...listeners} disabled={disabled} aria-label={`Drag ${title} onto a key`}>
+    <PlainButton className={styles.chip} ref={setNodeRef} data-held={isDragging || undefined} {...attributes} {...listeners} disabled={disabled} aria-label={t("layerEditor.dragOntoAKey", { title })}>
       <KeyIcon face={face} title={title} />
       <div className={styles.chipText}>
         <Text inherit truncate>
@@ -102,7 +103,7 @@ export function KeyChip({ chip, title, setName, face, prevents, disabled }: { ch
           {setName}
         </Text>
       </div>
-      {prevents && <span className={styles.prevents} title="Prevents the key's default action" />}
+      {prevents && <span className={styles.prevents} title={t("layerEditor.preventsDefault")} />}
     </PlainButton>
   );
 }

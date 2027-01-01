@@ -7,6 +7,7 @@ import { KIND_NAMES } from "./backgroundKinds";
 import { KindIcon, Ring, ThumbnailProblem } from "./Thumbs";
 import thumbs from "./Thumbs.module.css";
 import styles from "./DropOverlay.module.css";
+import { t } from "../texts";
 
 const LOADING: Thumbnail = { state: "loading" };
 
@@ -48,6 +49,17 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+function dropLabel(kind: "image" | "video" | undefined): string {
+  switch (kind) {
+    case "image":
+      return t("backgrounds.dropToAddImage");
+    case "video":
+      return t("backgrounds.dropToAddVideo");
+    case undefined:
+      return t("backgrounds.oneAtATime");
+  }
+}
+
 /** Over the whole window while files are dragged in: what dropping them will make, or why it won't. */
 export function DropOverlay({ drag }: { drag: FileDrag }) {
   const file = drag.state === "one" ? drag.file : null;
@@ -66,7 +78,7 @@ export function DropOverlay({ drag }: { drag: FileDrag }) {
             <div className={styles.file}>{fileName(file.path)}</div>
           </div>
         )}
-        <div className={styles.label}>{file ? `Drop to add ${file.kind === "image" ? "an image" : "a video"} background` : "One image or video at a time"}</div>
+        <div className={styles.label}>{dropLabel(file?.kind)}</div>
       </div>
     </div>
   );

@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { commands } from "../bindings";
 import type { SubLayerType } from "../subLayers";
 import { Button, ButtonRow, Dialog, Field, Input, Segments, Stack, Text } from "../ui";
+import { t } from "../texts";
 
 const TYPES: { value: SubLayerType; name: string }[] = [
-  { value: "fixed", name: "Fixed" },
-  { value: "dynamic", name: "Dynamic" },
+  { value: "fixed", name: t("common.fixed") },
+  { value: "dynamic", name: t("common.dynamic") },
 ];
 
 /** Why the last name that was checked can't be used, next to that name. */
@@ -36,7 +37,7 @@ function NameForm({ start, others, action, onSubmit, onClose, children }: { star
         if (usable) onSubmit(name);
       }}
     >
-      <Field label="Name" htmlFor="sub-layer-name">
+      <Field label={t("common.name")} htmlFor="sub-layer-name">
         <Input id="sub-layer-name" autoFocus spellCheck={false} autoComplete="off" value={name} aria-invalid={problem !== null} aria-describedby="sub-layer-problem" onChange={(e) => setName(e.target.value)} />
         <Text as="span" size="sm" tone="danger" id="sub-layer-problem" role="alert" style={{ minHeight: 20 }}>
           {problem}
@@ -44,7 +45,7 @@ function NameForm({ start, others, action, onSubmit, onClose, children }: { star
       </Field>
       {children}
       <ButtonRow>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{t("common.cancel")}</Button>
         <Button type="submit" variant="primary" disabled={!usable}>
           {action}
         </Button>
@@ -56,13 +57,13 @@ function NameForm({ start, others, action, onSubmit, onClose, children }: { star
 export function NewSubLayerDialog({ others, onAdd, onClose }: { others: string[]; onAdd: (name: string, type: SubLayerType) => void; onClose: () => void }) {
   const [type, setType] = useState<SubLayerType>("fixed");
   return (
-    <Dialog title="New sub-layer" width={440} onClose={onClose}>
-      <NameForm start="" others={others} action="Add" onSubmit={(name) => onAdd(name, type)} onClose={onClose}>
+    <Dialog title={t("layerEditor.newSubLayer")} width={440} onClose={onClose}>
+      <NameForm start="" others={others} action={t("common.add")} onSubmit={(name) => onAdd(name, type)} onClose={onClose}>
         <Stack gap="sm">
           <Text as="span" weight="medium">
-            Keys
+            {t("common.keys")}
           </Text>
-          <Segments fill label="Keys" options={TYPES} value={type} onChange={setType} />
+          <Segments fill label={t("common.keys")} options={TYPES} value={type} onChange={setType} />
         </Stack>
       </NameForm>
     </Dialog>
@@ -71,8 +72,8 @@ export function NewSubLayerDialog({ others, onAdd, onClose }: { others: string[]
 
 export function RenameSubLayerDialog({ name, others, onRename, onClose }: { name: string; others: string[]; onRename: (name: string) => void; onClose: () => void }) {
   return (
-    <Dialog title="Rename sub-layer" width={440} onClose={onClose}>
-      <NameForm start={name} others={others} action="Rename" onSubmit={onRename} onClose={onClose} />
+    <Dialog title={t("layerEditor.renameSubLayer")} width={440} onClose={onClose}>
+      <NameForm start={name} others={others} action={t("common.rename")} onSubmit={onRename} onClose={onClose} />
     </Dialog>
   );
 }

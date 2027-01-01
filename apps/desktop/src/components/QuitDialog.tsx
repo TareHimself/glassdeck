@@ -3,6 +3,7 @@ import { didntComplete, useQuit, waitingFor } from "../quit";
 import { Button, ButtonRow, Dialog } from "../ui";
 import { Spinner } from "./Loading";
 import styles from "./QuitDialog.module.css";
+import { t } from "../texts";
 
 /** Over every page while the app waits to quit. */
 export function QuitDialog() {
@@ -15,7 +16,7 @@ export function QuitDialog() {
         <Dialog key="waiting" title={waitingFor(quit.tasks)} width={480}>
           <div className={styles.waiting}>
             <Spinner />
-            <Button onClick={() => void commands.keepOpen()}>Keep open</Button>
+            <Button onClick={() => void commands.keepOpen()}>{t("quit.keepOpen")}</Button>
           </div>
         </Dialog>
       );
@@ -23,9 +24,9 @@ export function QuitDialog() {
       return (
         <Dialog key="failed" title={didntComplete(quit.task)} width={480}>
           <ButtonRow>
-            <Button onClick={() => void commands.quitApp()}>Quit</Button>
+            <Button onClick={() => void commands.quitApp()}>{t("quit.quit")}</Button>
             <Button variant="primary" autoFocus onClick={() => void commands.keepOpen()}>
-              Keep open
+              {t("quit.keepOpen")}
             </Button>
           </ButtonRow>
         </Dialog>

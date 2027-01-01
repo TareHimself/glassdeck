@@ -3,6 +3,7 @@ import type { KeyTravel as Key, PanelLayout, PanelRect } from "../bindings";
 import { heightOf, tracePoints, type KeyHistory } from "../keyTravel";
 import { Card, Inline } from "../ui";
 import styles from "./KeyTravel.module.css";
+import { t } from "../texts";
 
 const TRACE_WIDTH = 800;
 const TRACE_HEIGHT = 200;
@@ -36,11 +37,11 @@ export function KeyMap({ layout, keys, scale, selected, onPick }: { layout: Pane
   const width = Math.max(...boxes.map((b) => b.left + b.width)) - left;
   const height = Math.max(...boxes.map((b) => b.top + b.height)) - top;
   return (
-    <Card label="Keys">
+    <Card label={t("common.keys")}>
       <div className={styles.map} style={{ aspectRatio: `${width} / ${height}` }}>
         {boxes.map((box, i) => {
           const key = keys[i];
-          const label = layout.labels[i] || "Space";
+          const label = layout.labels[i] || t("common.space");
           return (
             <button
               key={i}
@@ -70,19 +71,19 @@ export function KeyMap({ layout, keys, scale, selected, onPick }: { layout: Pane
       <Legend>
         <LegendItem>
           <span className={styles.swatch} />
-          Travel
+          {t("keyActuation.travel")}
         </LegendItem>
         <LegendItem>
           <span className={styles.swatch} data-pressed />
-          Pressed
+          {t("keyActuation.pressed")}
         </LegendItem>
         <LegendItem>
           <span className={styles.line} />
-          Actuation point
+          {t("keyActuation.actuationPoint")}
         </LegendItem>
         <LegendItem>
           <span className={styles.line} data-set />
-          Set here
+          {t("keyActuation.setHere")}
         </LegendItem>
       </Legend>
     </Card>
@@ -93,7 +94,7 @@ export function KeyMap({ layout, keys, scale, selected, onPick }: { layout: Pane
 export function TravelTrace({ label, keyNow, history, scale }: { label: string; keyNow: Key; history: KeyHistory; scale: number }) {
   return (
     <>
-      <svg viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`Travel of ${label} over the last 4 seconds`} className={styles.trace}>
+      <svg viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={t("keyActuation.travelChart", { label })} className={styles.trace}>
         <line x1="0" x2={TRACE_WIDTH} y1={heightOf(keyNow.actuation, scale, TRACE_HEIGHT)} y2={heightOf(keyNow.actuation, scale, TRACE_HEIGHT)} className={styles.actuationLine} />
         {keyNow.release.kind === "at" && (
           <line x1="0" x2={TRACE_WIDTH} y1={heightOf(keyNow.release.travel, scale, TRACE_HEIGHT)} y2={heightOf(keyNow.release.travel, scale, TRACE_HEIGHT)} className={styles.releaseLine} />
@@ -101,15 +102,15 @@ export function TravelTrace({ label, keyNow, history, scale }: { label: string; 
         <polyline points={tracePoints(history.trace, scale, TRACE_WIDTH, TRACE_HEIGHT)} className={styles.travelLine} />
       </svg>
       <Legend>
-        <span>Last 4 seconds</span>
+        <span>{t("keyActuation.last4Seconds")}</span>
         <LegendItem>
           <span className={styles.dashed} />
-          Actuation point
+          {t("keyActuation.actuationPoint")}
         </LegendItem>
         {keyNow.release.kind === "at" && (
           <LegendItem>
             <span className={styles.dotted} />
-            Release point
+            {t("keyActuation.releasePoint")}
           </LegendItem>
         )}
       </Legend>

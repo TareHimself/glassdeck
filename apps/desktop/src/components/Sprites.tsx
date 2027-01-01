@@ -6,6 +6,7 @@ import { cssUrl } from "../cssUrl";
 import { describeLibraryError } from "../library";
 import { fileSrc } from "../previews";
 import styles from "./Sprites.module.css";
+import { t } from "../texts";
 
 export type ReadySprite = Extract<SpriteView, { state: "ready" }>;
 
@@ -13,20 +14,25 @@ export type ReadySprite = Extract<SpriteView, { state: "ready" }>;
 export const SHEET_SUFFIX = ".sprite.json";
 const MAX_CELL_SIDE = 2046;
 const SIZE_STEPS = [1, 0.75, 0.5];
-const PRESETS = [12, 24, 30, 60].map((fps) => ({ name: `${fps} fps`, ms: Math.round(1000 / fps) }));
+const PRESETS = [12, 24, 30, 60].map((fps) => ({ name: t("common.fps", { fps }), ms: Math.round(1000 / fps) }));
 
 export function sizeText(bytes: number): string {
   if (bytes < 1024 * 1024) {
     const kb = bytes / 1024;
-    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+    return t("common.kilobytes", { size: kb < 10 ? kb.toFixed(1) : Math.round(kb) });
   }
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return t("common.megabytes", { size: (bytes / 1024 / 1024).toFixed(1) });
+}
+
+function cutFacts({ frames, w, h, leftOut }: { frames: number; w: number; h: number; leftOut: number }): string {
+  const cut = t("sprites.framesOf", { count: frames, w, h });
+  return leftOut === 0 ? cut : t("sprites.framesOfWithLeftOut", { cut, count: leftOut });
 }
 
 export function spriteFacts(file: ResourceFile, sprite: SpriteView): string {
-  if (sprite.state === "broken") return `Sprite, ${sprite.reason}`;
-  const parts = sprite.parts.length === 1 ? "1 part" : `${sprite.parts.length} parts`;
-  return `Sprite, ${sprite.delays.length} frames of ${sprite.cell_w} × ${sprite.cell_h}, ${parts}, ${sizeText(file.bytes)}`;
+  if (sprite.state === "broken") return t("sprites.brokenFacts", { reason: sprite.reason });
+  const parts = t("sprites.parts", { count: sprite.parts.length });
+  return t("sprites.facts", { frames: sprite.delays.length, w: sprite.cell_w, h: sprite.cell_h, parts, size: sizeText(file.bytes) });
 }
 
 /** Each part's picture, read once per version of the sprite and let go when it changes. */
@@ -139,43 +145,43 @@ export function AddGifDialog({ id, half, folder, source, onDone }: { id: string;
   };
 
   return (
-    <Dialog title={`Add ${baseName(source)}`} width={760} onClose={() => onDone(null)}>
+    <Dialog title={t("sprites.add", { name: baseName(source) })} width={760} onClose={() => onDone(null)}>
       {facts && size ? (
         <>
-          <div role="radiogroup" aria-label="Add it as" className={styles.choices}>
+          <div role="radiogroup" aria-label={t("sprites.addItAs")} className={styles.choices}>
             <PlainButton className={styles.choice} role="radio" aria-checked={asSprite} onClick={() => setAsSprite(true)}>
               <span className={styles.choiceWell}>{url && <img src={url} alt="" className={styles.choicePicture} />}</span>
-              <span className={styles.choiceName}>Sprite</span>
-              <span className={styles.facts}>{`Animated, ${size.w} × ${size.h}, with the GIF's timing`}</span>
+              <span className={styles.choiceName}>{t("sprites.sprite")}</span>
+              <span className={styles.facts}>{t("sprites.animatedFacts", { w: size.w, h: size.h })}</span>
             </PlainButton>
             <PlainButton className={styles.choice} role="radio" aria-checked={!asSprite} onClick={() => setAsSprite(false)}>
               <span className={styles.choiceWell}>
                 <canvas ref={still} className={styles.choicePicture} />
               </span>
-              <span className={styles.choiceName}>First frame</span>
-              <span className={styles.facts}>{`PNG, ${facts.width} × ${facts.height}, ${sizeText(facts.first_frame_bytes)}`}</span>
+              <span className={styles.choiceName}>{t("sprites.firstFrame")}</span>
+              <span className={styles.facts}>{t("sprites.firstFrameFacts", { width: facts.width, height: facts.height, size: sizeText(facts.first_frame_bytes) })}</span>
             </PlainButton>
           </div>
           {asSprite && (
             <div className={styles.field}>
               <span className={styles.label}>
-                Frame size
+                {t("sprites.frameSize")}
               </span>
-              <Segments compact label="Frame size" options={sizes.map((o, i) => ({ value: String(i), name: `${o.w} × ${o.h}` }))} value={String(sizes.indexOf(size))} onChange={(picked) => setStep(Number(picked))} />
+              <Segments compact label={t("sprites.frameSize")} options={sizes.map((o, i) => ({ value: String(i), name: `${o.w} × ${o.h}` }))} value={String(sizes.indexOf(size))} onChange={(picked) => setStep(Number(picked))} />
             </div>
           )}
         </>
       ) : (
-        !problem && <div className={styles.loading}>Reading {baseName(source)}</div>
+        !problem && <div className={styles.loading}>{t("sprites.reading", { name: baseName(source) })}</div>
       )}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       <div className={styles.footer}>
         <span className={styles.addedName}>{facts?.name ?? ""}</span>
         <Button variant="quiet" onClick={() => onDone(null)}>
-          Cancel
+          {t("common.cancel")}
         </Button>
         <Button variant="primary" disabled={!facts || adding} onClick={() => void add()}>
-          Add
+          {t("common.add")}
         </Button>
       </div>
     </Dialog>
@@ -232,33 +238,33 @@ export function TimingDialog({
             <SpriteFrame sprite={sprite} urls={urls} frame={frame} box={128} />
           </span>
           <div className={styles.playRow}>
-            <PlainButton className={styles.play} aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>
+            <PlainButton className={styles.play} aria-label={playing ? t("common.pause") : t("common.play")} onClick={() => setPlaying(!playing)}>
               <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="currentColor">
                 <path d={playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 2v10l9-5z"} />
               </svg>
             </PlainButton>
             <span className={styles.count}>{`${frame + 1} / ${delays.length}`}</span>
             <span className={styles.spacer} />
-            <span className={styles.loop}>{`${(loop / 1000).toFixed(2)} s a loop`}</span>
+            <span className={styles.loop}>{t("sprites.secondsALoop", { seconds: (loop / 1000).toFixed(2) })}</span>
           </div>
         </div>
         <div className={styles.every}>
           <div className={styles.field}>
             <label htmlFor="st-delay" className={styles.label}>
-              Delay, every frame
+              {t("sprites.delayEveryFrame")}
             </label>
             <div className={styles.inline}>
               <Input variant="code" className={styles.number} id="st-delay" type="number" min={1} value={delay} onChange={(e) => setDelay(whole(e.target.value))} />
-              <span className={styles.facts}>{`ms, ${Math.round((1000 / delay) * 10) / 10} fps`}</span>
+              <span className={styles.facts}>{t("sprites.msAndFps", { fps: Math.round((1000 / delay) * 10) / 10 })}</span>
             </div>
           </div>
-          <Segments compact label="Delay presets" options={PRESETS.map((p) => ({ value: String(p.ms), name: p.name }))} value={String(delay)} onChange={(ms) => setDelay(Number(ms))} />
+          <Segments compact label={t("sprites.delayPresets")} options={PRESETS.map((p) => ({ value: String(p.ms), name: p.name }))} value={String(delay)} onChange={(ms) => setDelay(Number(ms))} />
         </div>
       </div>
 
       <div className={styles.framesSection}>
-        <h3 className={styles.label}>Frames</h3>
-        <div role="listbox" aria-label="Frames" className={styles.strip}>
+        <h3 className={styles.label}>{t("sprites.frames")}</h3>
+        <div role="listbox" aria-label={t("sprites.frames")} className={styles.strip}>
           {delays.map((ms, i) => (
             <PlainButton
               className={styles.stripFrame}
@@ -286,22 +292,22 @@ export function TimingDialog({
         {selected !== null && (
           <div className={styles.frameRow}>
             <label htmlFor="st-frame-delay" className={styles.frameLabel}>
-              Frame {selected + 1}
+              {t("sprites.frame", { number: selected + 1 })}
             </label>
             <Input variant="code" className={styles.number} id="st-frame-delay" type="number" min={1} data-own="" value={delays[selected]} onChange={(e) => setOwnDelay(selected, whole(e.target.value))} />
-            <span className={styles.facts}>ms</span>
+            <span className={styles.facts}>{t("sprites.ms")}</span>
             <span className={styles.spacer} />
-            <Button size="sm" onClick={() => dropOwnDelay(selected)}>Use {delay} ms</Button>
+            <Button size="sm" onClick={() => dropOwnDelay(selected)}>{t("sprites.useMs", { delay })}</Button>
           </div>
         )}
       </div>
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       <div className={styles.actions}>
         <Button variant="quiet" onClick={() => onDone(null)}>
-          Cancel
+          {t("common.cancel")}
         </Button>
         <Button variant="primary" onClick={() => void save()}>
-          Done
+          {t("common.done")}
         </Button>
       </div>
     </Dialog>
@@ -351,12 +357,12 @@ export function UseAsSpriteDialog({
   const name = baseName(file.path).replace(/\.png$/i, "");
   const whole = (text: string) => Math.max(1, Math.round(Number(text) || 0));
   const facts = !fitsAcross
-    ? `${picture.w} px doesn't split into ${across} frames across`
+    ? t("sprites.widthDoesntSplit", { w: picture.w, across })
     : !fitsDown
-      ? `${picture.h} px doesn't split into ${down} frames down`
+      ? t("sprites.heightDoesntSplit", { h: picture.h, down })
       : !fitsFrames
-        ? `${cells} cells hold at most ${cells} frames`
-        : `${frames === 1 ? "1 frame" : `${frames} frames`} of ${cellW} × ${cellH}${frames < cells ? `, the last ${cells - frames === 1 ? "cell" : `${cells - frames} cells`} left out` : ""}`;
+        ? t("sprites.tooManyFrames", { cells })
+        : cutFacts({ frames, w: cellW, h: cellH, leftOut: cells - frames });
 
   const save = async () => {
     setSaving(true);
@@ -367,10 +373,10 @@ export function UseAsSpriteDialog({
   };
 
   return (
-    <Dialog title={`Use ${baseName(file.path)} as a sprite`} width={880} onClose={() => onDone(null)}>
+    <Dialog title={t("sprites.useAsASprite", { name: baseName(file.path) })} width={880} onClose={() => onDone(null)}>
       <div className={styles.timing}>
         <div className={styles.sheetSide}>
-          <span className={styles.label}>Frames</span>
+          <span className={styles.label}>{t("sprites.frames")}</span>
           <div className={styles.sheetWell}>
             <div className={styles.sheet} style={{ width: picture.w * scale, height: picture.h * scale, backgroundImage: cssUrl(picture.url) }}>
               {fitsAcross && fitsDown && (
@@ -392,7 +398,7 @@ export function UseAsSpriteDialog({
           <div className={styles.threeFields}>
             <div className={styles.field}>
               <label htmlFor="us-across" className={styles.label}>
-                Across
+                {t("sprites.across")}
               </label>
               <Input
                 variant="code"
@@ -410,7 +416,7 @@ export function UseAsSpriteDialog({
             </div>
             <div className={styles.field}>
               <label htmlFor="us-down" className={styles.label}>
-                Down
+                {t("sprites.down")}
               </label>
               <Input
                 variant="code"
@@ -428,7 +434,7 @@ export function UseAsSpriteDialog({
             </div>
             <div className={styles.field}>
               <label htmlFor="us-frames" className={styles.label}>
-                Frames
+                {t("sprites.frames")}
               </label>
               <Input variant="code" className={styles.number} id="us-frames" type="number" min={1} data-wrong={fitsFrames ? undefined : ""} value={frames} onChange={(e) => setFrames(whole(e.target.value))} />
             </div>
@@ -438,11 +444,11 @@ export function UseAsSpriteDialog({
           </span>
           <div className={styles.field}>
             <label htmlFor="us-delay" className={styles.label}>
-              Delay, every frame
+              {t("sprites.delayEveryFrame")}
             </label>
             <div className={styles.inline}>
               <Input variant="code" className={styles.number} id="us-delay" type="number" min={1} value={delay} onChange={(e) => setDelay(whole(e.target.value))} />
-              <span className={styles.facts}>{`ms, ${Math.round((1000 / delay) * 10) / 10} fps`}</span>
+              <span className={styles.facts}>{t("sprites.msAndFps", { fps: Math.round((1000 / delay) * 10) / 10 })}</span>
             </div>
           </div>
         </div>
@@ -451,10 +457,10 @@ export function UseAsSpriteDialog({
       <div className={styles.footer}>
         <span className={styles.addedName}>{name}</span>
         <Button variant="quiet" onClick={() => onDone(null)}>
-          Cancel
+          {t("common.cancel")}
         </Button>
         <Button variant="primary" disabled={!fits || saving} onClick={() => void save()}>
-          Use as sprite
+          {t("sprites.useAsSprite")}
         </Button>
       </div>
     </Dialog>

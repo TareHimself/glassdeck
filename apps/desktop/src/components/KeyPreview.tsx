@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { PANEL_SIZE, type PanelLayout, type PanelRect } from "../bindings";
 import type { Face } from "../keyLayers";
 import styles from "./KeyPreview.module.css";
+import { t } from "../texts";
 
 /** What one key cap shows: its own label, or a placed key's face and title. */
 type Cap = { kind: "plain"; dim?: boolean } | { kind: "placed"; face: Face | null; title: string };
@@ -15,7 +16,7 @@ export function placedOnPanel(rect: PanelRect): CSSProperties {
   return { left: percent(rect.x, PANEL_SIZE.w), top: percent(rect.y, PANEL_SIZE.h), width: percent(rect.w, PANEL_SIZE.w), height: percent(rect.h, PANEL_SIZE.h) };
 }
 
-const keyName = (layout: PanelLayout, i: number) => layout.labels[i] || "Space";
+const keyName = (layout: PanelLayout, i: number) => layout.labels[i] || t("common.space");
 
 /** The drop target id of key `i`. */
 const keyDropId = (i: number) => `key:${i}`;

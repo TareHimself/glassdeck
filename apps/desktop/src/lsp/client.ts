@@ -1,4 +1,5 @@
 import { commands, events, type LspError, type LspServer, type LspSession } from "../bindings";
+import { t } from "../texts";
 
 type Json = Record<string, unknown>;
 type Pending = { resolve: (result: unknown) => void; reject: (error: Error) => void };
@@ -26,13 +27,13 @@ export function serverFor(file: string): LspServer | null {
 function describeLspError(error: LspError): string {
   switch (error.kind) {
     case "unavailable":
-      return "The language server isn't available. Reinstall the app.";
+      return t("editor.languageServerMissing");
     case "library":
-      return `the package can't be read (${error.error.kind})`;
+      return t("editor.languageServerPackageUnreadable", { kind: error.error.kind });
     case "no_session":
-      return "the language server has stopped";
+      return t("editor.languageServerHasStopped");
     case "io":
-      return "The language server stopped working.";
+      return t("editor.languageServerStopped");
   }
 }
 
@@ -102,7 +103,7 @@ export class LanguageClient {
   }
 
   request<T = unknown>(method: string, params: Json): Promise<T> {
-    if (this.closed) return Promise.reject(new Error("the language server has stopped"));
+    if (this.closed) return Promise.reject(new Error(t("editor.languageServerHasStopped")));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (result: unknown) => void, reject });
@@ -118,7 +119,7 @@ export class LanguageClient {
     if (this.closed) return;
     this.closed = true;
     LanguageClient.live.delete(this.session);
-    this.failPending("the language server was stopped");
+    this.failPending(t("editor.languageServerWasStopped"));
     await commands.lspStop(this.session);
   }
 
@@ -136,7 +137,7 @@ export class LanguageClient {
     const pending = this.pending.get(id);
     this.pending.delete(id);
     const error = message.error as { message?: string } | undefined;
-    if (error) pending?.reject(new Error(error.message ?? "the language server refused the request"));
+    if (error) pending?.reject(new Error(error.message ?? t("editor.languageServerRefused")));
     else pending?.resolve(message.result);
   }
 
@@ -150,7 +151,7 @@ export class LanguageClient {
   private exited(reason: string) {
     this.closed = true;
     LanguageClient.live.delete(this.session);
-    this.failPending(`the language server stopped: ${reason}`);
+    this.failPending(t("editor.languageServerExited", { reason }));
   }
 
   private failPending(reason: string) {

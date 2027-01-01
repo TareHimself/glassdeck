@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { Face } from "../keyLayers";
 import { KeyFace } from "./KeyFace";
 import styles from "./KeyFaceTile.module.css";
+import { t } from "../texts";
 
 /** One key's face as a square tile, as the key set pages show them. */
 export function KeyFaceTile({ face, title, size = "small" }: { face: Face | null; title: string; size?: "small" | "big" }) {
@@ -16,7 +17,7 @@ export function KeyFaceTile({ face, title, size = "small" }: { face: Face | null
 export function MoreKeysTile({ to, hidden, total }: { to?: string; hidden: number; total: number }) {
   if (!to) return <span className={styles.more}>{`+${hidden}`}</span>;
   return (
-    <Link className={styles.more} to={to} aria-label={`Show all ${total} keys`}>
+    <Link className={styles.more} to={to} aria-label={t("keySets.showAllKeys", { total })}>
       {`+${hidden}`}
     </Link>
   );

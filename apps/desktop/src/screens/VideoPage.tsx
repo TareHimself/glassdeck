@@ -15,8 +15,9 @@ import { VideoCutter, type Chosen } from "../components/VideoCutter";
 import { editorClass } from "../components/EditorParts";
 import { ConvertingOverlay, FactGrid, MediaStage, PathRow, PlayButton, TrackBar, mediaClass } from "../components/MediaParts";
 import pageStyles from "../components/Page.module.css";
+import { t } from "../texts";
 
-const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
+const LIBRARY = { to: "/backgrounds", label: t("common.backgrounds") };
 
 function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const [video, setVideo] = useState<Chosen | null>(null);
@@ -42,20 +43,20 @@ function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Replace video" width={720} onClose={onClose}>
+    <Dialog title={t("media.replaceVideo")} width={720} onClose={onClose}>
       <PathRow path={video?.path}>
         <Button size="sm" onClick={() => void choose()}>
-          Choose
+          {t("common.choose")}
         </Button>
       </PathRow>
       {video && <VideoCutter video={video} onCut={(cut) => setVideo({ ...video, cut })} />}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
-          Cancel
+          {t("common.cancel")}
         </Button>
         <Button variant="primary" disabled={!video} onClick={() => void convert()}>
-          Convert
+          {t("media.convert")}
         </Button>
       </ButtonRow>
     </Dialog>
@@ -64,11 +65,11 @@ function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
 
 function Facts({ facts, from }: { facts: VideoFacts; from: string }) {
   const rows: [string, ReactNode][] = [
-    ["Codec", facts.codec],
-    ["Size", `${facts.width} × ${facts.height}`],
-    ["Frame rate", `${Math.round(facts.fps ?? 0)} fps`],
+    [t("media.codec"), facts.codec],
+    [t("common.size"), `${facts.width} × ${facts.height}`],
+    [t("media.frameRate"), t("common.fps", { fps: Math.round(facts.fps ?? 0) })],
   ];
-  if (facts.length !== null) rows.push(["Length", clock(facts.length)]);
+  if (facts.length !== null) rows.push([t("media.length"), clock(facts.length)]);
   return <FactGrid facts={rows} from={from} />;
 }
 
@@ -144,7 +145,7 @@ export function VideoPage({ id }: { id: string }) {
         id={`${background.id} ${background.version}, video background`}
         actions={
           <>
-            <Button onClick={() => void save()}>{staged ? "Save" : "Saved"}</Button>
+            <Button onClick={() => void save()}>{staged ? t("common.save") : t("common.saved")}</Button>
             <ApplyToKeyboard place="picture" id={id} unsaved={!!staged} save={save} apply={applying} converting={converting} />
           </>
         }
@@ -155,7 +156,7 @@ export function VideoPage({ id }: { id: string }) {
       {conversion?.state === "failed" && <Problem>{CONVERSION_FAILED}</Problem>}
 
       <div className={editorClass.topColumns}>
-        <section aria-label="Preview" className={pageStyles.main}>
+        <section aria-label={t("common.preview")} className={pageStyles.main}>
           <MediaStage>
             {video && !unplayable && (
               <video
@@ -176,34 +177,34 @@ export function VideoPage({ id }: { id: string }) {
           </MediaStage>
           <Inline gap="md" wrap>
             <PlayButton playing={playing && video !== null} disabled={!video || unplayable} onClick={togglePlay} />
-            <TrackBar fraction={length ? time / length : 0} label="Played" className={editorClass.grow} />
+            <TrackBar fraction={length ? time / length : 0} label={t("media.played")} className={editorClass.grow} />
             <Text mono size="sm" tone="muted" style={{ whiteSpace: "nowrap" }}>
               {clock(time)} / {clock(length)}
             </Text>
           </Inline>
           {unplayable && (
             <Text size="sm" tone="muted">
-              This video can't play in the app
+              {t("media.cantPlay")}
             </Text>
           )}
         </section>
 
         <aside className={editorClass.aside}>
           <Card
-            title="Video"
+            title={t("media.video")}
             side={
               <Button size="sm" disabled={converting !== null} onClick={() => setReplacing(true)}>
-                Replace file
+                {t("common.replaceFile")}
               </Button>
             }
           >
             {video ? <Facts facts={video.facts} from={record.from} /> : <FactGrid facts={[]} from={record.from} />}
           </Card>
-          <Card title="Preview image">
+          <Card title={t("media.previewImage")}>
             <Inline gap="md">
               <div className={mediaClass.thumb}>{preview && <img alt="" src={`data:image/jpeg;base64,${preview}`} />}</div>
               <Button disabled={!video || unplayable} onClick={() => void grabFrame()}>
-                Use this frame
+                {t("common.useThisFrame")}
               </Button>
             </Inline>
           </Card>

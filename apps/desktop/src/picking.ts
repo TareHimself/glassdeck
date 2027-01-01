@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { LibraryError } from "./bindings";
 import type { Answer } from "./library";
+import { t } from "./texts";
 
 /** A picked file and what loading it gave. */
 export type Chosen<T> = { path: string; value: T };
@@ -85,9 +86,9 @@ export function usePicker<T>(pick: () => Promise<Answer<string | null>>, load: (
 export function chooseLabel(picking: Picking<unknown>, idle: string): string {
   switch (picking.state) {
     case "choosing":
-      return "Choosing…";
+      return t("library.choosing");
     case "loading":
-      return "Loading…";
+      return t("library.loading");
     default:
       return idle;
   }

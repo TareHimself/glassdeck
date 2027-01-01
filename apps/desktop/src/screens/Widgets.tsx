@@ -16,6 +16,7 @@ import { describeLibraryError, sizeLabel, useListed } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewWidgetDialog } from "./NewWidgetDialog";
+import { t } from "../texts";
 
 type Filter = "all" | "in-use" | "host";
 
@@ -53,9 +54,9 @@ function WidgetCard({ widget, inUse, use }: { widget: WidgetSummary; inUse: stri
       )}
       tags={
         <>
-          <Tag>{widget.sizing.kind === "any" ? "Any size" : sizeLabel(widget.sizing)}</Tag>
+          <Tag>{widget.sizing.kind === "any" ? t("common.anySize") : sizeLabel(widget.sizing)}</Tag>
           {widget.runs_on_host && (
-            <Tag tone="host" role="img" aria-label="Runs on this device" title="Runs on this device">
+            <Tag tone="host" role="img" aria-label={t("common.runsOnThisDevice")} title={t("common.runsOnThisDevice")}>
               <HostIcon />
             </Tag>
           )}
@@ -74,16 +75,16 @@ function useShown(widgets: WidgetSummary[], using: Set<string>) {
   const fits = (w: WidgetSummary) => filter === "all" || (filter === "in-use" ? using.has(w.id) : w.runs_on_host);
   const shown = widgets.filter((w) => fits(w) && matchesQuery(query, w.title));
   const options: { value: Filter; name: string }[] = [
-    { value: "all", name: "All" },
-    { value: "in-use", name: "Active" },
-    { value: "host", name: "Runs on this device" },
+    { value: "all", name: t("common.all") },
+    { value: "in-use", name: t("common.active") },
+    { value: "host", name: t("common.runsOnThisDevice") },
   ];
   const search = (
-    <SearchRow label="Search widgets" query={query} onQuery={setQuery}>
-      <Segments compact label="Filter widgets" options={options} value={filter} onChange={setFilter} />
+    <SearchRow label={t("widgets.searchWidgets")} query={query} onQuery={setQuery}>
+      <Segments compact label={t("widgets.filterWidgets")} options={options} value={filter} onChange={setFilter} />
     </SearchRow>
   );
-  const noMatch = widgets.length > 0 && shown.length === 0 && <NoMatch>No widgets match.</NoMatch>;
+  const noMatch = widgets.length > 0 && shown.length === 0 && <NoMatch>{t("widgets.noWidgetsMatch")}</NoMatch>;
   return { shown, search, noMatch };
 }
 
@@ -105,12 +106,12 @@ export function Widgets() {
   return (
     <Stack gap="lg">
       <PageHeader
-        title="Widgets"
+        title={t("common.widgets")}
         actions={
           <>
-            <Button onClick={() => void importDeck()}>Import .deck</Button>
+            <Button onClick={() => void importDeck()}>{t("common.importDeck")}</Button>
             <Button variant="primary" onClick={() => setCreating(true)}>
-              New widget
+              {t("widgets.newWidget")}
             </Button>
           </>
         }
@@ -121,9 +122,9 @@ export function Widgets() {
 
       <LibraryGrid>
         {shown.map((widget) => (
-          <WidgetCard key={widget.id} widget={widget} inUse={active.has(widget.id) ? "Active" : null} use={{ kind: "edit", href: `/widgets/${widget.id}`, actions }} />
+          <WidgetCard key={widget.id} widget={widget} inUse={active.has(widget.id) ? t("common.active") : null} use={{ kind: "edit", href: `/widgets/${widget.id}`, actions }} />
         ))}
-        <NewTile label="New widget" onClick={() => setCreating(true)} />
+        <NewTile label={t("widgets.newWidget")} onClick={() => setCreating(true)} />
       </LibraryGrid>
       {noMatch}
       {creating && <NewWidgetDialog onClose={() => setCreating(false)} />}
@@ -142,19 +143,19 @@ export function AddWidget() {
 
   const pick = async (widget: WidgetSummary) => {
     const index = await placeWidget(widget);
-    if (index === null) return setProblem(`There's no room for ${widget.title} on the panel`);
+    if (index === null) return setProblem(t("widgets.noRoom", { title: widget.title }));
     void navigate("/", { state: { selectWidget: index } satisfies AddedWidget });
   };
 
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/", label: "Overview" }} title="Add a widget" />
+      <PageHeader back={{ to: "/", label: t("common.overview") }} title={t("widgets.addAWidget")} />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       {problem && <Problem>{problem}</Problem>}
       <LibraryGrid>
         {shown.map((widget) => (
-          <WidgetCard key={widget.id} widget={widget} inUse={placed.has(widget.id) ? "Active" : null} use={{ kind: "pick", onPick: () => void pick(widget) }} />
+          <WidgetCard key={widget.id} widget={widget} inUse={placed.has(widget.id) ? t("common.active") : null} use={{ kind: "pick", onPick: () => void pick(widget) }} />
         ))}
       </LibraryGrid>
       {noMatch}

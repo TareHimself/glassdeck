@@ -3,6 +3,7 @@ import { classes, Tooltip } from "../ui";
 import { WarningIcon } from "./PreviewBadge";
 import badgeStyles from "./PreviewBadge.module.css";
 import styles from "./Incompatible.module.css";
+import { t } from "../texts";
 
 /** A warning sign with why on hover, if `pkg` is incompatible. `badge`: over a card's picture, rather than in a line of text. */
 export function IncompatibleSign({ pkg, badge = false, size = 16 }: { pkg: Triable | undefined; badge?: boolean; size?: number }) {
@@ -11,7 +12,7 @@ export function IncompatibleSign({ pkg, badge = false, size = 16 }: { pkg: Triab
   const label = incompatibleLabel(blocked);
   return (
     <Tooltip label={label} align="end">
-      <span className={classes(badge ? badgeStyles.problem : styles.sign)} role="img" aria-label="Incompatible" aria-description={label}>
+      <span className={classes(badge ? badgeStyles.problem : styles.sign)} role="img" aria-label={t("library.incompatible")} aria-description={label}>
         <WarningIcon size={size} />
       </span>
     </Tooltip>

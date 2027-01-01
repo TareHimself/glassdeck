@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
-import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Surface, Text } from "../ui";
+import { Button, ButtonAnchor, ButtonLink, Emphasized, Inline, Stack, Surface, Text } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { useGlassdeckd } from "../glassdeckd";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, installGlassdeck, mine, nextRun, refreshKeyboard, restartKeyScanner, restoreFluxSoftware, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, sendAgain, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardBusy, useKeyboardUpdate } from "../keyboardUpdate";
 import { FactList, NewIcon, Notice, Row, RowGroup, RowHint, Step } from "../components/RowGroup";
+import { t } from "../texts";
 
 const ZADIG_URL = "https://zadig.akeo.ie";
 
@@ -18,20 +19,20 @@ function scannerFirmware(scanner: Scanner): string {
     case "running":
       return scanner.firmware;
     case "in_boot_rom":
-      return "In its boot ROM";
+      return t("keyboard.inItsBootRom");
     case "missing":
-      return "Not answering";
+      return t("keyboard.notAnswering");
   }
 }
 
 function rowDetail(row: BackupStep, state: RowState, run: Run, keyboard: FluxKeyboard): string {
   switch (state) {
     case "done":
-      return row.steps[0] === "scanner_found" && keyboard.scanner.state === "running" ? `Flux firmware ${keyboard.scanner.firmware}` : row.done;
+      return row.steps[0] === "scanner_found" && keyboard.scanner.state === "running" ? t("keyboard.fluxFirmware", { firmware: keyboard.scanner.firmware }) : row.done;
     case "running":
       return row.running;
     case "waiting":
-      return "Driver missing";
+      return t("keyboard.driverMissing");
     case "failed":
       return run.state === "failed" ? run.reason : "";
     case "pending":
@@ -47,7 +48,7 @@ function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: FluxKeyboard
   const moving = run.state === "running" ? transfer(run.progress) : null;
   return (
     <Step title={row.title} state={state} detail={rowDetail(row, state, run, keyboard)} amount={moving?.amount} percent={moving?.percent}>
-      {state === "waiting" && <DriverSteps need="Windows needs a driver to read the key scanner's memory" onTryAgain={() => void startBackup()} />}
+      {state === "waiting" && <DriverSteps need={t("keyboard.driverToRead")} onTryAgain={() => void startBackup()} />}
     </Step>
   );
 }
@@ -58,18 +59,18 @@ function DriverSteps({ need, onTryAgain }: { need: string; onTryAgain: () => voi
     <Notice>
       <Text weight="semibold">{need}</Text>
       <ol className="m-0 flex flex-col gap-xs pl-xl text-soft-ink">
-        <li>Open Zadig and turn on Options › List All Devices</li>
+        <li>{t("keyboard.openZadig")}</li>
         <li>
-          Pick <strong>RP2 Boot (Interface 1)</strong>, driver <strong>WinUSB</strong>, then Install Driver
+          <Emphasized text={t("keyboard.installDriver")} />
         </li>
-        <li>Come back here</li>
+        <li>{t("keyboard.comeBackHere")}</li>
       </ol>
       <Inline gap="sm" wrap>
         <Button size="sm" variant="attention" onClick={onTryAgain}>
-          Try again
+          {t("common.tryAgain")}
         </Button>
         <ButtonAnchor size="sm" variant="warnOutline" href={ZADIG_URL}>
-          Get Zadig
+          {t("keyboard.getZadig")}
         </ButtonAnchor>
       </Inline>
     </Notice>
@@ -78,10 +79,10 @@ function DriverSteps({ need, onTryAgain }: { need: string; onTryAgain: () => voi
 
 function LastCrash({ crash, dismissable }: { crash: Crash; dismissable: boolean }) {
   return (
-    <Row light name="Last crash" detail={crash.what}>
+    <Row light name={t("keyboard.lastCrash")} detail={crash.what}>
       {dismissable && (
         <Button size="sm" onClick={() => dismissCrash(crash.id)}>
-          Dismiss
+          {t("keyboard.dismiss")}
         </Button>
       )}
     </Row>
@@ -98,7 +99,7 @@ function KeyScanner({ scanner }: { scanner: Scanner }) {
     const crash = shownCrash(scanner.last_crash, dismissed);
     return (
       crash && (
-        <RowGroup name="Key scanner">
+        <RowGroup name={t("keyboard.keyScanner")}>
           <LastCrash crash={crash} dismissable />
         </RowGroup>
       )
@@ -114,26 +115,26 @@ function KeyScanner({ scanner }: { scanner: Scanner }) {
   const crash = stopped ? read.last_crash : read.state === "waiting" ? shownCrash(read.last_crash, dismissed) : null;
   return (
     <RowGroup
-      name="Key scanner"
+      name={t("keyboard.keyScanner")}
       after={
         <>
-          {read.state === "failed" && <Problem>The key scanner's boot ROM can't be read.</Problem>}
+          {read.state === "failed" && <Problem>{t("keyboard.bootRomUnreadable")}</Problem>}
           {problem && <Problem>{problem}</Problem>}
         </>
       }
     >
       <Row
-        name={stopped ? `Crashed ${read.crashes} times and stopped` : "In its boot ROM"}
-        detail={restarting ? "Restarting…" : stopped ? "Typing won't work until it gets a new image." : "Typing won't work until it restarts."}
+        name={stopped ? t("keyboard.crashedAndStopped", { times: read.crashes }) : t("keyboard.inItsBootRom")}
+        detail={restarting ? t("keyboard.restarting") : stopped ? t("keyboard.noTypingUntilNewImage") : t("keyboard.noTypingUntilRestart")}
         problem={!restarting}
       >
         {read.state !== "driver_missing" && (
           <Button variant="primary" size="compact" disabled={restarting} onClick={() => void restart()}>
-            Restart key scanner
+            {t("keyboard.restartKeyScanner")}
           </Button>
         )}
       </Row>
-      {read.state === "driver_missing" && <DriverSteps need="Windows needs a driver to restart the key scanner" onTryAgain={() => void refreshKeyboard()} />}
+      {read.state === "driver_missing" && <DriverSteps need={t("keyboard.driverToRestart")} onTryAgain={() => void refreshKeyboard()} />}
       {crash && <LastCrash crash={crash} dismissable={!stopped} />}
     </RowGroup>
   );
@@ -162,12 +163,12 @@ function Details({ keyboard }: { keyboard: FluxKeyboard | GlassdeckKeyboard }) {
   const serial = scannerSerial(scanner);
   const glassdeck = installedOf(keyboard);
   const facts: [string, string][] = [];
-  if (keyboard.software === "glassdeck") facts.push(["Glassdeck", glassdeck?.build ? describeBuild(glassdeck.build) : "Unknown"]);
-  if (serial) facts.push(["Serial", serial]);
-  facts.push(["Key scanner firmware", scannerFirmware(scanner)]);
-  if (computer) facts.push(["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
+  if (keyboard.software === "glassdeck") facts.push([t("common.glassdeck"), glassdeck?.build ? describeBuild(glassdeck.build) : t("keyboard.unknown")]);
+  if (serial) facts.push([t("keyboard.serial"), serial]);
+  facts.push([t("keyboard.keyScannerFirmware"), scannerFirmware(scanner)]);
+  if (computer) facts.push([t("keyboard.freeSpace"), t("common.gigabytes", { size: (computer.free_bytes / GIB).toFixed(1) })]);
   return (
-    <RowGroup name="Details">
+    <RowGroup name={t("common.details")}>
       <FactList facts={facts} />
     </RowGroup>
   );
@@ -190,10 +191,10 @@ function Backups({ children }: { children?: ReactNode }) {
   };
   return (
     <RowGroup
-      name="Backups"
+      name={t("keyboard.backups")}
       after={
         <>
-          {backups.length > 0 && <RowHint>Keep a copy off this PC. The factory calibration can't be made again.</RowHint>}
+          {backups.length > 0 && <RowHint>{t("keyboard.keepACopy")}</RowHint>}
           {store.backupsError && <Problem>{store.backupsError}</Problem>}
           {problem && <Problem>{problem}</Problem>}
         </>
@@ -205,22 +206,22 @@ function Backups({ children }: { children?: ReactNode }) {
           key={b.file}
           light
           name={`${backupDate(b)}, ${backupTime(b)}`}
-          detail={[`Flux firmware ${b.firmware}`, b.display && `display ${b.display}`, `${Math.round(b.bytes / MB)} MB`].filter(Boolean).join(", ")}
+          detail={[t("keyboard.fluxFirmware", { firmware: b.firmware }), b.display && t("keyboard.display", { version: b.display }), t("common.megabytes", { size: Math.round(b.bytes / MB) })].filter(Boolean).join(", ")}
         >
           <Button size="sm" onClick={() => void act(commands.revealBackup(b.file))}>
-            Show in folder
+            {t("common.showInFolder")}
           </Button>
           <Button size="sm" onClick={() => void act(commands.exportBackup(b.file))}>
-            Export
+            {t("keyboard.export")}
           </Button>
         </Row>
       ))}
-      <Row light name="Import a backup">
+      <Row light name={t("keyboard.importABackup")}>
         <Button size="sm" disabled={importing} onClick={() => void bring(false)}>
-          Import zip
+          {t("keyboard.importZip")}
         </Button>
         <Button size="sm" disabled={importing} onClick={() => void bring(true)}>
-          Import folder
+          {t("keyboard.importFolder")}
         </Button>
       </Row>
     </RowGroup>
@@ -236,31 +237,31 @@ function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
   const change = async () => setFolderProblem(await changeFolder());
   return (
     <>
-      <RowGroup name="Software" after={install.state === "refused" && <Problem>{install.reason}</Problem>}>
-        <Row name="Glassdeck" detail={done ? "Ready to install" : "Back up first"}>
+      <RowGroup name={t("keyboard.software")} after={install.state === "refused" && <Problem>{install.reason}</Problem>}>
+        <Row name={t("common.glassdeck")} detail={done ? t("keyboard.readyToInstall") : t("keyboard.backUpFirst")}>
           <Button variant="primary" size="compact" disabled={!done || busy} onClick={() => void installGlassdeck()}>
-            Install Glassdeck
+            {t("keyboard.installGlassdeck")}
           </Button>
         </Row>
       </RowGroup>
       <Details keyboard={keyboard} />
       <Backups>
-        <Row name="Back up this keyboard" detail={backingUp(run) ? "Backing up…" : done ? "Backed up" : "None yet"}>
+        <Row name={t("keyboard.backUpThisKeyboard")} detail={backingUp(run) ? t("keyboard.backingUp") : done ? t("keyboard.backedUp") : t("keyboard.noneYet")}>
           {!backingUp(run) && !done && (
             <Button variant="primary" size="compact" disabled={!folder} onClick={() => void startBackup()}>
-              Back up
+              {t("keyboard.backUp")}
             </Button>
           )}
         </Row>
         {!done && <CurrentBackupStep run={run} keyboard={keyboard} />}
         {run.state === "failed" && run.current === null && <Problem>{run.reason}</Problem>}
-        <Row light name="Save backups to" detail={
+        <Row light name={t("keyboard.saveBackupsTo")} detail={
             <Text as="span" mono size="xs">
               {folder}
             </Text>
           }>
           <Button size="sm" onClick={() => void change()} disabled={run.state === "running"}>
-            Change
+            {t("common.change")}
           </Button>
         </Row>
         {folderProblem && <Problem>{folderProblem}</Problem>}
@@ -283,41 +284,41 @@ function Software({ keyboard }: { keyboard: GlassdeckKeyboard }) {
     void startUpdate(accepted);
   };
   return (
-    <RowGroup name="Software" highlight={change !== null}>
+    <RowGroup name={t("keyboard.software")} highlight={change !== null}>
       <Row name={view.name} icon={change && <NewIcon />} detail={view.status} problem={view.problem}>
         {change && asking && (
           <>
             <Button size="compact" onClick={() => setConfirming(null)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button variant="primary" size="compact" onClick={() => start(change)}>
-              Update now
+              {t("keyboard.updateNow")}
             </Button>
           </>
         )}
         {change && !asking && (
           <Button variant="primary" size="compact" onClick={() => (warnings.length > 0 ? setConfirming(change) : start(change))}>
-            Update
+            {t("keyboard.update")}
           </Button>
         )}
         {view.action?.kind === "update_off" && (
           <Button size="compact" disabled>
-            Update
+            {t("keyboard.update")}
           </Button>
         )}
         {view.action?.kind === "try_again" && (
           <Button variant="primary" size="compact" onClick={() => void tryAgain()}>
-            Try again
+            {t("common.tryAgain")}
           </Button>
         )}
         {view.action?.kind === "check_again" && (
           <Button variant="primary" size="compact" onClick={() => void checkAgain()}>
-            Check again
+            {t("keyboard.checkAgain")}
           </Button>
         )}
         {view.action?.kind === "send_again" && (
           <Button variant="primary" size="compact" onClick={() => void sendAgain()}>
-            Send again
+            {t("keyboard.sendAgain")}
           </Button>
         )}
       </Row>
@@ -343,20 +344,20 @@ function Restore() {
     void restoreFluxSoftware(backup);
   };
   return (
-    <RowGroup name="Restore Flux software" label={false} after={store.restore.state === "refused" && <Problem>{store.restore.reason}</Problem>}>
-        <Row name="Restore Flux software" detail={newest ? `From the backup of ${backupDate(newest)}` : "Back up first"}>
+    <RowGroup name={t("keyboard.restoreFluxSoftware")} label={false} after={store.restore.state === "refused" && <Problem>{store.restore.reason}</Problem>}>
+        <Row name={t("keyboard.restoreFluxSoftware")} detail={newest ? t("keyboard.fromTheBackupOf", { date: backupDate(newest) }) : t("keyboard.backUpFirst")}>
           {newest && confirming && !busy ? (
             <>
               <Button size="compact" onClick={() => setConfirming(false)}>
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button size="compact" variant="dangerSolid" onClick={() => restore(newest)}>
-                Restore now
+                {t("keyboard.restoreNow")}
               </Button>
             </>
           ) : (
             <Button size="compact" variant={!newest || busy ? "secondary" : "danger"} disabled={!newest || busy} onClick={() => setConfirming(true)}>
-              Restore
+              {t("keyboard.restore")}
             </Button>
           )}
         </Row>
@@ -366,12 +367,12 @@ function Restore() {
 
 function KeyActuationLink() {
   return (
-    <Surface as="section" aria-label="Key actuation" className="flex items-center gap-lg px-lg py-md">
+    <Surface as="section" aria-label={t("keyboard.keyActuation")} className="flex items-center gap-lg px-lg py-md">
       <Text weight="semibold" className="flex-1">
-        Key actuation
+        {t("keyboard.keyActuation")}
       </Text>
       <ButtonLink to="/keyboard/actuation" size="sm">
-        Open
+        {t("keyboard.open")}
       </ButtonLink>
     </Surface>
   );
@@ -395,11 +396,11 @@ export function Keyboard() {
   const lookError = useKeyboard((s) => s.lookError);
   return (
     <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 760 }}>
-      <PageHeader title="Keyboard" />
+      <PageHeader title={t("common.keyboard")} />
       {keyboard === null || keyboard.software === "absent" ? (
-        <RowHint>{keyboard === null ? (lookError ?? "Looking for the keyboard…") : "No keyboard found. Plug it into this PC."}</RowHint>
+        <RowHint>{keyboard === null ? (lookError ?? t("keyboard.lookingForTheKeyboard")) : t("keyboard.notFound")}</RowHint>
       ) : keyboard.software === "unknown" ? (
-        <RowHint>The keyboard's computer isn't answering. If it just started, give it a minute.</RowHint>
+        <RowHint>{t("keyboard.computerNotAnswering")}</RowHint>
       ) : keyboard.software === "flux" ? (
         <SetUp keyboard={keyboard} />
       ) : (
