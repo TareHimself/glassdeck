@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing, type Unopenable, type UnreadablePackage } from "./bindings";
+import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing } from "./bindings";
 import { useImportCount } from "./imports";
 import { t } from "./texts";
 
@@ -19,61 +19,6 @@ export function useBuiltInBackground(): BackgroundSummary {
     void commands.builtInStill().then((r) => r.status === "ok" && setBuiltIn({ ...BUILT_IN, preview: r.data }));
   }, []);
   return builtIn;
-}
-
-export function describeLibraryError(error: LibraryError): string {
-  switch (error.kind) {
-    case "invalid_title":
-    case "invalid_id":
-    case "invalid_size":
-    case "invalid_version":
-    case "invalid_time":
-    case "invalid_resource":
-    case "invalid_layer":
-    case "invalid_effect":
-    case "invalid_secret":
-    case "invalid_cut":
-    case "bad_image":
-    case "not_built":
-      return error.reason;
-    case "checker_unavailable":
-      return t("library.checkerUnavailable");
-    case "io":
-      return t("common.somethingWentWrong");
-    case "already_exists":
-      return t("library.idTaken", { id: error.id });
-    case "not_found":
-      return t("library.notInLibrary", { id: error.id });
-    case "layer_missing":
-      return t("library.layerMissing", { id: error.id });
-    case "bad_video":
-      return t("library.thatVideoCantBeRead");
-    case "still_converting":
-      return t("library.stillConverting");
-    case "not_a_package":
-      return t("library.notAPackage");
-    case "not_a_widget":
-    case "not_an_effect":
-    case "not_a_background":
-    case "not_a_layer":
-      return t("library.cantBeImported", { reason: error.reason });
-    case "changed_on_disk":
-      return t("common.changedOnDisk");
-    case "deleted_on_disk":
-      return t("common.deletedOnDisk");
-    case "unreadable":
-      return describeUnreadable({ id: error.id, why: error.why });
-  }
-}
-
-const UNOPENABLE: Record<Extract<Unopenable, string>, string> = {
-  needs_newer_glassdeck: t("library.itNeedsANewerGlassdeck"),
-  manifest_mistake: t("library.itsManifestJsonHasAMistake"),
-  files_unreadable: t("library.itsFilesCantBeRead"),
-};
-
-export function describeUnreadable({ id, why }: UnreadablePackage): string {
-  return t("library.cantBeOpened", { id, why: typeof why === "string" ? UNOPENABLE[why] : t("library.layerMistake", { reason: why.layer_mistake.reason }) });
 }
 
 export function sizeLabel(sizing: Sizing): string {

@@ -39,6 +39,7 @@ import type {
   GlassdeckdUpdate,
   KeyboardLink,
   LibraryCopy,
+  LayerError,
   LibraryError,
   NewBackground,
   NewWidget,
@@ -166,11 +167,14 @@ function layerFiles(id: string): SourceFile[] {
 /** A layer as `list_layers` gives it. */
 const layerItem = (stored: StoredLayer): LayerItem => ({ ...stored, revision: JSON.stringify(stored.layer), shown: Object.assign({}, ...stored.layer.sub_layers.filter((s) => s.on_by_default).map(slotsOf).reverse()) as LayerItem["shown"] });
 
+/** A test makes every options panel this one with `localStorage["glassdeck.mock.panel"]`. */
+const chosenPanel = () => JSON.parse(localStorage.getItem("glassdeck.mock.panel") ?? "null") as OptionsPanel | null;
+
 /** As `key_layers::sub_layer_name_problem` answers, for the names a test types. */
-function subLayerNameProblem(name: string, others: string[]): string | null {
-  if (!/^[a-z_][a-z0-9_]*$/.test(name)) return "Use a to z, 0 to 9 and _, and don't start with a digit.";
-  if (["and", "end", "for", "if", "local", "not", "or", "then"].includes(name)) return `"${name}" is a word in Luau, so a script can't use it as a name.`;
-  return others.includes(name) ? `This layer already has "${name}".` : null;
+function subLayerNameProblem(name: string, others: string[]): LayerError | null {
+  if (!/^[a-z_][a-z0-9_]*$/.test(name)) return { type: "sub_layer_name", name, problem: "characters" };
+  if (["and", "end", "for", "if", "local", "not", "or", "then"].includes(name)) return { type: "sub_layer_name", name, problem: "luau_word" };
+  return others.includes(name) ? { type: "sub_layer_name_taken", name } : null;
 }
 
 /** Everything in the theme, as the library has it now. */
@@ -590,7 +594,7 @@ function showWidgetLayer(widgets: PlacedSource[], run: number) {
     const found = state.widgets.find((w) => w.id === placed.package);
     const update = found
       ? { state: "tile", index, width: placed.size.w, height: placed.size.h, png: widgetTile(found.title, placed.size.w, placed.size.h, 0) }
-      : { state: "stopped", index, reason: `${placed.package} isn't in the library` };
+      : { state: "missing", index };
     void emit("widget-layer-update", { run, change: update });
   });
 }
@@ -638,7 +642,7 @@ function showWidget(id: string, files: SourceFile[], size: Dims, run: number) {
   if (problem?.held) return void emit("preview-update", { run, change: { state: "held", error: problem.error } });
   void emit("preview-update", { run, change: { state: "frame", width: size.w, height: size.h, png: widgetTile(widget(id).title, size.w, size.h, 0) } });
   if (problem) {
-    void emit("preview-update", { run, change: { state: "log", source: "keyboard", level: "error", text: `running ${problem.error.file}: runtime error: line ${problem.error.line}: ${problem.error.message}` } });
+    void emit("preview-update", { run, change: { state: "log", source: "keyboard", level: "error", text: `${problem.error.file}:${problem.error.line}: ${problem.error.message}` } });
     void emit("preview-update", { run, change: { state: "failed", error: problem.error } });
   }
 }
@@ -727,7 +731,7 @@ const under = (path: string, folder: string) => path === folder || path.startsWi
 function moveResource(id: string, fromHalf: Half, from: string, toHalf: Half, to: string): ResourceList {
   const r = resourcesOf(id);
   const taken = r.files.some((f) => f.half === toHalf && f.path === to) || r.folders.some((f) => f.half === toHalf && f.path === to);
-  if (taken) throw { kind: "invalid_resource", reason: `${to} is already there` } satisfies LibraryError;
+  if (taken) throw { kind: "invalid_resource", problem: { type: "already_exists", file: to } } satisfies LibraryError;
   const shift = <T extends { half: Half; path: string }>(x: T): T => (x.half === fromHalf && under(x.path, from) ? { ...x, half: toHalf, path: to + x.path.slice(from.length) } : x);
   const shiftPart = (x: MockResource): MockResource => (from.endsWith(SHEET) && x.half === fromHalf && x.path === partOf(from) ? { ...x, half: toHalf, path: partOf(to) } : x);
   r.files = r.files.map(shift).map(shiftPart);
@@ -887,7 +891,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
       }
     }
     const murrine = localStorage.getItem("glassdeck.mock.murrine-fails");
-    if (murrine) throw { kind: "library", error: { kind: "not_built", reason: `compiling the canvas for Murrine: ${murrine}` } };
+    if (murrine) throw { kind: "library", error: { kind: "not_built", id: murrine } };
     for (const key of state.secrets.waiting) state.secrets.stored.add(key);
     state.secrets.waiting.clear();
     state.theme = structuredClone(theme as Theme);
@@ -921,7 +925,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return now;
   },
   open_apply_question: () => {
-    if (state.applyQuestion?.stage.state === "applying") state.applyQuestion.stage = { state: "failed", why: "Glassdeck's window loaded again while this was being applied, so it may be on the keyboard already." };
+    if (state.applyQuestion?.stage.state === "applying") state.applyQuestion.stage = { state: "failed", why: { type: "window_reloaded" } };
     return state.applyQuestion;
   },
   press_in_apply_question: ({ id, pressed }) => {
@@ -942,10 +946,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
-  list_layers: () => ({ layers: state.layers.filter((l) => !state.brokenLayers.has(l.id)).map(layerItem).sort((a, b) => a.layer.title.toLowerCase().localeCompare(b.layer.title.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [...state.brokenLayers].map((id) => ({ id, why: { layer_mistake: { reason: 'on line 5: write "id" instead of "key"' } } })) }),
+  list_layers: () => ({ layers: state.layers.filter((l) => !state.brokenLayers.has(l.id)).map(layerItem).sort((a, b) => a.layer.title.toLowerCase().localeCompare(b.layer.title.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [...state.brokenLayers].map((id) => ({ id, why: { layer_mistake: { problem: { type: "old_placed_key", set: "key_set.local.user.media" } } } })) }),
   create_layer: ({ layer }) => {
     const saved = layer as Layer;
-    if (saved.title.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;
+    if (saved.title.trim() === "") throw { kind: "missing_title" } satisfies LibraryError;
     const taken = (slug: string) => state.layers.some((l) => l.id === slug);
     const base = saved.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "layer";
     let id = `layer.local.user.${base}`;
@@ -1096,6 +1100,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   pick_video: () => null,
   refresh_half_types: ({ bridge }) => messageProblems(bridge as string),
   pick_image: () => "C:\\Pictures\\mountain-dawn.jpg",
+  canvas_preview_failed: ({ id, why }) => console.error("previewing a canvas:", id, why),
   preview_image: async () => {
     await new Promise((done) => window.setTimeout(done, PICTURE_LOAD_MS));
     return pictureFrame();
@@ -1150,7 +1155,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   resource_file: ({ id, half, path }) => {
     const file = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
     if (file?.at) return file.at;
-    if (!file?.bytes) throw { kind: "invalid_resource", reason: `${path as string} isn't in the resources` } satisfies LibraryError;
+    if (!file?.bytes) throw { kind: "invalid_resource", problem: { type: "not_found", file: path as string } } satisfies LibraryError;
     return pngDataUrl(file.bytes);
   },
   gif_facts: ({ source }) => {
@@ -1176,7 +1181,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const r = resourcesOf(id as string);
     const png = r.files.find((f) => f.half === half && f.path === path);
     const cut = cutting as { across: number; down: number; frames: number; delay: number };
-    if (!png) throw { kind: "invalid_resource", reason: `${path as string} isn't there` } satisfies LibraryError;
+    if (!png) throw { kind: "invalid_resource", problem: { type: "not_found", file: path as string } } satisfies LibraryError;
     const stem = (path as string).replace(/\.png$/, "");
     png.path = `${stem}.sprite.1.png`;
     const sprite = { w: 384 / cut.across, h: 192 / cut.down, columns: cut.across, rows: cut.down, delays: Array.from({ length: cut.frames }, () => cut.delay) };
@@ -1232,9 +1237,9 @@ const handlers: Record<string, (args: Args) => unknown> = {
   save_widget: ({ id, opened, edit }) => saveOver(widget(id as string), opened, edit as SourceEdit),
   check_widget: () => ({ problems: [], checked: 2 }),
   format_luau: ({ text }) => (text as string).replace(/[ \t]+$/gm, ""),
-  widget_options: ({ id, source, values }) => optionsPanel(id as string, source as string, values as Args),
+  widget_options: ({ id, source, values }) => chosenPanel() ?? optionsPanel(id as string, source as string, values as Args),
   choose_secret: ({ id, path, value }) => {
-    if (value === "") throw { kind: "invalid_secret", reason: "a secret can't be empty" } satisfies LibraryError;
+    if (value === "") throw { kind: "invalid_secret", problem: { type: "empty" } } satisfies LibraryError;
     state.secrets.waiting.add(secretKey(id as string, path as string));
     return null;
   },
@@ -1391,7 +1396,7 @@ function drawStill(id: string) {
       : kind === "image"
         ? `data:image/jpeg;base64,${pictureFrame()}`
         : null;
-  const update: StillUpdate = path ? { state: "ready", id, still: { path, stamp: Date.now() } } : { state: "failed", id, reason: "a video's still comes from converting it" };
+  const update: StillUpdate = path ? { state: "ready", id, still: { path, stamp: Date.now() } } : { state: "failed", id };
   sendStill(update);
 }
 

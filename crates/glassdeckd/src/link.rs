@@ -27,6 +27,7 @@ use glassdeck_proto::{BlockedPackage, CanvasFrame, FileTarget, LineText, ScriptK
 pub use feed::LinkFeed;
 
 use crate::config::KeyboardAddress;
+use crate::error::keyboard_refused;
 use crate::system::time_of_day;
 use crate::usb_link;
 
@@ -706,7 +707,9 @@ impl Uplink {
         let (target, result) = match message {
             Message::PutDone { target } => (target, Ok(())),
             Message::PutRefused { target, reason } => {
-                let refusal = anyhow!("the keyboard couldn't install {target}: {reason}");
+                let FileTarget::Package(file) = &target;
+                let package = file.strip_suffix(".board").unwrap_or(file);
+                let refusal = keyboard_refused(package, format!("the keyboard couldn't install {target}: {reason}"));
                 (target, Err(refusal))
             }
             other => {

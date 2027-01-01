@@ -7,7 +7,7 @@ import { Button, Dialog, Inline, Segments, Stack, Surface, Text } from "../ui";
 import { Loading } from "../components/Loading";
 import { NewItemColumns, PreviewStage, newItemClass, useNewItem, NewItemTitle, NewItemEnd } from "../components/NewItem";
 import { Problem } from "../components/Problem";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
 import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "../components/backgroundKinds";
 import { VideoCutter, type Chosen, type Cut } from "../components/VideoCutter";
@@ -60,20 +60,23 @@ const KINDS: { value: BackgroundKind; name: ReactNode }[] = [
   },
 ];
 
-/** The starting gradient, drawn live while Canvas is chosen, or why it stopped. */
+/** The starting gradient, drawn live while Canvas is chosen, or whether that failed. */
 function useStartingCanvas() {
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const live = useLiveCanvas((change) => {
-    if (change.state === "log" && change.level === "error") setError(change.text);
+    if (change.state === "log" && change.level === "error") setFailed(true);
   });
   const { show } = live;
   useEffect(() => {
     commands
       .canvasTemplate()
       .then((files) => show(files, {}))
-      .catch((e: unknown) => setError(String(e)));
+      .catch((e: unknown) => {
+        console.error("reading the starting canvas:", e);
+        setFailed(true);
+      });
   }, [show]);
-  return { ...live, error };
+  return { ...live, failed };
 }
 
 const BACKGROUND = { kind: "background", unnamed: "background", route: "/backgrounds" };
@@ -148,7 +151,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
                 <canvas ref={canvasFrame.ref} className={newItemClass.fill} data-hidden={!canvasFrame.drawing || undefined} />
               </PreviewStage>
             )}
-            {kind === "canvas" && canvasFrame.error && <Problem>{canvasFrame.error}</Problem>}
+            {kind === "canvas" && canvasFrame.failed && <Problem>{t("newBackground.previewFailed")}</Problem>}
             {kind === "video" && (chosenVideo ? <VideoCutter video={chosenVideo} onCut={setCut} /> : <PreviewStage />)}
             {kind === "image" && (
               <PreviewStage>

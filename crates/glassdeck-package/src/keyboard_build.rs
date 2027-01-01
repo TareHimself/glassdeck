@@ -2,9 +2,9 @@
 
 use std::fmt;
 
-use anyhow::{Context, Error, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::error::{PackageError, PackageProblem, Result};
 use crate::format::{BoardFormat, Format};
 use crate::{API, API_FINGERPRINT, ApiVersion, MURRINE_CODE};
 use glassdeck_proto::LinkVersion;
@@ -26,13 +26,15 @@ impl BuildId {
 
     pub fn parse(text: &str) -> Result<Self> {
         let hex = text.len() == Self::LEN && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        ensure!(hex, "{text:?} isn't a build's ID");
+        if !hex {
+            return Err(PackageProblem::BuildHex { what: "a build's id", digits: Self::LEN, value: text.to_owned() }.into());
+        }
         Ok(Self(text.to_owned()))
     }
 }
 
 impl TryFrom<String> for BuildId {
-    type Error = Error;
+    type Error = PackageError;
     fn try_from(text: String) -> Result<Self> {
         Self::parse(&text)
     }
@@ -108,7 +110,7 @@ impl BuildApi {
         let (release, fingerprint) = match text.split_once('+') {
             Some((release, written)) => {
                 let fingerprint = u32::from_str_radix(written, 16).ok().filter(|n| format!("{n:08x}") == written);
-                (release, Some(fingerprint.with_context(|| format!("an API fingerprint is eight lowercase hex digits, not {written:?}"))?))
+                (release, Some(fingerprint.ok_or_else(|| PackageProblem::BuildHex { what: "an API fingerprint", digits: 8, value: written.to_owned() })?))
             }
             None => (text, None),
         };
@@ -143,7 +145,7 @@ mod api_version {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BuildApi, D::Error> {
         let text = String::deserialize(deserializer)?;
-        BuildApi::parse(&text).map_err(|e| de::Error::custom(format!("{e:#}")))
+        BuildApi::parse(&text).map_err(de::Error::custom)
     }
 }
 

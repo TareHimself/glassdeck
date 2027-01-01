@@ -4,28 +4,27 @@ use std::path::Path;
 use std::sync::Arc;
 
 use glassdeck_package::{Deck, PackageType};
-use glassdeck_platform::secrets::{Secret, SecretName};
+use glassdeck_platform::secrets::{Secret, SecretError, SecretName};
 use tauri::{AppHandle, Manager, State};
 
 use crate::backgrounds;
 use crate::canvas_preview::{self, CanvasPreview};
-use crate::effects;
 use crate::library::{self, Dims, LibraryError, NewWidget, SourceEdit, SourceFile, WidgetSource, WidgetSummary};
 use crate::native::native_libraries;
 use crate::options::{self, OptionsPanel};
 use crate::preview::{self, Preview};
 use crate::resources;
 use crate::revision::Saved;
-use crate::secrets::ChosenSecrets;
+use crate::secrets::{ChosenSecrets, secret_refused};
 use crate::stills;
 use crate::videos::Conversions;
 use crate::widget_layer::{self, PlacedSource, WidgetLayer};
+use crate::texts;
 use super::{in_library, pick, reveal_in_explorer};
 
 pub(crate) fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     match package.id.package_type() {
-        PackageType::Widget | PackageType::KeySet | PackageType::Controller | PackageType::Layer => library::export_widget(&package.path, out),
-        PackageType::Effect => effects::export_effect(&package.path, out),
+        PackageType::Widget | PackageType::KeySet | PackageType::Controller | PackageType::Layer | PackageType::Effect => library::pack(&package.path, out),
         PackageType::Background => backgrounds::export_background(package, out, native),
     }
 }
@@ -83,7 +82,7 @@ pub async fn delete_package(secrets: State<'_, Arc<ChosenSecrets>>, id: String) 
     let id = library::parse_id(&id)?;
     let deleted = id.clone();
     in_library(move |root| library::delete_package(root, &deleted)).await?;
-    secrets.forget(id.as_str()).map_err(library::failed("forgetting a package's secrets"))
+    secrets.forget(id.as_str()).map_err(library::failed(library::LibraryTask::DeleteSecrets { id: id.to_string() }))
 }
 
 #[tauri::command]
@@ -92,7 +91,7 @@ pub async fn reveal_package(id: String) -> Result<(), LibraryError> {
     let id = library::parse_id(&id)?;
     in_library(move |root| {
         let folder = library::package_folder(root, &id)?.path;
-        reveal_in_explorer(&folder).map_err(|e| library::failed("showing a package in Explorer")(e.into()))
+        reveal_in_explorer(&folder).map_err(library::failed(library::LibraryTask::ShowInExplorer { id: id.to_string() }))
     })
     .await
 }
@@ -126,7 +125,7 @@ pub async fn widget_options(app: AppHandle, id: String, source: String, values: 
     // It runs the package's script, which mustn't be able to hold up the window
     tauri::async_runtime::spawn_blocking(move || options::options_panel(&source, &values, &is_set))
         .await
-        .unwrap_or_else(|e| OptionsPanel::Failed { reason: e.to_string() })
+        .unwrap_or_else(|e| OptionsPanel::failed(&e.into()))
 }
 
 /// Holds a secret typed into the app until Apply stores it. Previews of its package use it from now on.
@@ -141,7 +140,7 @@ pub fn choose_secret(
     path: String,
     value: String,
 ) -> Result<(), LibraryError> {
-    let refused = |e: anyhow::Error| LibraryError::InvalidSecret { reason: format!("{e:#}") };
+    let refused = |e: SecretError| secret_refused(e, &path);
     secrets.choose(SecretName::new(&id, &path).map_err(refused)?, Secret::new(value).map_err(refused)?);
     widget.send(preview::Command::SecretChosen(id.clone()));
     layer.send(widget_layer::Command::SecretChosen(id.clone()));
@@ -199,7 +198,7 @@ pub async fn export_package(app: AppHandle, conversions: State<'_, Conversions>,
     let id = library::parse_id(&id)?;
     let package = in_library(move |root| library::package_folder(root, &id)).await?;
     let name = Deck::file_name(&package.id);
-    let Some(out) = pick(app, move |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).set_file_name(name).blocking_save_file()).await? else {
+    let Some(out) = pick(app, move |dialog| dialog.add_filter(texts::PACKAGE_FILES, &[Deck::EXTENSION]).set_file_name(name).blocking_save_file()).await? else {
         return Ok(None);
     };
     in_library(move |_| {
@@ -213,7 +212,7 @@ pub async fn export_package(app: AppHandle, conversions: State<'_, Conversions>,
 #[tauri::command]
 #[specta::specta]
 pub async fn import_widget(app: AppHandle) -> Result<Option<WidgetSummary>, LibraryError> {
-    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+    let Some(deck) = pick(app, |dialog| dialog.add_filter(texts::PACKAGE_FILES, &[Deck::EXTENSION]).blocking_pick_file()).await? else {
         return Ok(None);
     };
     in_library(move |root| library::import_widget(root, &deck).map(Some)).await

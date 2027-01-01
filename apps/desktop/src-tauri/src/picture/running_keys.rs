@@ -91,7 +91,7 @@ where
     /// Called after everything that runs the script, because the package can be gone before the next step.
     pub fn note_error(&mut self) {
         if !self.stopped && let Some(error) = self.script.error() {
-            self.log.add(&self.id, LogKind::Error, error.to_owned());
+            self.log.add(&self.id, LogKind::Error, error.to_string());
             self.looks.clear();
             self.stopped = true;
         }

@@ -11,10 +11,10 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_api::PushedPackage;
-use glassdeck_package::{Board, Deck, QualifiedId, file_digest};
+use glassdeck_package::{Board, Deck, PackageError, QualifiedId, file_digest};
 use serde::{Deserialize, Serialize};
 
-use crate::error::bad_request;
+use crate::error::broken_package;
 
 const RECORD: &str = "packages.json";
 const BOARDS: &str = "keyboard";
@@ -71,7 +71,7 @@ impl ActivePackages {
     }
 
     fn hash_deck(&self, id: &QualifiedId) -> Result<String> {
-        Deck::open(&self.places(id).0)?.content_hash()
+        Ok(Deck::open(&self.places(id).0)?.content_hash()?)
     }
 
     pub fn folder(&self) -> &Path {
@@ -110,7 +110,7 @@ impl ActivePackages {
     /// checked, as the files can change at any time.
     pub fn take_in(&mut self, id: &QualifiedId, pushed: &PushedPackage) -> Result<()> {
         let (deck_path, board_path) = (Path::new(&pushed.deck), Path::new(&pushed.board));
-        let refused = |e: anyhow::Error| bad_request(format!("{e:#}"));
+        let refused = |e: anyhow::Error| broken_package(id.as_str(), format!("{e:#}"));
         let (deck, board) = (source_of(deck_path).map_err(refused)?, source_of(board_path).map_err(refused)?);
         let (held_deck, held_board) = self.places(id);
         let same = self.held.get(id).is_some_and(|held| held.deck == deck && held.board == board);
@@ -170,7 +170,7 @@ fn source_of(path: &Path) -> Result<Source> {
 fn checked_hashes(id: &QualifiedId, deck: (&Path, &Path), board: (&Path, &Path)) -> Result<(String, u64)> {
     let (checked, content_hash, board_digest) = std::thread::scope(|s| {
         let checked = s.spawn(|| check_pair(id, deck, board));
-        let content_hash = s.spawn(|| Deck::open(deck.1)?.content_hash());
+        let content_hash = s.spawn(|| -> Result<String> { Ok(Deck::open(deck.1)?.content_hash()?) });
         let board_digest = file_digest(board.1);
         (joined(checked), joined(content_hash), board_digest)
     });
@@ -185,16 +185,16 @@ fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
 /// Checks that copies of a pushed deck and board are both `id`'s, and that the board was made from the
 /// deck. Each comes after the path it was copied from, for errors.
 fn check_pair(id: &QualifiedId, (deck_path, deck): (&Path, &Path), (board_path, board): (&Path, &Path)) -> Result<()> {
-    let refused = |path: &Path, e: anyhow::Error| bad_request(format!("{}: {e:#}", path.display()));
-    let deck = Deck::open(deck).map_err(|e| refused(deck_path, e))?;
-    let board = Board::open(board).map_err(|e| refused(board_path, e))?;
+    let refused = |path: &Path, e: &PackageError| broken_package(id.as_str(), format!("{}: {}", path.display(), e.problem));
+    let deck = Deck::open(deck).map_err(|e| refused(deck_path, &e))?;
+    let board = Board::open(board).map_err(|e| refused(board_path, &e))?;
     for (path, holds) in [(deck_path, deck.id()), (board_path, board.id())] {
         if holds != id {
-            return Err(bad_request(format!("{} holds {holds}, not {id}", path.display())));
+            return Err(broken_package(id.as_str(), format!("{} holds {holds}, not {id}", path.display())));
         }
     }
     if !board.was_made_from(&deck)? {
-        return Err(bad_request(format!("{} wasn't made from {}", board_path.display(), deck_path.display())));
+        return Err(broken_package(id.as_str(), format!("{} wasn't made from {}", board_path.display(), deck_path.display())));
     }
     Ok(())
 }

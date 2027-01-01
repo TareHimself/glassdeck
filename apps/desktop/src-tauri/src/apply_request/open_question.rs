@@ -1,6 +1,7 @@
 //! The one question an AI has open in the app, and who waits for the user's answer.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -18,7 +19,25 @@ const WAIT: Duration = Duration::from_secs(50);
 /// How long an answer waits for the AI that stopped waiting for it. After that, asking the same asks the user.
 const KEPT_FOR: Duration = Duration::from_mins(5);
 
-const LOADED_AGAIN: &str = "Glassdeck's window loaded again while this was being applied, so it may be on the keyboard already.";
+/// Why it isn't applied. The AI hears `Display`, and the dialog has its own words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ApplyFailure {
+    /// `shown` is what the page tells the user
+    Refused { shown: String },
+    /// The library has changed, so that it can't be applied any more
+    CantApplyNow { why: String },
+    WindowReloaded,
+}
+
+impl fmt::Display for ApplyFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused { shown: why } | Self::CantApplyNow { why } => f.write_str(why),
+            Self::WindowReloaded => f.write_str("Glassdeck's window reloaded while this was being applied, so it may be on the keyboard already."),
+        }
+    }
+}
 
 /// What the dialog asks. Another change to ask about is another question, with a higher id.
 #[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
@@ -35,7 +54,7 @@ pub enum Stage {
     /// `changed`: the library changed since the AI asked, so the change isn't the one that was shown first.
     Asking { changed: bool },
     Applying,
-    Failed { why: String },
+    Failed { why: ApplyFailure },
 }
 
 /// What the user did in the dialog.
@@ -45,7 +64,7 @@ pub enum Pressed {
     Apply,
     /// Applying is done
     Applied,
-    ApplyFailed { why: String },
+    ApplyFailed { why: ApplyFailure },
     /// Not now, Escape or the X
     Close,
     ShowInOverview,
@@ -57,7 +76,7 @@ pub enum Outcome {
     Applied,
     No,
     ShownInOverview,
-    Failed { why: String },
+    Failed { why: ApplyFailure },
 }
 
 /// | State    | Apply    | Applied | ApplyFailed | Close  | ShowInOverview | PageLoaded | LibraryChanged |
@@ -75,7 +94,7 @@ enum State {
     /// A page that loads again meanwhile can't tell how that ends.
     Applying(Question),
     /// The dialog says why, and stays open.
-    Failed(Question, String),
+    Failed(Question, ApplyFailure),
 }
 
 /// What moves it on.
@@ -124,7 +143,7 @@ fn step(state: State, event: Event) -> Next {
         (State::Asking { question, .. }, Event::Pressed(Pressed::Close)) => Next::Close(question, Outcome::No),
         (State::Failed(question, why), Event::Pressed(Pressed::Close)) => Next::Close(question, Outcome::Failed { why }),
         (State::Asking { question, .. } | State::Failed(question, _), Event::Pressed(Pressed::ShowInOverview)) => Next::Close(question, Outcome::ShownInOverview),
-        (State::Applying(question), Event::PageLoaded) => Next::Open(State::Failed(question, LOADED_AGAIN.to_owned())),
+        (State::Applying(question), Event::PageLoaded) => Next::Open(State::Failed(question, ApplyFailure::WindowReloaded)),
         (same @ (State::Asking { .. } | State::Failed(..)), Event::PageLoaded) => Next::Open(same),
         (State::Asking { question, .. } | State::Failed(question, _), Event::LibraryChanged { id, listed }) => Next::Open(State::Asking { question: Question { id, listed: *listed, ..question }, changed: true }),
         (state, _) => Next::Refused(state),
@@ -349,7 +368,7 @@ mod tests {
         || State::Closed { unheard: None },
         || State::Asking { question: question(), changed: false },
         || State::Applying(question()),
-        || State::Failed(question(), "no keyboard".to_owned()),
+        || State::Failed(question(), ApplyFailure::Refused { shown: "no keyboard".to_owned() }),
     ];
 
     #[test]
@@ -361,7 +380,7 @@ mod tests {
             ["applying", "refused", "refused", "told failed", "told shown", "failed", "asking anew"],
         ];
         for (state, expected) in STATES.into_iter().zip(table) {
-            let presses = [Pressed::Apply, Pressed::Applied, Pressed::ApplyFailed { why: "no keyboard".to_owned() }, Pressed::Close, Pressed::ShowInOverview];
+            let presses = [Pressed::Apply, Pressed::Applied, Pressed::ApplyFailed { why: ApplyFailure::Refused { shown: "no keyboard".to_owned() } }, Pressed::Close, Pressed::ShowInOverview];
             let library = Event::LibraryChanged { id: 1, listed: Box::new(question().listed) };
             for (event, expected) in presses.into_iter().map(Event::Pressed).chain([Event::PageLoaded, library]).zip(expected) {
                 let doing = format!("{:?} on {event:?}", state());

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { accept, differencesOf, headingOf, refuse, showInOverview, useApplyRequest } from "../applyRequest";
+import { accept, differencesOf, headingOf, refuse, showInOverview, useApplyRequest, whyNotApplied } from "../applyRequest";
 import type { ApplyQuestion, ChangeRow, ChangeSection } from "../bindings";
 import { useUpdating } from "../keyboardUpdate";
 import { Button, ButtonRow, Dialog, Inline, Stack, Surface, Text, type TextTone } from "../ui";
@@ -32,7 +32,7 @@ function QuestionDialog({ question, toOverview }: { question: ApplyQuestion; toO
           <Section key={headingOf(section.part)} section={section} />
         ))}
       </Stack>
-      {stage.state === "failed" && <Problem>{stage.why}</Problem>}
+      {stage.state === "failed" && <Problem>{whyNotApplied(stage.why)}</Problem>}
       <ButtonRow>
         <Button ref={notNow} disabled={applying} onClick={close}>
           {t("applyRequest.notNow")}

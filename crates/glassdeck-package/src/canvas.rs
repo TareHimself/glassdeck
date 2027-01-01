@@ -1,10 +1,12 @@
 //! A canvas: its source in a `.deck`, and what that compiles to in a `.board`, for the keyboard's
 //! renderer to run it without Slang.
 
-use anyhow::{Context, Result, bail, ensure};
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Board, Content, KEYBOARD_SCRIPT, Kind, MurrineCode, PackageWriter, SHADER, pass_shader};
+use crate::error::{PackageProblem, Result, missing};
 use crate::format::BoardFormat;
 
 pub const MAX_PASSES: usize = 4;
@@ -85,31 +87,74 @@ impl InputKind {
 }
 
 impl Canvas {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(self.scale > 0.0 && self.scale <= 1.0, "scale {} is outside 0 to 1", self.scale);
-        ensure!((1..=60).contains(&self.frame_rate), "frame rate {} is outside 1 to 60", self.frame_rate);
-        ensure!(self.targets.len() <= MAX_TARGETS, "{} targets is more than the {MAX_TARGETS} a canvas may have", self.targets.len());
-        ensure!(self.passes.len() <= MAX_PASSES, "{} passes is more than the {MAX_PASSES} a canvas may have", self.passes.len());
+    pub fn validate(&self) -> Result<(), CanvasProblem> {
+        check_scale(self.scale)?;
+        refuse_if(!(1..=60).contains(&self.frame_rate), || CanvasProblem::FrameRate { frame_rate: self.frame_rate })?;
+        refuse_if(self.targets.len() > MAX_TARGETS, || CanvasProblem::TooManyTargets { targets: self.targets.len() })?;
+        refuse_if(self.passes.len() > MAX_PASSES, || CanvasProblem::TooManyPasses { passes: self.passes.len() })?;
         for pass in &self.passes {
-            ensure!(self.targets.iter().any(|t| t.name == pass.writes), "a pass writes {}, which isn't a target", pass.writes);
+            refuse_if(!self.targets.iter().any(|t| t.name == pass.writes), || CanvasProblem::NoSuchTarget { name: pass.writes.clone() })?;
         }
         for (i, target) in self.targets.iter().enumerate() {
-            ensure!(!self.targets[..i].iter().any(|t| t.name == target.name), "target {} is listed twice", target.name);
-            ensure!(target.scale > 0.0 && target.scale <= 1.0, "target {}'s scale {} is outside 0 to 1", target.name, target.scale);
+            refuse_if(self.targets[..i].iter().any(|t| t.name == target.name), || CanvasProblem::SameTargetTwice { name: target.name.clone() })?;
+            check_scale(target.scale)?;
             let writers = self.passes.iter().filter(|p| p.writes == target.name).count();
-            ensure!(writers == 1, "target {} is written by {writers} passes; each is written by exactly one", target.name);
+            refuse_if(writers != 1, || CanvasProblem::Writers { target: target.name.clone(), writers })?;
         }
-        for (i, field) in self.inputs.iter().enumerate() {
-            ensure!(!self.inputs[..i].iter().any(|f| f.name == field.name), "input {} is listed twice", field.name);
-            if let InputKind::Float { components } = field.kind
-                && !(1..=4).contains(&components)
-            {
-                bail!("input {} has {components} components", field.name);
-            }
-        }
-        Ok(())
+        check_inputs(&self.inputs)
     }
 }
+
+fn refuse_if(wrong: bool, problem: impl FnOnce() -> CanvasProblem) -> Result<(), CanvasProblem> {
+    if wrong { Err(problem()) } else { Ok(()) }
+}
+
+fn check_scale(scale: f32) -> Result<(), CanvasProblem> {
+    refuse_if(!(scale > 0.0 && scale <= 1.0), || CanvasProblem::Scale { scale })
+}
+
+pub(crate) fn check_inputs(inputs: &[InputField]) -> Result<(), CanvasProblem> {
+    for (i, field) in inputs.iter().enumerate() {
+        refuse_if(inputs[..i].iter().any(|f| f.name == field.name), || CanvasProblem::SameInputTwice { name: field.name.clone() })?;
+        if let InputKind::Float { components } = field.kind {
+            refuse_if(!(1..=4).contains(&components), || CanvasProblem::InputSize { name: field.name.clone(), components })?;
+        }
+    }
+    Ok(())
+}
+
+/// What is wrong with what a compiled canvas or shader effect says about itself.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CanvasProblem {
+    Scale { scale: f32 },
+    FrameRate { frame_rate: u32 },
+    TooManyTargets { targets: usize },
+    TooManyPasses { passes: usize },
+    NoSuchTarget { name: String },
+    SameTargetTwice { name: String },
+    /// A target is written by exactly one pass
+    Writers { target: String, writers: usize },
+    SameInputTwice { name: String },
+    InputSize { name: String, components: u8 },
+}
+
+impl fmt::Display for CanvasProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scale { scale } => write!(f, "the scale is {scale}, but it must be above 0 and at most 1"),
+            Self::FrameRate { frame_rate } => write!(f, "the frame rate is {frame_rate}, but it must be 1 to 60"),
+            Self::TooManyTargets { targets } => write!(f, "the canvas has {targets} targets, but at most {MAX_TARGETS} are allowed"),
+            Self::TooManyPasses { passes } => write!(f, "the canvas has {passes} passes, but at most {MAX_PASSES} are allowed"),
+            Self::NoSuchTarget { name } => write!(f, "a pass writes {name}, which isn't a target"),
+            Self::SameTargetTwice { name } => write!(f, "there are two targets called {name}"),
+            Self::Writers { target, writers } => write!(f, "{writers} passes write the target {target}, but it must be exactly one"),
+            Self::SameInputTwice { name } => write!(f, "there are two inputs called {name}"),
+            Self::InputSize { name, components } => write!(f, "the input {name} has {components} components, but it must have 1 to 4"),
+        }
+    }
+}
+
+impl std::error::Error for CanvasProblem {}
 
 /// What decides a canvas's compiled code, along with the compiler.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,10 +210,12 @@ pub struct CanvasFiles {
 impl CanvasFiles {
     pub fn read(package: &Board) -> Result<Self> {
         let manifest = package.manifest();
-        let Kind::Background(Content::Canvas(canvas)) = &manifest.kind else { bail!("{} isn't a canvas", manifest.id) };
-        let fragment = package.text(SHADER)?.with_context(|| format!("{} has no {SHADER}", manifest.id))?;
+        let Kind::Background(Content::Canvas(canvas)) = &manifest.kind else {
+            return Err(PackageProblem::WrongKind { id: manifest.id.clone(), needed: "canvas" }.into());
+        };
+        let fragment = package.text(SHADER)?.ok_or_else(|| missing(&manifest.id, SHADER))?;
         let passes = (0..canvas.passes.len())
-            .map(|n| package.text(&pass_shader(n))?.with_context(|| format!("{} has no {}", manifest.id, pass_shader(n))))
+            .map(|n| Ok(package.text(&pass_shader(n))?.ok_or_else(|| missing(&manifest.id, pass_shader(n)))?))
             .collect::<Result<_>>()?;
         Ok(Self {
             canvas: canvas.clone(),

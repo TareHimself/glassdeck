@@ -10,7 +10,7 @@ import { Button, ButtonLink, CardGrid, IconButton, Inline, QuietButton, Stack, S
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, keysLabel, reloadLayers, shownKeys, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
 import { LibraryProblems } from "../components/LibraryGrid";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { usePackageActions } from "../packageActions";
 import { useHeaderSearch } from "../components/HeaderSearch";
 import { t } from "../texts";

@@ -2271,7 +2271,6 @@ dependencies = [
 name = "glassdeck-luau-check"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "libloading 0.8.9",
 ]
 
@@ -2295,13 +2294,13 @@ dependencies = [
 name = "glassdeck-package"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "glassdeck-key-layers",
  "glassdeck-paths",
  "glassdeck-proto",
  "png",
  "serde",
  "serde_json",
+ "specta",
 ]
 
 [[package]]

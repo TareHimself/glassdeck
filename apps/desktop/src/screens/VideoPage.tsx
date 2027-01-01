@@ -10,7 +10,7 @@ import { fileSrc } from "../previews";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { convertedPercent, type Converting } from "../conversions";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { VideoCutter, type Chosen } from "../components/VideoCutter";
 import { editorClass } from "../components/EditorParts";
 import { ConvertingOverlay, FactGrid, MediaStage, PathRow, PlayButton, TrackBar, mediaClass } from "../components/MediaParts";

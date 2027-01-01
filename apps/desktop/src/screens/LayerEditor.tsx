@@ -15,7 +15,7 @@ import { NewSubLayerDialog, RenameSubLayerDialog } from "../components/SubLayerD
 import { SubLayerList, type SubLayerActions } from "../components/SubLayerList";
 import { itemsOf, keyOf, layerDraftOf, placedOf, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft, type LayerDraft } from "../keyLayers";
 import { useLayerSource } from "../layerSource";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { usePanelLayout } from "../panelLayout";
 import { renamedEverywhere, renamedText } from "../subLayerRefs";
 import { inserted, moved, newSubLayer, removed, slotsOf, toggled, withKeys, withoutSet } from "../subLayers";

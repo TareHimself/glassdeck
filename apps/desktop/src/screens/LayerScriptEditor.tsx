@@ -7,7 +7,6 @@ import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { ResourceGallery } from "../components/ResourceGallery";
 import { SourcePanel, useDebugLog } from "../components/SourcePanel";
-import { describeLibraryError } from "../library";
 import { luauStatus, openedAs, sourceProps, useSourceEditor } from "../sourceEditor";
 import { t } from "../texts";
 
@@ -38,7 +37,7 @@ export function LayerScriptEditor() {
     <div className={pageStyles.page}>
       <PageHeader back={back} title={t("common.script")} actions={<EditorActions editor={editor} pack={false} />} />
 
-      {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
+      {editor.problem && <Problem>{editor.problem}</Problem>}
 
       <div className={editorClass.columns}>
         <SourcePanel

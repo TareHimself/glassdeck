@@ -25,14 +25,14 @@ pub mod preferences {
 }
 
 pub mod secrets {
-    use anyhow::{Result, bail};
+    use crate::secrets::{Secret, SecretError, SecretName, SecretStore};
 
-    use crate::secrets::{Secret, SecretName, SecretStore};
+    type Result<T> = std::result::Result<T, SecretError>;
 
     pub struct Store;
 
     fn unsupported<T>() -> Result<T> {
-        bail!("secrets aren't supported on {} yet", std::env::consts::OS)
+        Err(SecretError::Unsupported)
     }
 
     impl SecretStore for Store {

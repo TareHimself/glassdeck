@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use fontdue::Font;
 use glassdeck_key_layers::LayerId;
 use glassdeck_layout::Variant;
-use glassdeck_luau::located::Located;
+use glassdeck_luau::ScriptError;
 use glassdeck_package::PackageType;
 use glassdeck_widget::PackageScript;
 use glassdeck_widget::layer_script::LayerScript;
@@ -72,10 +72,11 @@ enum Stopped {
 }
 
 impl Stopped {
-    fn error(&self) -> &str {
+    fn error(&self) -> String {
         match self {
-            Self::Failed(script) => script.error().unwrap_or("its script stopped"),
-            Self::HostFailed { error, .. } | Self::NotInstalled(error) => error,
+            Self::Failed(script) => script.error().map_or_else(|| "the script stopped".to_owned(), ScriptError::headline),
+            Self::HostFailed { error, .. } => ScriptError::from_text(error).headline(),
+            Self::NotInstalled(error) => error.clone(),
         }
     }
 }
@@ -180,7 +181,7 @@ impl Layers {
     fn turn_off(&mut self, layer: &LayerId, outside: &dyn Outside) {
         let Some(state) = self.states.get_mut(layer).filter(|state| !matches!(state, State::Off)) else { return };
         if let Some(error) = state.script().and_then(PackageScript::take_stop) {
-            outside.script_log(&layer.0).error(error);
+            outside.script_log(&layer.0).error(error.to_string());
         }
         state.change(|state| {
             if let State::Running(run) = state {
@@ -285,7 +286,7 @@ impl Layers {
             }
         }
         self.now.runs = self.states.iter().filter_map(|(layer, state)| if let State::Running(run) = state { Some((layer.clone(), run.number)) } else { None }).collect();
-        self.now.stopped = self.states.iter().filter_map(|(layer, state)| if let State::Stopped(why) = state { Some((layer.clone(), Located::in_error(why.error()).to_string())) } else { None }).collect();
+        self.now.stopped = self.states.iter().filter_map(|(layer, state)| if let State::Stopped(why) = state { Some((layer.clone(), why.error())) } else { None }).collect();
         if self.now != self.told {
             self.told = self.now.clone();
             outside.layers_now(self.now.clone());
@@ -300,7 +301,7 @@ fn running(states: &mut BTreeMap<LayerId, State>) -> impl Iterator<Item = (&Laye
 fn unload(layer: &LayerId, script: LayerScript, outside: &dyn Outside) {
     let left = script.unload();
     if let Some(error) = left.error {
-        outside.script_log(&layer.0).error(error);
+        outside.script_log(&layer.0).error(error.to_string());
     }
     send(left.sends, outside);
 }

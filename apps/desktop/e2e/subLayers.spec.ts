@@ -111,7 +111,7 @@ test("a name that is taken or that a script cannot use is refused with the reaso
   for (const [name, reason] of [
     ["flight", 'This layer already has "flight".'],
     ["On foot", "Use a to z, 0 to 9 and _, and don't start with a digit."],
-    ["end", '"end" is a word in Luau, so a script can\'t use it as a name.'],
+    ["end", '"end" is a reserved word in Luau. Use another name.'],
   ] as const) {
     await dialog.getByLabel("Name").fill(name);
     await expect(dialog.getByRole("alert")).toHaveText(reason);

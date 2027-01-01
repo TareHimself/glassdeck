@@ -133,13 +133,13 @@ test("changes the user has not applied stay in the Overview and are not applied"
 });
 
 test("when applying fails the dialog says why and stays open and can try again", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.murrine-fails", "sampler 9"));
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.murrine-fails", "background.local.user.aurora"));
   await open(page);
   await ask(page);
   await button(page, "Apply to keyboard").click();
-  await expect(dialog(page).getByRole("alert")).toContainText("sampler 9");
+  await expect(dialog(page).getByRole("alert")).toHaveText("Couldn't build background.local.user.aurora for the keyboard. Open it to look for errors. The app log has the details.");
   await expect(button(page, "Not now")).toBeFocused();
-  const failed = [{ pressed: "apply" }, { pressed: "apply_failed", why: await dialog(page).getByRole("alert").textContent() }];
+  const failed = [{ pressed: "apply" }, { pressed: "apply_failed", why: { type: "refused", shown: await dialog(page).getByRole("alert").textContent() } }];
   expect(await told(page)).toEqual(failed);
   await button(page, "Not now").click();
   expect(await told(page)).toEqual([...failed, { pressed: "close" }]);

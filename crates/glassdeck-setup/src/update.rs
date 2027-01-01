@@ -185,7 +185,7 @@ fn digest(files: &BTreeMap<String, Vec<u8>>) -> Result<BuildId> {
         sha.update(data);
     }
     let hex: String = sha.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    BuildId::parse(&hex[..BuildId::LEN])
+    Ok(BuildId::parse(&hex[..BuildId::LEN])?)
 }
 
 /// A build that was installed but hasn't been confirmed.

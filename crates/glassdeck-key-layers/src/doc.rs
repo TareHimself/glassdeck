@@ -7,25 +7,18 @@ use std::sync::Arc;
 use glassdeck_layout::Variant;
 use glassdeck_layout::key_id::KeyId;
 use serde::{Deserialize, Serialize};
+use specta::Type;
 
 use crate::details::{LayerDetails, PlacedKey, SubLayer, SubLayerName};
+use crate::error::{KeyProblem, LayerError, TakenKey};
 use crate::sub_layers::{OwnKey, OwnKeys, SubLayersNow, showing};
 use crate::{Layer, LayerId, Library, Options, Placement, SetId, SetKeyId, Slot, Stacks};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyType {
     Action,
     Visual,
-}
-
-impl KeyType {
-    fn article(self) -> &'static str {
-        match self {
-            Self::Action => "an",
-            Self::Visual => "a",
-        }
-    }
 }
 
 impl fmt::Display for KeyType {
@@ -92,53 +85,26 @@ impl DeclaredKey {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DocError(pub String);
-
-impl fmt::Display for DocError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for DocError {}
-
-pub(crate) fn error(text: String) -> DocError {
-    DocError(text)
-}
-
 /// The key called `name`, if a layer can put something on it.
-pub fn placeable(name: &str) -> Result<KeyId, DocError> {
-    let unknown = match KeyId::parse(name) {
-        Ok(key) => return why_not_placeable(key).map_or(Ok(key), Err),
-        Err(unknown) => unknown,
+pub fn placeable(name: &str) -> Result<KeyId, LayerError> {
+    let problem = match KeyId::parse(name) {
+        Ok(key) => match TakenKey::of(key) {
+            None => return Ok(key),
+            taken => KeyProblem { instead: Vec::new(), taken },
+        },
+        Err(unknown) => KeyProblem::of_unknown(&unknown),
     };
-    let why_not = unknown.instead().iter().find_map(|key| why_not_placeable(*key));
-    Err(match (unknown.instead(), why_not) {
-        (_, None) => error(unknown.to_string()),
-        ([ansi, iso], Some(why)) => error(format!("{name} isn't a key id. It is {ansi} on an ANSI keyboard and {iso} on an ISO one, and {why}")),
-        (_, Some(why)) => error(format!("{name} isn't a key id, and {why}")),
-    })
-}
-
-fn why_not_placeable(key: KeyId) -> Option<DocError> {
-    if !key.is_on_a_board() {
-        return Some(error(format!("{key} can only be sent: the keyboard has no such key to put anything on")));
-    }
-    key.sends().is_none().then(|| error(format!("nothing can be put on {key}, because the keyboard needs it to switch layers")))
+    Err(LayerError::NotAKey { key: name.to_owned(), problem })
 }
 
 /// What the key set declares under the id `placed` names, if that's of the type it says.
-pub fn declared_as<'a>(placed: &PlacedKey, declared: &'a DeclaredKeys) -> Result<&'a DeclaredKey, DocError> {
+pub fn declared_as<'a>(placed: &PlacedKey, declared: &'a DeclaredKeys) -> Result<&'a DeclaredKey, LayerError> {
     let (set, id, given) = (placed.set(), placed.id(), placed.key_type());
     let Some(key) = declared.get(id) else {
-        let ids = declared.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
-        let has = if ids.is_empty() { "nothing".to_owned() } else { ids };
-        return Err(error(format!("{set} has no {given} {id}; it has {has}")));
+        return Err(LayerError::NotDeclared { set: set.into(), id: id.into(), key_type: given, declared: declared.keys().cloned().collect() });
     };
-    let is = key.key_type();
-    if is != given {
-        return Err(error(format!("{id} in {set} is {} {is}: write \"type\": \"{is}\"{}", is.article(), if is == KeyType::Visual { " and leave out options" } else { "" })));
+    if key.key_type() != given {
+        return Err(LayerError::WrongType { set: set.into(), id: id.into(), declared: key.key_type() });
     }
     Ok(key)
 }
@@ -167,26 +133,26 @@ struct CheckedSubLayer {
 }
 
 impl KeyLayersDoc {
-    pub fn check(&self) -> Result<CheckedDoc, DocError> {
-        let layers = self.layers.iter().map(|(id, layer)| Ok((LayerId(id.clone()), self.check_layer(id, layer)?))).collect::<Result<BTreeMap<_, _>, DocError>>()?;
+    pub fn check(&self) -> Result<CheckedDoc, LayerError> {
+        let layers = self.layers.iter().map(|(id, layer)| Ok((LayerId(id.clone()), self.check_layer(id, layer)?))).collect::<Result<BTreeMap<_, _>, LayerError>>()?;
         if let Some(entry) = self.stacks.base.iter().chain(&self.stacks.fn_).find(|e| !layers.contains_key(&e.layer)) {
-            return Err(error(format!("a stack lists {}, which isn't sent with it", entry.layer.0)));
+            return Err(LayerError::LayerNotSent { layer: entry.layer.0.clone() });
         }
         Ok(CheckedDoc { layers, stacks: self.stacks.clone(), controller: self.controller.clone() })
     }
 
-    fn check_layer(&self, id: &str, SentLayer { title, details, scripted }: &SentLayer) -> Result<CheckedLayer, DocError> {
+    fn check_layer(&self, id: &str, SentLayer { title, details, scripted }: &SentLayer) -> Result<CheckedLayer, LayerError> {
         if let Some(set) = details.sets().keys().find(|set| !self.key_sets.contains_key(*set)) {
-            return Err(error(format!("{id} uses the key set {set}, which isn't installed")));
+            return Err(LayerError::SetNotInstalled { layer: id.to_owned(), set: set.clone() });
         }
         let sets: SetOptions = details.sets().iter().map(|(set, settings)| (set.as_str(), Arc::new(settings.options.clone()))).collect();
         let sub_layers = details.sub_layers().iter().map(|sub_layer| self.check_sub_layer(id, sub_layer, &sets)).collect::<Result<_, _>>()?;
         Ok(CheckedLayer { title: title.clone(), scripted: *scripted, sub_layers })
     }
 
-    fn check_sub_layer(&self, layer: &str, sub_layer: &SubLayer, sets: &SetOptions) -> Result<CheckedSubLayer, DocError> {
+    fn check_sub_layer(&self, layer: &str, sub_layer: &SubLayer, sets: &SetOptions) -> Result<CheckedSubLayer, LayerError> {
         let placement = |(name, placed): (&String, &PlacedKey)| {
-            let on_key = |e: DocError| error(format!("{layer} has a mistake in {} on {name}: {e}", sub_layer.name));
+            let on_key = |problem| LayerError::OnKey { layer: layer.to_owned(), sub_layer: sub_layer.name.to_string(), key: name.clone(), problem: Box::new(problem) };
             let key = placeable(name).map_err(on_key)?;
             Ok((key, self.placement(placed, sets).map_err(on_key)?))
         };
@@ -194,9 +160,9 @@ impl KeyLayersDoc {
         Ok(CheckedSubLayer { name: sub_layer.name.clone(), on_by_default: sub_layer.on_by_default, keys })
     }
 
-    fn placement(&self, placed: &PlacedKey, sets: &SetOptions) -> Result<Placement, DocError> {
+    fn placement(&self, placed: &PlacedKey, sets: &SetOptions) -> Result<Placement, LayerError> {
         let Some(set_options) = sets.get(placed.set()).cloned() else {
-            return Err(error(format!("it takes a key from {}, but the layer's sets don't list that key set", placed.set())));
+            return Err(LayerError::SetNotListed { set: placed.set().to_owned() });
         };
         let declared = declared_as(placed, &self.key_sets[placed.set()])?;
         Ok(Placement {
@@ -388,7 +354,7 @@ mod tests {
         let refused = |from: &str, to: &str| {
             let json = MUSIC.replace(from, to);
             assert_ne!(json, MUSIC);
-            doc(&json).check().unwrap_err().0
+            doc(&json).check().unwrap_err().to_string()
         };
         assert!(refused("\"layer\": \"layer.local.user.music\", \"priority\"", "\"layer\": \"gone\", \"priority\"").contains("gone"));
         assert!(refused("\"id\": \"prev\"", "\"id\": \"rewind\"").contains("no action rewind; it has prev"));
@@ -403,13 +369,13 @@ mod tests {
             assert_ne!(json, MUSIC);
             match serde_json::from_str::<KeyLayersDoc>(&json) {
                 Err(e) => e.to_string(),
-                Ok(_) => doc(&json).check().unwrap_err().0,
+                Ok(_) => doc(&json).check().unwrap_err().to_string(),
             }
         };
-        assert!(refused("\"F7\"", "\"KC_F7\"").contains("KC_F7 isn't a key id: write F7"));
-        assert!(refused("\"F7\"", "\"key:7\"").contains("write F7"));
-        assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"key\": \"prev\"").contains("write \"id\" instead of \"key\", and \"type\""));
-        assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"id\": \"prev\"").contains("prev needs a type: write \"type\": \"action\""));
+        assert!(refused("\"F7\"", "\"KC_F7\"").contains("KC_F7 isn't a key id. Use F7"));
+        assert!(refused("\"F7\"", "\"key:7\"").contains("Use F7"));
+        assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"key\": \"prev\"").contains("has \"key\". Write \"id\" instead, and \"type\""));
+        assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"id\": \"prev\"").contains("prev is missing its type. Write \"type\": \"action\""));
         assert!(refused("\"id\": \"prev\", \"type\": \"action\"", "\"id\": \"prev\", \"type\": \"visual\"").contains("is an action: write \"type\": \"action\""));
         assert!(refused("\"id\": \"logo\", \"type\": \"visual\"", "\"id\": \"logo\", \"type\": \"action\"").contains("is a visual: write \"type\": \"visual\" and leave out options"));
         assert!(refused("\"id\": \"logo\", \"type\": \"visual\"", "\"id\": \"logo\", \"type\": \"visual\", \"options\": {}").contains("has no options"));
@@ -426,13 +392,12 @@ mod tests {
         let other_names = KeyId::all().map(|id| id.as_str().to_lowercase()).chain(["KC_F7", "KC_F13", "KC_MEDIA_PLAY_PAUSE"].map(str::to_owned));
         for name in other_names.chain((0..90).map(|position| format!("key:{position}"))) {
             let Err(said) = placeable(&name) else { continue };
-            let Some((_, advice)) = said.0.split_once(": write ") else { continue };
-            let ids: Vec<&str> = advice.trim_end_matches(" on an ISO keyboard").split(", or ").collect();
+            let LayerError::NotAKey { problem: KeyProblem { instead: ids, taken: None }, .. } = &said else { continue };
             assert!(ids.iter().all(|id| placeable(id).is_ok()), "{name}: {said}");
             if let Some(position) = name.strip_prefix("key:") {
                 let at = |variant| KeyId::at(position.parse().unwrap(), variant).map(|key| key.to_string());
                 let boards = [Variant::Ansi, Variant::Iso].map(at);
-                assert!(boards.iter().flatten().all(|id| ids.contains(&id.as_str())), "{name} is {boards:?}, but it says: {said}");
+                assert!(boards.iter().flatten().all(|id| ids.is_empty() || ids.contains(id)), "{name} is {boards:?}, but it says: {said}");
             }
         }
     }

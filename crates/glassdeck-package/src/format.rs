@@ -6,7 +6,6 @@
 
 use std::fmt::Debug;
 
-use anyhow::{Context, Result, bail, ensure};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -14,10 +13,12 @@ use crate::{
     ApiVersion, Canvas, Content, DeckManifest, EFFECT_SOURCE, EffectDetails, EffectProgram, KEYBOARD_SCRIPT, Kind, MANIFEST, Manifest, PANEL, PackageId, PackageType, ResourceKind, SHADER,
     ScriptFile, SpecMismatch, Version, check_api, check_name, murrine, pass_shader,
 };
+use crate::canvas::CanvasProblem;
 use crate::effect::EFFECT_INFO;
 use crate::entry::{EntryKind, EntryName};
-use crate::manifest::{check_format, read_details
-};
+use crate::error::{PackageError, PackageProblem, Result, missing};
+use crate::manifest::read_details;
+use crate::manifest_fields::Fields;
 
 /// A canvas's shader, in a `.deck` and in its source folder
 pub const CANVAS_SOURCE: &str = "canvas.slang";
@@ -47,7 +48,7 @@ pub trait Format: sealed::Sealed + 'static {
     fn parse(manifest: &[u8]) -> Result<(Manifest<Self::Canvas>, Self::About)>;
     /// The API the package is made for
     fn api(about: &Self::About) -> Option<ApiVersion>;
-    fn canvas_needs(canvas: &Self::Canvas) -> Result<Vec<String>>;
+    fn canvas_needs(canvas: &Self::Canvas) -> Result<Vec<String>, CanvasProblem>;
     /// Whether a canvas can hold `name` too.
     fn canvas_may_hold(canvas: &Self::Canvas, name: &str) -> bool;
     /// What a shader effect needs besides its manifest: its source in a deck, its code in a board.
@@ -60,12 +61,14 @@ pub trait Format: sealed::Sealed + 'static {
 pub struct SourceCanvas {}
 
 /// Parses a manifest, after checking what it's for and its format, so another kind or version says so.
-pub(crate) fn parse_manifest<F: Format>(text: &[u8]) -> Result<serde_json::Value> {
-    let manifest: serde_json::Value = serde_json::from_slice(text)?;
-    let extension = if manifest.get("deck").is_some() { BoardFormat::EXTENSION } else { DeckFormat::EXTENSION };
-    ensure!(extension == F::EXTENSION, "this is a .{extension}, not a .{}", F::EXTENSION);
-    check_format("manifest", manifest.get("format"), F::FORMAT)?;
-    Ok(manifest)
+pub(crate) fn parse_manifest<F: Format>(text: &[u8]) -> Result<Fields<'_>> {
+    let fields = Fields::of(text)?;
+    let extension = if fields.has("deck") { BoardFormat::EXTENSION } else { DeckFormat::EXTENSION };
+    if extension != F::EXTENSION {
+        return Err(PackageProblem::OtherFormat { found: extension, needed: F::EXTENSION }.into());
+    }
+    fields.check_format(F::FORMAT)?;
+    Ok(fields)
 }
 
 pub enum DeckFormat {}
@@ -89,7 +92,7 @@ impl Format for DeckFormat {
         about.api
     }
 
-    fn canvas_needs(_: &SourceCanvas) -> Result<Vec<String>> {
+    fn canvas_needs(_: &SourceCanvas) -> Result<Vec<String>, CanvasProblem> {
         Ok(vec![CANVAS_SOURCE.into()])
     }
 
@@ -109,12 +112,12 @@ impl Format for DeckFormat {
 pub enum BoardFormat {}
 
 /// A `.board`'s `manifest.json`.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 pub(crate) struct BoardManifest {
     pub format: u32,
     /// The `.deck` it was made from, as [`Deck::digest`](crate::Deck::digest) gives it
     pub deck: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub api: Option<ApiVersion>,
     pub id: PackageId,
     pub title: String,
@@ -141,16 +144,18 @@ impl Format for BoardFormat {
     const RESOURCES: &'static [ResourceKind] = &[ResourceKind::Keyboard];
 
     fn parse(manifest: &[u8]) -> Result<(Manifest<Canvas>, MadeFrom)> {
-        let board: BoardManifest = serde_json::from_value(parse_manifest::<Self>(manifest)?).context("reading its fields")?;
-        let kind = read_details::<Self>(board.kind, &board.details)?;
-        Ok((Manifest { id: board.id, title: board.title, version: board.version, kind }, MadeFrom { digest: board.deck, api: board.api }))
+        let fields = parse_manifest::<Self>(manifest)?;
+        let details: serde_json::Value = fields.required("details")?;
+        let kind = read_details::<Self>(fields.package_type()?, &details, fields.line("details"))?;
+        let manifest = Manifest { id: fields.id()?, title: fields.required("title")?, version: fields.version()?, kind };
+        Ok((manifest, MadeFrom { digest: fields.required("deck")?, api: fields.api()? }))
     }
 
     fn api(about: &MadeFrom) -> Option<ApiVersion> {
         about.api
     }
 
-    fn canvas_needs(canvas: &Canvas) -> Result<Vec<String>> {
+    fn canvas_needs(canvas: &Canvas) -> Result<Vec<String>, CanvasProblem> {
         canvas.validate()?;
         Ok((0..canvas.passes.len()).map(pass_shader).chain([SHADER.to_owned()]).collect())
     }
@@ -173,7 +178,7 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
     Ok(match kind {
         Kind::Background(Content::Video { file, format }) => {
             if (format.width, format.height) != PANEL {
-                bail!("{}", SpecMismatch::Size { width: format.width, height: format.height });
+                return Err(SpecMismatch::Size { width: format.width, height: format.height }.into());
             }
             vec![file.clone()]
         }
@@ -213,17 +218,24 @@ pub(crate) fn check_entries<'a, F: Format>(manifest: &Manifest<F::Canvas>, about
     let names: Vec<&EntryName> = names.into_iter().collect();
     let held: std::collections::HashSet<&str> = names.iter().map(|name| name.as_str()).collect();
     let needed = needed::<F>(&manifest.kind)?;
+    let unexpected = |name: &str| PackageError::from(PackageProblem::UnexpectedFile { id: manifest.id.clone(), extension: F::EXTENSION, name: name.to_owned() });
     for name in &needed {
         check_name(name)?;
-        ensure!(name != MANIFEST, "{} can't use its {name} as another file", manifest.id);
-        ensure!(held.contains(name.as_str()), "{} needs {name:?}, which it does not hold", manifest.id);
+        if name == MANIFEST {
+            return Err(unexpected(name));
+        }
+        if !held.contains(name.as_str()) {
+            return Err(missing(&manifest.id, name).into());
+        }
     }
     for name in &names {
         let known = *name.kind() == EntryKind::Manifest || needed.iter().any(|n| n == name.as_str());
-        ensure!(known || may_hold::<F>(&manifest.kind, name), "a .{} like {} can't hold {:?}", F::EXTENSION, manifest.id, name.as_str());
+        if !known && !may_hold::<F>(&manifest.kind, name) {
+            return Err(unexpected(name.as_str()));
+        }
     }
     if names.iter().any(|name| name.uses_api()) {
-        check_api(F::api(about)).with_context(|| format!("{} can't be used here", manifest.id))?;
+        check_api(F::api(about))?;
     }
     Ok(())
 }

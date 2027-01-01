@@ -92,7 +92,7 @@ impl Tested for TestedController {
 
     fn take_change(&mut self) -> Option<Change> {
         if !self.stopped && let Some(error) = self.controller.error() {
-            self.log.add(&self.id, LogKind::Error, error.to_owned());
+            self.log.add(&self.id, LogKind::Error, error.to_string());
             self.stopped = true;
         }
         self.controller.take_on().map(|on| Change { on: on.into_iter().collect(), filled: BTreeMap::new() })

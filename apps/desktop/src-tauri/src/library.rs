@@ -1,9 +1,10 @@
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use glassdeck_package::{
-    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageId, PackageType, QualifiedId, Resize, Size, Version,
+    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, IdError, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageId, PackageType, QualifiedId, Resize, Size, Version,
     WidgetSize, new_manifest, read_script, write_details,
 };
 use glassdeck_paths::DataFolder;
@@ -12,8 +13,9 @@ use serde_json::json;
 use specta::Type;
 
 use anyhow::anyhow;
-use glassdeck_package::{NeedsNewer, NewerFormat};
 
+pub use crate::library_error::{LibraryError, LibraryTask, Unopenable};
+pub(crate) use crate::library_error::{bad_manifest, checker_unavailable, failed, internal, io, not_a_package, refused, unopenable, unreadable_files};
 use crate::logged::logged;
 use crate::revision::{self, Saved};
 
@@ -61,102 +63,6 @@ pub struct NewWidget {
     pub sizing: Sizing,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum LibraryError {
-    InvalidTitle { reason: String },
-    InvalidId { reason: String },
-    InvalidSize { reason: String },
-    AlreadyExists { id: String },
-    NotFound { id: String },
-    /// A layer that a setup uses
-    LayerMissing { id: String },
-    /// A background's video file that can't be read; the log says why
-    BadVideo,
-    /// A crop or loop that doesn't fit the video
-    InvalidCut { reason: String },
-    /// A video background whose files change until its conversion ends
-    StillConverting { id: String },
-    /// A picture for an image background that can't be read
-    BadImage { reason: String },
-    /// A file to import that isn't a `.deck` this build reads; the log says why
-    NotAPackage,
-    /// A `.deck` to import that holds another type of package
-    NotAWidget { reason: String },
-    NotAnEffect { reason: String },
-    NotABackground { reason: String },
-    NotALayer { reason: String },
-    /// A key effect setting out of range, such as its linger
-    InvalidEffect { reason: String },
-    InvalidVersion { reason: String },
-    /// A preview time that isn't a number of seconds from 0 on
-    InvalidTime { reason: String },
-    /// The type checker couldn't run, such as its native library missing
-    CheckerUnavailable,
-    /// A folder in the library that can't be opened as its package; `id` is the folder's name
-    Unreadable { id: String, why: Unopenable },
-    /// Files that changed since the editor opened them; saving over `revision` replaces them as they are now
-    ChangedOnDisk { revision: String },
-    /// A layer whose sub-layers can't be saved like that
-    InvalidLayer { reason: String },
-    /// A layer deleted since the editor opened it
-    DeletedOnDisk,
-    /// A resource name, move or file the gallery can't use
-    InvalidResource { reason: String },
-    /// A secret's name or value that can't be kept
-    InvalidSecret { reason: String },
-    /// A package whose board couldn't be built for the keyboard, mostly from its own shaders
-    NotBuilt { reason: String },
-    /// A file or folder that couldn't be read or written; the log says which.
-    Io,
-}
-
-/// Why a library folder can't be opened as its package.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum Unopenable {
-    NeedsNewerGlassdeck,
-    ManifestMistake,
-    FilesUnreadable,
-    /// A layer that says something Glassdeck can't use; `reason` says what to write
-    LayerMistake { reason: String },
-}
-
-pub(crate) fn io(context: String) -> impl FnOnce(std::io::Error) -> LibraryError {
-    move |e| logged(&context, &e.into(), LibraryError::Io)
-}
-
-pub(crate) fn failed(doing: &str) -> impl FnOnce(anyhow::Error) -> LibraryError + '_ {
-    move |e| logged(doing, &e, LibraryError::Io)
-}
-
-pub(crate) fn not_a_package(e: anyhow::Error) -> LibraryError {
-    logged("importing a .deck", &e, LibraryError::NotAPackage)
-}
-
-pub(crate) fn checker_unavailable(e: anyhow::Error) -> LibraryError {
-    logged("loading the type checker", &e, LibraryError::CheckerUnavailable)
-}
-
-pub(crate) fn unopenable(folder: &Path, why: Unopenable, e: &anyhow::Error) -> LibraryError {
-    let id = folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned());
-    logged(&format!("opening {}", folder.display()), e, LibraryError::Unreadable { id, why })
-}
-
-/// For an error reading the folder's manifest.json.
-pub(crate) fn bad_manifest(folder: &Path) -> impl FnOnce(anyhow::Error) -> LibraryError + '_ {
-    move |e| {
-        let newer = e.chain().any(|cause| cause.is::<NeedsNewer>() || cause.is::<NewerFormat>());
-        let why = if newer { Unopenable::NeedsNewerGlassdeck } else { Unopenable::ManifestMistake };
-        unopenable(folder, why, &e)
-    }
-}
-
-/// For an error reading any of the folder's other files.
-pub(crate) fn unreadable_files(folder: &Path) -> impl FnOnce(anyhow::Error) -> LibraryError + '_ {
-    move |e| unopenable(folder, Unopenable::FilesUnreadable, &e)
-}
-
 /// Where the app keeps the packages it edits, one source folder per package id.
 pub fn root() -> Result<PathBuf, LibraryError> {
     Ok(data()?.library())
@@ -201,7 +107,34 @@ fn widget_size(sizing: Sizing) -> WidgetSize {
     WidgetSize { size: size_of(size), resize }
 }
 
-fn check_sizing(sizing: Sizing) -> Result<(), String> {
+/// Why a widget can't have the size that was entered, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SizeProblem {
+    NoArea { size: Dims },
+    BiggerThanPanel { size: Dims, panel: Dims },
+    OutsideMinAndMax { size: Dims, min: Dims, max: Dims },
+}
+
+impl fmt::Display for Dims {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}", self.w, self.h)
+    }
+}
+
+impl fmt::Display for SizeProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoArea { size } => write!(f, "the size {size} has no area"),
+            Self::BiggerThanPanel { size, panel } => write!(f, "the size {size} is bigger than the panel, which is {panel}"),
+            Self::OutsideMinAndMax { size, min, max } => write!(f, "the default size {size} isn't between the smallest, {min}, and the largest, {max}"),
+        }
+    }
+}
+
+impl std::error::Error for SizeProblem {}
+
+fn check_sizing(sizing: Sizing) -> Result<(), SizeProblem> {
     let panel = panel_size();
     let empty = |d: Dims| d.w == 0 || d.h == 0;
     let fits = |d: Dims| d.w <= panel.w && d.h <= panel.h;
@@ -211,18 +144,16 @@ fn check_sizing(sizing: Sizing) -> Result<(), String> {
         Sizing::Range { size, min, max } => (size, Some((min, max))),
     };
     let all: Vec<Dims> = [Some(size), bounds.map(|b| b.0), bounds.map(|b| b.1)].into_iter().flatten().collect();
-    if let Some(d) = all.iter().find(|d| empty(**d)) {
-        return Err(format!("{}×{} has no area", d.w, d.h));
+    if let Some(&size) = all.iter().find(|d| empty(**d)) {
+        return Err(SizeProblem::NoArea { size });
     }
-    if let Some(d) = all.iter().find(|d| !fits(**d)) {
-        return Err(format!("{}×{} is bigger than the panel, {}×{}", d.w, d.h, panel.w, panel.h));
+    if let Some(&size) = all.iter().find(|d| !fits(**d)) {
+        return Err(SizeProblem::BiggerThanPanel { size, panel });
     }
-    if let Some((min, max)) = bounds
-        && !within(size, min, max)
-    {
-        return Err(format!("The default size {}×{} is outside min and max", size.w, size.h));
+    match bounds {
+        Some((min, max)) if !within(size, min, max) => Err(SizeProblem::OutsideMinAndMax { size, min, max }),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// A checked request to create a widget: everything past here trusts it.
@@ -233,7 +164,7 @@ struct ValidNewWidget {
 
 fn parse_new(new: NewWidget) -> Result<ValidNewWidget, LibraryError> {
     let package = NewPackage::parse(PackageType::Widget, &new.title, &new.id)?;
-    check_sizing(new.sizing).map_err(|reason| LibraryError::InvalidSize { reason })?;
+    check_sizing(new.sizing).map_err(|problem| refused(problem, LibraryError::InvalidSize { problem }))?;
     Ok(ValidNewWidget { package, sizing: new.sizing })
 }
 
@@ -357,9 +288,9 @@ impl NewPackage {
     pub fn parse(kind: PackageType, title: &str, id: &str) -> Result<Self, LibraryError> {
         let title = title.trim().to_owned();
         if title.is_empty() {
-            return Err(LibraryError::InvalidTitle { reason: format!("Give the {} a title", kind.as_str().replace('_', " ")) });
+            return Err(LibraryError::MissingTitle);
         }
-        let id = PackageId::parse(id.trim()).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
+        let id = PackageId::parse(id.trim()).map_err(invalid_id)?;
         Ok(Self { title, qualified: QualifiedId::new(kind, &id), id })
     }
 
@@ -401,7 +332,11 @@ pub fn write_files(folder: &Path, files: impl IntoIterator<Item = (&'static str,
 
 /// A package's id as the frontend sends it, parsed where a command takes it.
 pub fn parse_id(id: &str) -> Result<QualifiedId, LibraryError> {
-    QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })
+    QualifiedId::parse(id).map_err(invalid_id)
+}
+
+fn invalid_id(problem: IdError) -> LibraryError {
+    refused(problem.clone(), LibraryError::InvalidId { problem })
 }
 
 pub struct PackageFolder {
@@ -507,7 +442,7 @@ pub fn duplicate_package(root: &Path, id: &QualifiedId) -> Result<QualifiedId, L
 pub fn rename_package(root: &Path, id: &QualifiedId, title: &str) -> Result<(), LibraryError> {
     let title = title.trim();
     if title.is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give it a title".into() });
+        return Err(LibraryError::MissingTitle);
     }
     let folder = package_folder(root, id)?.path;
     let _editing = editing();
@@ -520,18 +455,20 @@ pub fn rename_package(root: &Path, id: &QualifiedId, title: &str) -> Result<(), 
 pub fn delete_package(root: &Path, id: &QualifiedId) -> Result<(), LibraryError> {
     let _editing = editing();
     let folder = package_folder(root, id)?.path;
-    trash::delete(&folder).map_err(|e| failed(&format!("moving {} to the Recycle Bin", folder.display()))(e.into()))
+    trash::delete(&folder).map_err(failed(LibraryTask::Delete { id: id.to_string() }))
 }
 
-pub fn export_widget(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
-    glassdeck_package::pack_folder(folder, out).map_err(failed("packing a widget"))
+/// Packs the package in `folder`, which is named for its id.
+pub fn pack(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
+    let id = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
+    glassdeck_package::pack_folder(folder, out).map_err(failed(LibraryTask::Pack { id }))
 }
 
 /// Unpacks a widget `.deck` as a source folder.
 pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryError> {
     let package = Deck::open(deck).map_err(not_a_package)?;
     if package.manifest().widget().is_none() {
-        return Err(LibraryError::NotAWidget { reason: format!("{} isn't a widget", package.manifest().id) });
+        return Err(LibraryError::WrongType { id: package.id().to_string(), wanted: PackageType::Widget });
     }
     let folder = unpack_into_library(root, &package)?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
@@ -596,18 +533,18 @@ pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> 
 }
 
 pub(crate) fn parse_version(text: &str) -> Result<Version, LibraryError> {
-    Version::parse(text.trim()).map_err(|e| LibraryError::InvalidVersion { reason: e.to_string() })
+    Version::parse(text.trim()).map_err(|problem| refused(problem.clone(), LibraryError::InvalidVersion { problem }))
 }
 
 /// Writes the edit, and `change`s the manifest in the same write.
 pub(crate) fn write_sources_and(folder: &Path, edit: SourceEdit, names: &[&str], change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError>) -> Result<(), LibraryError> {
     let title = edit.title.trim();
     if title.is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give it a title".into() });
+        return Err(LibraryError::MissingTitle);
     }
     let version = parse_version(&edit.version)?;
     if let Some(stray) = edit.files.iter().find(|f| !names.contains(&f.name.as_str())) {
-        return Err(failed("saving a widget")(anyhow!("{} isn't a file the editor writes", stray.name)));
+        return Err(internal("saving a package")(anyhow!("{} can't be edited in the editor", stray.name)));
     }
     let mut deck = read_manifest(folder)?;
     deck.insert("title".into(), json!(title));
@@ -675,7 +612,7 @@ mod tests {
         assert!(matches!(parse_new(bad), Err(LibraryError::InvalidId { .. })));
         let mut untitled = new(Sizing::Fixed { size: SIZE });
         untitled.title = "  ".into();
-        assert!(matches!(parse_new(untitled), Err(LibraryError::InvalidTitle { .. })));
+        assert!(matches!(parse_new(untitled), Err(LibraryError::MissingTitle)));
     }
 
     #[test]
@@ -711,7 +648,7 @@ mod tests {
         assert_eq!(duplicate_package(&root, &id("widget.local.user.weather")).unwrap().as_str(), "widget.local.user.weather-copy-2");
         rename_package(&root, &id("widget.local.user.weather-copy"), "Sky").unwrap();
         assert!(list_widgets(&root).unwrap().widgets.iter().any(|w| w.title == "Sky" && w.id == "widget.local.user.weather-copy"));
-        assert!(matches!(rename_package(&root, &id("widget.local.user.weather-copy"), " "), Err(LibraryError::InvalidTitle { .. })));
+        assert!(matches!(rename_package(&root, &id("widget.local.user.weather-copy"), " "), Err(LibraryError::MissingTitle)));
         let deck = root.join("out.deck");
         let folder = root.join("widget.local.user.weather");
         let mut source = read_manifest(&folder).unwrap();
@@ -719,7 +656,7 @@ mod tests {
         source.insert("preview_at".into(), json!(1.5));
         write_manifest(&folder, &source).unwrap();
         fs::write(folder.join("LICENSE"), "MIT License").unwrap();
-        export_widget(&root.join("widget.local.user.weather"), &deck).unwrap();
+        pack(&root.join("widget.local.user.weather"), &deck).unwrap();
         assert!(matches!(import_widget(&root, &deck), Err(LibraryError::AlreadyExists { .. })));
         let elsewhere = root.join("elsewhere");
         let imported = import_widget(&elsewhere, &deck).unwrap();

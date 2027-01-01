@@ -95,7 +95,7 @@ fn a_mistake_turns_a_tested_layer_off_as_on_the_keyboard() {
     let room = Room::new("layer-mistakes");
     let game = add_game(&room, KEYBOARD, "");
     with_ai(&room, async |ai| {
-        for (message, says) in [(state("broken"), "keyboard.luau\"]:8: no such mode"), (binds(&[("N", "boom")]), "can't draw it")] {
+        for (message, says) in [(state("broken"), "keyboard.luau:8: no such mode"), (binds(&[("N", "boom")]), "can't draw it")] {
             let tested = test_controller(ai, &game, json!({ "messages": [message, state("combat")], "seconds": 0.1 })).await.unwrap();
             assert_eq!(tested["steps"].as_array().unwrap().last().unwrap()["on"], json!([]), "{tested:#}");
             assert!(heard(&tested, "error", says), "{tested:#}");

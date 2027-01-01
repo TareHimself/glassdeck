@@ -1,10 +1,11 @@
 //! The slice of ZIP a background uses: stored entries only, data aligned to 4 KB, no ZIP64.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 
-use anyhow::{Context, Result, bail, ensure};
+use crate::error::Result;
 
 pub const ALIGNMENT: u64 = 4096;
 
@@ -25,6 +26,54 @@ const ALIGNMENT_EXTRA_MIN_LEN: u64 = 6;
 /// 1980-01-01 00:00 in DOS time: entries carry no meaningful timestamps.
 const DOS_DATE_1980: u16 = (1 << 5) | 1;
 
+/// Why a file isn't a ZIP this can read, or one can't be written.
+#[derive(Debug)]
+pub enum ZipError {
+    System(std::io::Error),
+    NotAZip,
+    /// The file is a ZIP, but its tables don't add up
+    Damaged,
+    Compressed { entry: String },
+    Encrypted { entry: String },
+    SameNameTwice { entry: String },
+    /// Over 4 GB, the most without ZIP64
+    TooLarge,
+    TooManyEntries,
+}
+
+impl From<std::io::Error> for ZipError {
+    fn from(error: std::io::Error) -> Self {
+        Self::System(error)
+    }
+}
+
+impl fmt::Display for ZipError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::System(error) => error.fmt(f),
+            Self::NotAZip => write!(f, "the file isn't a zip file"),
+            Self::Damaged => write!(f, "the zip file is damaged"),
+            Self::Compressed { entry } => write!(f, "{entry} is compressed. Zip the package without compression"),
+            Self::Encrypted { entry } => write!(f, "{entry} is encrypted"),
+            Self::SameNameTwice { entry } => write!(f, "{entry} is in the package twice"),
+            Self::TooLarge => write!(f, "the package is over 4 GB"),
+            Self::TooManyEntries => write!(f, "the package has more than {} files", u16::MAX),
+        }
+    }
+}
+
+/// An entry name that isn't a plain path inside the package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameProblem {
+    pub name: String,
+}
+
+impl fmt::Display for NameProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?} can't be a file in a package. Use a path with / and without . or .. folders, for example assets/keyboard/face.svg", self.name)
+    }
+}
+
 /// An entry's data as a byte range of the background file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -33,9 +82,11 @@ pub struct Entry {
 }
 
 /// Reads the central directory once and finds where each entry's data starts.
-pub fn read_directory(file: &mut (impl Read + Seek)) -> Result<HashMap<String, Entry>> {
+pub fn read_directory(file: &mut (impl Read + Seek)) -> Result<HashMap<String, Entry>, ZipError> {
     let file_len = file.seek(SeekFrom::End(0))?;
-    ensure!(file_len >= END_RECORD_LEN as u64, "not a zip file (it's only {file_len} bytes)");
+    if file_len < END_RECORD_LEN as u64 {
+        return Err(ZipError::NotAZip);
+    }
     let tail_len = file_len.min((END_RECORD_LEN + MAX_COMMENT_LEN) as u64);
     let mut tail = vec![0; tail_len as usize];
     file.seek(SeekFrom::Start(file_len - tail_len))?;
@@ -43,11 +94,12 @@ pub fn read_directory(file: &mut (impl Read + Seek)) -> Result<HashMap<String, E
     let end = (0..=tail.len().saturating_sub(END_RECORD_LEN))
         .rev()
         .find(|&i| u32_at(&tail, i) == END_SIGNATURE)
-        .context("not a zip file (no end of central directory)")?;
+        .ok_or(ZipError::NotAZip)?;
     let count = u16_at(&tail, end + 10) as usize;
     let directory_len = u32_at(&tail, end + 12) as u64;
     let directory_offset = u32_at(&tail, end + 16) as u64;
-    ensure!(directory_offset + directory_len <= file_len, "the central directory runs past the end of the file");
+    let sound = |is: bool| if is { Ok(()) } else { Err(ZipError::Damaged) };
+    sound(directory_offset + directory_len <= file_len)?;
 
     let mut directory = vec![0; directory_len as usize];
     file.seek(SeekFrom::Start(directory_offset))?;
@@ -56,7 +108,7 @@ pub fn read_directory(file: &mut (impl Read + Seek)) -> Result<HashMap<String, E
     let mut entries = HashMap::with_capacity(count);
     let mut at = 0;
     for _ in 0..count {
-        ensure!(at + CENTRAL_HEADER_LEN <= directory.len() && u32_at(&directory, at) == CENTRAL_SIGNATURE, "corrupt central directory");
+        sound(at + CENTRAL_HEADER_LEN <= directory.len() && u32_at(&directory, at) == CENTRAL_SIGNATURE)?;
         let flags = u16_at(&directory, at + 8);
         let method = u16_at(&directory, at + 10);
         let compressed = u32_at(&directory, at + 20) as u64;
@@ -66,32 +118,36 @@ pub fn read_directory(file: &mut (impl Read + Seek)) -> Result<HashMap<String, E
         let comment_len = u16_at(&directory, at + 32) as usize;
         let local_offset = u32_at(&directory, at + 42) as u64;
         let name_at = at + CENTRAL_HEADER_LEN;
-        ensure!(name_at + name_len <= directory.len(), "corrupt central directory");
-        let name = String::from_utf8(directory[name_at..name_at + name_len].to_vec()).context("an entry name is not UTF-8")?;
+        sound(name_at + name_len <= directory.len())?;
+        let name = String::from_utf8(directory[name_at..name_at + name_len].to_vec()).map_err(|_| ZipError::Damaged)?;
         at = name_at + name_len + extra_len + comment_len;
 
         if method != STORED {
-            bail!("entry {name:?} is compressed (method {method}); a background holds stored entries only");
+            return Err(ZipError::Compressed { entry: name });
         }
-        ensure!(flags & FLAG_ENCRYPTED == 0, "entry {name:?} is encrypted");
-        ensure!(compressed == size, "entry {name:?} has different stored and real sizes");
+        if flags & FLAG_ENCRYPTED != 0 {
+            return Err(ZipError::Encrypted { entry: name });
+        }
+        sound(compressed == size)?;
         if name.ends_with('/') {
             continue;
         }
-        let offset = data_offset(file, local_offset, &name)?;
-        ensure!(offset + size <= file_len, "entry {name:?} runs past the end of the file");
+        let offset = data_offset(file, local_offset)?;
+        sound(offset + size <= file_len)?;
         if entries.insert(name.clone(), Entry { offset, len: size }).is_some() {
-            bail!("entry {name:?} appears twice");
+            return Err(ZipError::SameNameTwice { entry: name });
         }
     }
     Ok(entries)
 }
 
-fn data_offset(file: &mut (impl Read + Seek), local_offset: u64, name: &str) -> Result<u64> {
+fn data_offset(file: &mut (impl Read + Seek), local_offset: u64) -> Result<u64, ZipError> {
     let mut header = [0; LOCAL_HEADER_LEN as usize];
     file.seek(SeekFrom::Start(local_offset))?;
-    file.read_exact(&mut header).with_context(|| format!("reading the local header of {name:?}"))?;
-    ensure!(u32_at(&header, 0) == LOCAL_SIGNATURE, "entry {name:?} has no local header");
+    file.read_exact(&mut header)?;
+    if u32_at(&header, 0) != LOCAL_SIGNATURE {
+        return Err(ZipError::Damaged);
+    }
     let name_len = u16_at(&header, 26) as u64;
     let extra_len = u16_at(&header, 28) as u64;
     Ok(local_offset + LOCAL_HEADER_LEN + name_len + extra_len)
@@ -122,7 +178,13 @@ impl ZipWriter {
     /// Copies `data` into a new entry, computing its CRC on the way, then fills in the header.
     pub fn add(&mut self, name: &str, data: &mut dyn Read) -> Result<()> {
         check_name(name)?;
-        ensure!(!self.written.iter().any(|w| w.name == name), "entry {name:?} added twice");
+        Ok(self.append(name, data)?)
+    }
+
+    fn append(&mut self, name: &str, data: &mut dyn Read) -> Result<(), ZipError> {
+        if self.written.iter().any(|w| w.name == name) {
+            return Err(ZipError::SameNameTwice { entry: name.to_owned() });
+        }
         let local_offset = self.file.stream_position()?;
         let extra_len = alignment_extra_len(local_offset, name.len() as u64);
         self.file.write_all(&local_header(name, extra_len, 0, 0))?;
@@ -136,7 +198,7 @@ impl ZipWriter {
         let mut len = 0u64;
         let mut buffer = vec![0; 1 << 20];
         loop {
-            let n = data.read(&mut buffer).with_context(|| format!("reading the data for {name:?}"))?;
+            let n = data.read(&mut buffer)?;
             if n == 0 {
                 break;
             }
@@ -144,8 +206,8 @@ impl ZipWriter {
             self.file.write_all(&buffer[..n])?;
             len += n as u64;
         }
-        let len = u32::try_from(len).with_context(|| format!("entry {name:?} is over 4 GB"))?;
-        let local_offset = u32::try_from(local_offset).context("the background is over 4 GB")?;
+        let len = u32::try_from(len).map_err(|_| ZipError::TooLarge)?;
+        let local_offset = u32::try_from(local_offset).map_err(|_| ZipError::TooLarge)?;
         let end = self.file.stream_position()?;
         self.file.seek(SeekFrom::Start(local_offset as u64))?;
         self.file.write_all(&local_header(name, extra_len, crc.value(), len))?;
@@ -154,7 +216,7 @@ impl ZipWriter {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<File> {
+    pub fn finish(mut self) -> Result<File, ZipError> {
         let directory_offset = self.file.stream_position()?;
         let mut directory = Vec::new();
         for w in &self.written {
@@ -174,14 +236,14 @@ impl ZipWriter {
             directory.extend_from_slice(&w.local_offset.to_le_bytes());
             directory.extend_from_slice(w.name.as_bytes());
         }
-        let count = u16::try_from(self.written.len()).context("a background holds at most 65535 entries")?;
+        let count = u16::try_from(self.written.len()).map_err(|_| ZipError::TooManyEntries)?;
         let mut end = Vec::with_capacity(END_RECORD_LEN);
         end.extend_from_slice(&END_SIGNATURE.to_le_bytes());
         end.extend_from_slice(&[0; 4]);
         end.extend_from_slice(&count.to_le_bytes());
         end.extend_from_slice(&count.to_le_bytes());
         end.extend_from_slice(&(directory.len() as u32).to_le_bytes());
-        end.extend_from_slice(&u32::try_from(directory_offset).context("the background is over 4 GB")?.to_le_bytes());
+        end.extend_from_slice(&u32::try_from(directory_offset).map_err(|_| ZipError::TooLarge)?.to_le_bytes());
         end.extend_from_slice(&0u16.to_le_bytes());
         self.file.write_all(&directory)?;
         self.file.write_all(&end)?;
@@ -214,14 +276,9 @@ fn local_header(name: &str, extra_len: u64, crc: u32, len: u32) -> Vec<u8> {
 }
 
 /// Entry names are relative, `/`-separated paths with no `.` or `..` parts.
-pub fn check_name(name: &str) -> Result<()> {
-    ensure!(!name.is_empty() && name.len() <= u16::MAX as usize, "bad entry name {name:?}");
-    ensure!(!name.starts_with('/') && !name.contains('\\'), "entry name {name:?} must be relative and use /");
-    ensure!(
-        name.split('/').all(|part| !part.is_empty() && part != "." && part != ".."),
-        "entry name {name:?} has an empty, . or .. part"
-    );
-    Ok(())
+pub fn check_name(name: &str) -> Result<(), NameProblem> {
+    let plain = name.len() <= u16::MAX as usize && !name.contains('\\') && name.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+    if plain { Ok(()) } else { Err(NameProblem { name: name.to_owned() }) }
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {

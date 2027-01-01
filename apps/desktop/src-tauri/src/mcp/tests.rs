@@ -102,7 +102,7 @@ impl RunningApp for App {
         std::thread::sleep(self.build_takes);
         let Some(BuildsIn { library, outbox, native }) = &self.builds_in else { return Ok(()) };
         let workshop = Workshop::open(library, outbox.clone(), native.clone(), Default::default());
-        build_ahead(theme, packages, workshop.map_err(|e| anyhow::anyhow!("{e:?}"))?)
+        build_ahead(theme, packages, workshop?)
     }
 
     fn open_question(&self) -> &OpenQuestion {
@@ -445,6 +445,46 @@ fn an_ai_finds_a_packages_mistakes_at_their_file_and_line() {
 }
 
 #[test]
+fn an_ai_gets_a_manifest_mistakes_type_field_and_value() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("fields", native);
+    let clock = room.project().join(add_sample(&room.project(), "widgets/clock"));
+    let manifest = clock.join("manifest.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("\"version\": \"1.0.0\"", "\"version\": \"1.x\"")).unwrap();
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        let report = ai.check(clock.to_str().unwrap()).await;
+        assert_eq!(report["problems"][0]["error"], json!({ "type": "invalid_version", "field": "version", "value": "1.x" }), "{report:#}");
+        problem_at(&report, "manifest.json", 7, "1.x");
+        app.abort();
+    });
+}
+
+#[test]
+fn the_editor_and_the_ai_tools_give_a_mistake_the_same_file_and_line() {
+    let Some(native) = native_for_tests() else { return };
+    let room = Room::with_checkers("same-line", native.clone());
+    let id = add_sample(&room.library(), "widgets/clock");
+    let folder = room.library().join(&id);
+    fs::write(folder.join("host.luau"), "\n\nlocal wrong: number = \"text\"\n").unwrap();
+    let luau = glassdeck_luau_check::LuauChecker::load(&native).unwrap();
+    let in_editor = glassdeck_slang::pack::widget_problems(&luau, &folder).unwrap().check.lines();
+    block_on(async {
+        let app = open_app(&room).await;
+        let mut ai = Ai::start(room.connection_file()).await;
+        let report = ai.check(&id).await;
+        let by_ai = report["problems"].as_array().unwrap().iter().map(|p| {
+            format!("{}:{}:{}: {}", p["file"].as_str().unwrap(), p["line"], p["column"], p["message"].as_str().unwrap())
+        });
+        assert_eq!(by_ai.collect::<Vec<_>>(), in_editor);
+        assert!(in_editor[0].starts_with("host.luau:3:"), "{in_editor:?}");
+        app.abort();
+    });
+}
+
+#[test]
 fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
     let Some(native) = native_for_tests() else { return };
     let room = Room::with_checkers("layers", native);
@@ -479,7 +519,7 @@ fn an_ai_sees_every_unknown_name_in_a_layer_at_once() {
         assert!(found["wrong -"]["message"].as_str().unwrap().contains(nowhere));
         assert!(found["wrong F7"]["message"].as_str().unwrap().contains("no action plya; it has mute"));
         assert!(found["wrong F11"]["message"].as_str().unwrap().contains("write \"type\": \"action\""));
-        assert!(found["wrong KC_F9"]["message"].as_str().unwrap().contains("write F9"));
+        assert!(found["wrong KC_F9"]["message"].as_str().unwrap().contains("Use F9"));
         assert_eq!(found["wrong Pause"]["severity"], "warning");
 
         let library = ai.check("layer.local.user.right").await;

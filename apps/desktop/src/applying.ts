@@ -4,9 +4,8 @@ import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPac
 import { useDraft } from "./draft";
 import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
 import { itemsOf, layerKeySets, stackedLayers, useLayers } from "./keyLayers";
-import { describeLibraryError } from "./library";
+import { describeLibraryError } from "./libraryErrors";
 import { refreshWaitingSecrets, useSecrets } from "./secrets";
-import { t } from "./texts";
 
 /** What the library has of each package, once it's been looked for. */
 const useLibraryCopies = create<{ [id: string]: LibraryCopy | undefined }>(() => ({}));
@@ -126,8 +125,6 @@ export async function sendTheme(theme: Theme): Promise<string | null> {
   switch (error.kind) {
     case "glassdeckd":
       return keyboard ?? describeError(error.error);
-    case "secrets":
-      return t("apply.secretsNotKept");
     case "library":
       return describeLibraryError(error.error);
   }

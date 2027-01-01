@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use fontdue::Font;
 use glassdeck_key_layers::Options;
 use glassdeck_key_layers::doc::{DeclaredKey, DeclaredKeys};
@@ -101,7 +101,7 @@ impl KeySet {
         }
         let drawn = set.draw(font).pop();
         if let Some(error) = set.error() {
-            bail!("{error}");
+            return Err(error.clone().into());
         }
         drawn.map(|(_, pixmap)| pixmap).context("the key drew nothing")
     }
@@ -113,7 +113,7 @@ impl KeySet {
         set.show(keys);
         let drawn = set.draw(font);
         if let Some(error) = set.error() {
-            bail!("{error}");
+            return Err(error.clone().into());
         }
         Ok(drawn.into_iter().filter_map(|(shown, pixmap)| names.get(&shown.slot).map(|name| (name.clone(), pixmap))).collect())
     }
@@ -382,7 +382,7 @@ mod tests {
             ("action('go', 'Go')", "script.release('KC_F13')", "script.release is now keyboard.release"),
         ] {
             let (_scratch, set) = started("old-names", config, script);
-            assert!(set.error().is_some_and(|e| e.contains(says)), "{config} {script}: {:?}", set.error());
+            assert!(set.error().is_some_and(|e| e.message.contains(says)), "{config} {script}: {:?}", set.error());
         }
     }
 
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(set.take_sends(), [KeySend { usage: ctrl, down: false }]);
         for (id, says) in [("LeftFn", "LeftFn can't be sent"), ("KC_F7", "KC_F7 isn't a key id: write F7"), ("PlayPuase", "PlayPuase isn't a key id")] {
             let (_scratch, set) = started("refused", "action('go', 'Go')", &format!("keyboard.send('{id}')"));
-            assert!(set.error().is_some_and(|e| e.contains(says)), "{id}: {:?}", set.error());
+            assert!(set.error().is_some_and(|e| e.message.contains(says)), "{id}: {:?}", set.error());
         }
     }
 
@@ -513,13 +513,13 @@ mod tests {
         let mut set = KeySet::start(installed, None);
         set.show(vec![shown(1, "bad", "#ff0000")]);
         set.draw(crate::built_in_font());
-        assert!(set.error().is_some_and(|e| e.contains("in bad's on_draw")));
+        assert!(set.error().is_some_and(|e| e.to_string().starts_with("in bad's on_draw: keyboard.luau:1: no")));
         let (_scratch, installed) = key_set("unknown", CONFIG, PLAY);
         let mut unknown = KeySet::start(installed, None);
         unknown.show(vec![shown(1, "rewind", "#ff0000")]);
-        assert!(unknown.error().is_some_and(|e| e.contains("no action or visual rewind")));
+        assert!(unknown.error().is_some_and(|e| e.message.contains("no action or visual rewind")));
         let (_scratch, installed) = key_set("undeclared", CONFIG, "script.actions.rewind.on_draw(function() end)");
-        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.contains("script.actions.rewind isn't an action config.luau declares with action(...) (it declares: play, shift)")));
+        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.message.contains("script.actions.rewind isn't an action config.luau declares with action(...) (it declares: play, shift)")));
     }
 
     const WHITE_SQUARE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/></svg>"##;
@@ -564,7 +564,7 @@ mod tests {
     fn a_designed_key_needs_its_look_and_an_id_of_its_own() {
         let designed = r#"[{ "id": "gone", "title": "Gone", "look": "icons/gone.svg" }]"#;
         let (_scratch, installed) = designed_set("lookless", None, "-- only designed keys", designed, &[]);
-        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.contains("isn't one of its resources")));
+        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.message.contains("isn't one of its resources")));
         let designed = r#"[{ "id": "play", "title": "Play", "look": "icons/replay.svg" }]"#;
         let (_scratch, installed) = designed_set("clash", Some(CONFIG), PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
         assert!(format!("{:#}", declare(&installed.package).unwrap_err()).contains("has the id of an action config.luau declares"));
@@ -582,7 +582,7 @@ mod tests {
         set.press(0, true);
         assert_eq!(set.take_sends().iter().map(|send| send.down).collect::<Vec<_>>(), [true]);
         set.press(0, false);
-        assert!(set.error().is_some_and(|e| e.contains("broke")));
+        assert!(set.error().is_some_and(|e| e.message.contains("broke")));
         assert_eq!(set.take_sends().iter().map(|send| send.down).collect::<Vec<_>>(), [false]);
         assert_eq!(set.take_sends(), []);
     }

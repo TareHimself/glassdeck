@@ -7,7 +7,6 @@ mod host_time;
 mod locale;
 pub mod json;
 pub mod keyboard;
-pub mod located;
 pub mod messages;
 pub mod options;
 pub mod placement;
@@ -15,10 +14,12 @@ mod shared;
 pub mod standard;
 mod system;
 mod resource;
+mod script_error;
 pub mod waiting;
 
 pub use host_time::{HostTime, set_host_time};
 pub use locale::{LOCALE_VARIABLE, Locale, Temperature, current_locale, set_locale, take_locale_from_environment};
+pub use script_error::{ScriptError, ScriptErrorKind};
 pub use shared::install_shared;
 pub use system::system_api;
 pub use resource::{LiveName, MAX_LIVE_RESOURCE_BYTES, PackageResources, ResourceReader, ResourceRef, resource_of};
@@ -78,21 +79,10 @@ fn strict_prefix(lua: &Lua, table: &mlua::Table, prefix: &'static str, names: Ve
     table.set_metatable(Some(meta)).lua_context("creating a table of names")
 }
 
-/// A call went over `CALL_LIMIT`. A slower machine can do that to a sound script, so it doesn't count as a crash.
-#[derive(Debug)]
-struct TookTooLong(String);
-
-impl std::fmt::Display for TookTooLong {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for TookTooLong {}
-
-/// Whether a script's `error` means it's broken, rather than that a call took too long.
+/// Whether a script's `error` means it's broken, rather than that a call took too long. A slower machine
+/// can do that to a sound script.
 pub fn is_crash(error: &anyhow::Error) -> bool {
-    !error.is::<TookTooLong>()
+    error.downcast_ref::<ScriptError>().is_none_or(|error| error.kind != ScriptErrorKind::TookTooLong)
 }
 
 /// The running call's wall-clock deadline, and the thread's CPU time when it began. Past the deadline,
@@ -211,7 +201,10 @@ impl Vm {
     }
 
     pub fn load<R: FromLuaMulti>(&self, source: &str, chunk_name: &str) -> Result<R> {
-        self.guarded(|| self.lua.load(source).set_name(chunk_name).call(())).with_context(|| format!("running {chunk_name}"))
+        self.guarded(|| self.lua.load(source).set_name(chunk_name).call(())).map_err(|error| {
+            let names_a_file = ScriptError::of(&error).file.is_some();
+            if names_a_file { error } else { error.context(format!("running {chunk_name}")) }
+        })
     }
 
     pub fn call<R: FromLuaMulti>(&self, function: &Function, args: impl IntoLuaMulti) -> Result<R> {
@@ -249,7 +242,10 @@ impl Vm {
         self.late.set(false);
         let result = run();
         self.budget.set(None);
-        result.map_err(|e| if self.late.get() { TookTooLong(e.to_string()).into() } else { anyhow!("{e}") })
+        result.map_err(|e| {
+            let error = ScriptError::from(&e);
+            if self.late.get() { ScriptError { kind: ScriptErrorKind::TookTooLong, ..error }.into() } else { error.into() }
+        })
     }
 }
 

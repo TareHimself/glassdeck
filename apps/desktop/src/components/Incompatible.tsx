@@ -1,4 +1,4 @@
-import { crashLine, incompatibleLabel, useIncompatible, type Triable } from "../incompatible";
+import { incompatibleLabel, useIncompatible, type Triable } from "../incompatible";
 import { classes, Tooltip } from "../ui";
 import { WarningIcon } from "./PreviewBadge";
 import badgeStyles from "./PreviewBadge.module.css";
@@ -26,7 +26,7 @@ export function IncompatibleNote({ pkg }: { pkg: Triable }) {
   return (
     <div role="alert" className={styles.note}>
       <div className={styles.why}>{incompatibleLabel(blocked)}</div>
-      <div className={styles.error}>{crashLine(blocked.error)}</div>
+      <div className={styles.error}>{blocked.error.split("\n")[0]}</div>
     </div>
   );
 }

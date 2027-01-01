@@ -10,7 +10,7 @@ import { IncompatibleNote } from "../components/Incompatible";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors } from "../components/SourcePanel";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, luauStatus, CONFIG_SCRIPT, sourceProps } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { useChooseSecret } from "../secrets";
@@ -152,7 +152,7 @@ export function WidgetEditor() {
       />
 
       <IncompatibleNote pkg={widget} />
-      {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
+      {editor.problem && <Problem>{editor.problem}</Problem>}
 
       <div className={editorClass.columns}>
         <SourcePanel
@@ -210,7 +210,7 @@ export function WidgetEditor() {
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={secret.choose} />
               ) : (
                 <div className={classes(editorClass.failed, "p-md")}>
-                  {panel.reason}
+                  {errorLine(panel.error)}
                 </div>
               )}
             </Card>

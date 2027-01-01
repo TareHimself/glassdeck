@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use glassdeck_key_layers::error::LayerError;
 use glassdeck_key_layers::details::{LayerDetails, SubLayer};
 use glassdeck_key_layers::doc::{DeclaredKeys, declared_as, placeable};
 use glassdeck_layout::Variant;
@@ -10,7 +11,7 @@ use glassdeck_mcp::{Place, Problem, Severity};
 use glassdeck_package::{MANIFEST, PackageType, QualifiedId};
 
 use super::Folders;
-use super::problem::error_at;
+use super::problem::{error_at, layer_mistake, mistake};
 use super::project::Project;
 use crate::key_layers::declared_keys;
 use crate::library::typed_folder;
@@ -54,8 +55,8 @@ pub fn layer_problems(layer: &str, details: &LayerDetails, set_keys: impl Fn(&st
 fn set_problems(layer: &str, file: &Place, sets: &BTreeMap<&str, SetKeys>) -> Vec<Problem> {
     let problem = |(set, keys): (&&str, &SetKeys)| match keys {
         SetKeys::Known(_) => None,
-        SetKeys::Unreadable(why) => Some(error_at(layer, file.clone(), format!("the keys of {set} can't be read: {why}"))),
-        SetKeys::Missing => Some(error_at(layer, file.clone(), format!("there is no key set {set}"))),
+        SetKeys::Unreadable(why) => Some(error_at(layer, file.clone(), mistake("set_unreadable", Some(set)), format!("couldn't read the keys of {set}: {why}"))),
+        SetKeys::Missing => Some(error_at(layer, file.clone(), mistake("set_not_found", Some(set)), format!("key set {set} not found"))),
     };
     sets.iter().filter_map(problem).collect()
 }
@@ -63,18 +64,19 @@ fn set_problems(layer: &str, file: &Place, sets: &BTreeMap<&str, SetKeys>) -> Ve
 fn key_problems(layer: &str, details: &LayerDetails, sub_layer: &SubLayer, sets: &BTreeMap<&str, SetKeys>) -> Vec<Problem> {
     let mut problems = Vec::new();
     for (key, placed) in sub_layer.fixed_keys().into_iter().flatten() {
-        let wrong = |message: String| error_at(layer, Place::Key { key: key.clone(), sub_layer: sub_layer.name.to_string() }, message);
+        let place = || Place::Key { key: key.clone(), sub_layer: sub_layer.name.to_string() };
+        let wrong = |e: LayerError| error_at(layer, place(), layer_mistake(&e), e.to_string());
         match placeable(key) {
-            Err(e) => problems.push(wrong(e.to_string())),
-            Ok(key) => problems.extend(missing_on_a_board(key).map(|message| Problem { severity: Severity::Warning, ..wrong(message) })),
+            Err(e) => problems.push(wrong(e)),
+            Ok(id) => problems.extend(missing_on_a_board(id).map(|message| Problem { severity: Severity::Warning, ..error_at(layer, place(), mistake("not_on_every_keyboard", Some(key)), message) })),
         }
         if !details.sets().contains_key(placed.set()) {
-            problems.push(wrong(format!("the layer's sets don't list {}", placed.set())));
+            problems.push(wrong(LayerError::SetNotListed { set: placed.set().to_owned() }));
         }
         if let Some(SetKeys::Known(declared)) = sets.get(placed.set())
             && let Err(e) = declared_as(placed, declared)
         {
-            problems.push(wrong(e.to_string()));
+            problems.push(wrong(e));
         }
     }
     problems

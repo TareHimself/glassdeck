@@ -2,6 +2,7 @@
 //! made or replaced, and only the result is kept. A folder holds `image.json` (the file it came
 //! from) and `image.png`, which the keyboard shows as it is.
 
+use std::fmt;
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
@@ -43,6 +44,24 @@ pub struct ImageBackground {
     pub height: u32,
 }
 
+/// Why a picked file can't be an image background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageProblem {
+    CantOpen,
+    /// Not a picture, or in a format the app doesn't read
+    NotAPicture,
+}
+
+impl fmt::Display for ImageProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::CantOpen => "couldn't open the picture",
+            Self::NotAPicture => "the file isn't a picture that Glassdeck reads",
+        })
+    }
+}
+
 /// A picked picture, ready for a folder: its record and the panel-sized PNG.
 pub struct PreparedImage {
     pub record: ImageRecord,
@@ -51,14 +70,13 @@ pub struct PreparedImage {
 
 /// Reads any picture the app can decode; its file name and the decoded picture.
 fn open(source: &Path) -> Result<(String, image::DynamicImage), LibraryError> {
-    let bad = |reason: String| LibraryError::BadImage { reason };
-    let from = source.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| bad("Pick a picture file".into()))?;
+    let from = source.file_name().unwrap_or(source.as_os_str()).to_string_lossy().into_owned();
+    let bad = |problem| LibraryError::BadImage { file: from.clone(), problem };
     let picture = image::ImageReader::open(source)
-        .map_err(|e| logged(&format!("opening {}", source.display()), &e.into(), bad(format!("{from} can't be opened"))))?
-        .with_guessed_format()
-        .map_err(|e| logged(&format!("reading {}", source.display()), &e.into(), bad(format!("{from} can't be read"))))?
+        .and_then(image::ImageReader::with_guessed_format)
+        .map_err(|e| logged(&format!("opening {}", source.display()), &e.into(), bad(ImageProblem::CantOpen)))?
         .decode()
-        .map_err(|e| logged(&format!("decoding {}", source.display()), &e.into(), bad(format!("{from} isn't a picture the app can read"))))?;
+        .map_err(|e| logged(&format!("decoding {}", source.display()), &e.into(), bad(ImageProblem::NotAPicture)))?;
     Ok((from, picture))
 }
 
@@ -68,7 +86,7 @@ fn filled(picture: &image::DynamicImage, size: (u32, u32), filter: FilterType) -
 }
 
 fn encoding_failed(e: image::ImageError) -> LibraryError {
-    logged("encoding a picture", &e.into(), LibraryError::Io)
+    crate::library::failed(crate::library::LibraryTask::SavePicture)(e)
 }
 
 fn png_of(picture: &RgbImage) -> Result<Vec<u8>, LibraryError> {

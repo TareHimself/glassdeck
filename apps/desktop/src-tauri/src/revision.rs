@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
 
-use crate::library::{LibraryError, SourceFile, editing, failed, io, read_manifest, read_sources};
+use crate::library::{LibraryError, SourceFile, editing, internal, io, read_manifest, read_sources};
 use crate::projects::files_of;
 
 /// A larger file is only known by its hash and size.
@@ -83,7 +83,7 @@ impl<'a> OnDisk<'a> {
         match self.revision(folder) {
             Err(LibraryError::Unreadable { .. }) => {
                 let files: Vec<(&str, String)> = self.files.iter().map(|(name, bytes)| (*name, bytes_as_text(bytes))).collect();
-                json_hash(&json!({ "broken": bytes_as_text(&self.manifest), "files": files })).map_err(failed("working out a package's revision"))
+                json_hash(&json!({ "broken": bytes_as_text(&self.manifest), "files": files })).map_err(internal("hashing a package"))
             }
             known => known,
         }
@@ -124,7 +124,7 @@ fn bytes_of(folder: &Path, name: &str) -> Result<Option<Vec<u8>>, LibraryError> 
 fn revision_of(manifest: &Map<String, Value>, files: &[SourceFile]) -> Result<String, LibraryError> {
     let files: Vec<(&str, &str)> = files.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect();
     let edited = json!({ "title": manifest.get("title"), "version": manifest.get("version"), "settings": edited_settings(manifest), "files": files });
-    json_hash(&edited).map_err(failed("working out a package's revision"))
+    json_hash(&edited).map_err(internal("hashing a package"))
 }
 
 /// The details an editor saves: how an effect draws, a key set's designed keys, and a layer's sub-layers. The other

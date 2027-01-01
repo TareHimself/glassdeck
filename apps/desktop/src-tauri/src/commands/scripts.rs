@@ -74,7 +74,7 @@ pub async fn refresh_half_types(
     let [bridge, options] = [&bridge, &options].map(|s| Some(s.as_str()).filter(|s| !glassdeck_package::is_blank_script(s)));
     let halves = HalfTypes::of(bridge, options);
     let problems = halves.bridge_problems().iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message.clone() }).collect();
-    known.set_halves(id, &folder, halves).map_err(library::failed("keeping a package's half types"))?;
+    known.set_halves(id, &folder, halves).map_err(library::internal("saving the types for a package's scripts"))?;
     Ok(problems)
 }
 
@@ -129,5 +129,5 @@ async fn check_scripts(
     })
     .await?;
     known.set(id, checked.types);
-    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
+    Ok(WidgetCheck { problems: checked.check.lines(), checked: checked.check.checked.len() as u32 })
 }

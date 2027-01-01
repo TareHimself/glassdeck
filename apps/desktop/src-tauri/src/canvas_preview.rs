@@ -33,6 +33,7 @@ use tauri_specta::Event as _;
 
 use crate::effect_preview::LAYOUT;
 use crate::library::SourceFile;
+use crate::script_log;
 use crate::secrets::ChosenSecrets;
 use crate::preview::{Heard, LogLevel, LogSource, PreviewRun, changed_since};
 use crate::trial::{self, Trial};
@@ -266,6 +267,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
         match rx.recv_timeout(wait) {
             Ok(Command::Show { run, package, files, values }) => {
                 current.set(run);
+                let shown = label(package.as_deref()).to_owned();
                 match show(&mut cx, package, &files, &values) {
                     Ok(mut started) => {
                         if let Some(r) = running.take() {
@@ -274,17 +276,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
                         started.clock = started.clock.played(playing, Instant::now());
                         running = Some(started);
                     }
-                    Err(e) => match &mut running {
-                        Some(r) => {
-                            (cx.out)(CanvasChange::Held { error: crate::script_errors::located(&format!("{e:#}")) });
-                            (cx.out)(program_change(&r.files));
-                            (r.started, r.resend, r.next_frame) = (false, true, Instant::now());
-                        }
-                        None => {
-                            cx.log(LogSource::Pack, LogLevel::Error, format!("{e:#}"));
-                            (cx.out)(CanvasChange::Cleared);
-                        }
-                    },
+                    Err(e) => cx.not_shown(running.as_mut(), &shown, &e),
                 }
             }
             Ok(Command::Options(values)) => {
@@ -310,6 +302,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
                 if let Some(r) = &mut running
                     && let Err(e) = restart(&cx, r, playing)
                 {
+                    script_log::preview_failed(label(r.package.as_deref()), &e);
                     cx.log(LogSource::Keyboard, LogLevel::Error, format!("{e:#}"));
                     running = None;
                 }
@@ -322,7 +315,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
                 if let Some(r) = &mut running
                     && let Err(e) = press(r, key, down)
                 {
-                    cx.stopped(&e);
+                    cx.stopped(r, &e);
                     running = None;
                 }
             }
@@ -342,10 +335,15 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
         if let Some(r) = &mut running
             && let Err(e) = step(&cx, r, playing)
         {
-            cx.stopped(&e);
+            cx.stopped(r, &e);
             running = None;
         }
     }
+}
+
+/// What the log calls a canvas. One from the New dialog isn't a package yet.
+pub fn label(package: Option<&str>) -> &str {
+    package.unwrap_or("canvas preview")
 }
 
 impl Session {
@@ -353,10 +351,27 @@ impl Session {
         (self.out)(CanvasChange::Log { source, level, text });
     }
 
+    /// `package` couldn't start, so what was running goes on.
+    fn not_shown(&self, running: Option<&mut Running>, package: &str, e: &anyhow::Error) {
+        // An edit that doesn't compile yet is only for its editor.
+        if running.as_ref().is_none_or(|r| label(r.package.as_deref()) != package) {
+            script_log::preview_failed(package, e);
+        }
+        let Some(r) = running else {
+            self.log(LogSource::Pack, LogLevel::Error, format!("{e:#}"));
+            (self.out)(CanvasChange::Cleared);
+            return;
+        };
+        (self.out)(CanvasChange::Held { error: crate::script_errors::ScriptError::of(e) });
+        (self.out)(program_change(&r.files));
+        (r.started, r.resend, r.next_frame) = (false, true, Instant::now());
+    }
+
     /// The run stopped on `e`: logged once, and nothing left showing.
-    fn stopped(&self, e: &anyhow::Error) {
+    fn stopped(&self, running: &Running, e: &anyhow::Error) {
+        script_log::preview_failed(label(running.package.as_deref()), e);
         self.log(LogSource::Keyboard, LogLevel::Error, format!("{e:#}"));
-        (self.out)(CanvasChange::Failed { error: crate::script_errors::located(&format!("{e:#}")) });
+        (self.out)(CanvasChange::Failed { error: crate::script_errors::ScriptError::of(e) });
         (self.out)(CanvasChange::Cleared);
     }
 
@@ -368,7 +383,7 @@ impl Session {
     /// Slang, loaded on first use and kept.
     fn slang(&mut self) -> Result<&Slang> {
         if self.slang.is_none() {
-            let native = self.native.as_ref().context("the native libraries' folder isn't known")?;
+            let native = self.native.as_ref().context("couldn't find the folder with the native libraries")?;
             self.slang = Some(Slang::load(native).context("loading Slang")?);
         }
         Ok(self.slang.as_ref().expect("loaded above"))
@@ -405,6 +420,7 @@ fn step(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
     let now = Instant::now();
     if let Some(host) = &r.host {
         if let Err(e) = host.run_timers(now).and_then(|()| host.run_answers()) {
+            script_log::preview_failed(label(r.package.as_deref()), &e);
             cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}; host.luau stopped"));
             r.host = None;
         } else if let Some(payload) = host.take_options() {

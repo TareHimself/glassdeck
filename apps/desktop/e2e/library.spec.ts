@@ -66,7 +66,7 @@ test("a duplicate that fails reads the library again, so the half copy it left s
     await page.goto(path);
     await page.getByRole("button", { name: `More actions for ${title}` }).click();
     await page.getByRole("menuitem", { name: "Duplicate" }).click();
-    await expect(page.getByText("Something went wrong. The app log has the details.")).toBeVisible();
+    await expect(page.getByText("Couldn't read or write a file. The app log has the details.")).toBeVisible();
     await expect(page.getByText(`${id}-copy can't be opened. Its manifest.json has a mistake.`)).toBeVisible();
   }
 });

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { commands, events, type Event, type GlassdeckOffer, type GlassdeckdError, type GlassdeckdUpdate, type KeyboardLink, type Status, type StreamEntry, type Theme } from "./bindings";
+import { commands, events, type ApiError, type Event, type GlassdeckOffer, type GlassdeckdError, type GlassdeckdUpdate, type KeyboardLink, type Status, type StreamEntry, type Theme } from "./bindings";
 import { t } from "./texts";
 
 export type Connection =
@@ -59,6 +59,26 @@ function applyEvent(current: Connection, event: Event): Connection {
   }
 }
 
+/** glassdeckd's own message is for the log. */
+function describeRefusal({ code, package: id }: ApiError): string {
+  switch (code) {
+    case "broken_package":
+      return id ? t("errors.brokenPackage", { package: id }) : t("errors.glassdeckdRefused");
+    case "keyboard_refused":
+      return id ? t("errors.keyboardRefused", { package: id }) : t("errors.glassdeckdRefused");
+    case "unavailable":
+      return t("connection.keyboardUnreachable");
+    case "conflict":
+      return t("errors.glassdeckdBusy");
+    case "unauthorized":
+    case "bad_request":
+    case "not_found":
+    case "method_not_allowed":
+    case "internal":
+      return t("errors.glassdeckdRefused");
+  }
+}
+
 export function describeError(error: GlassdeckdError): string {
   switch (error.kind) {
     case "not_running":
@@ -68,7 +88,7 @@ export function describeError(error: GlassdeckdError): string {
     case "unreachable":
       return t("connection.glassdeckdNotAnswering");
     case "refused":
-      return error.error.error;
+      return describeRefusal(error.error);
     case "bad_answer":
       return t("connection.glassdeckdBadAnswer");
   }
@@ -136,9 +156,9 @@ type Store = { connection: Connection; theme: ActiveTheme; streams: StreamEntry[
 
 export const useGlassdeckd = create<Store>(() => ({ connection: { state: "connecting" }, theme: { state: "loading" }, streams: [] }));
 
-/** Why the keyboard isn't being kept up to date with `theme`; null when it is. */
-export function themeProblem({ connection }: Store): string | null {
-  return connection.state === "connected" ? connection.status.theme_problem : null;
+/** Whether the keyboard isn't being kept up to date with `theme`, as it can't be shown. */
+export function cantShowTheme({ connection }: Store): boolean {
+  return connection.state === "connected" && connection.status.theme_problem !== null;
 }
 
 /** The active theme, once glassdeckd has sent it. */
@@ -148,13 +168,13 @@ export function activeTheme({ theme }: Store): Theme | null {
 
 /** The theme the keyboard is kept up to date with. */
 export function shownTheme(store: Store): Theme | null {
-  return themeProblem(store) === null ? activeTheme(store) : null;
+  return !cantShowTheme(store) ? activeTheme(store) : null;
 }
 
-/** Why each layer whose script failed is off, by the layer's id. */
-export function useStoppedLayers(): Map<string, string> {
+/** The ids of the layers that are off because their script failed. */
+export function useStoppedLayers(): Set<string> {
   const stopped = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status.stopped_layers : null));
-  return new Map(stopped?.map(({ layer, error }) => [layer, error]));
+  return new Set(stopped?.map(({ layer }) => layer));
 }
 
 export async function refreshStreams() {

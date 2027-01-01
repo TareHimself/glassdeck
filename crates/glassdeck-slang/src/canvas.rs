@@ -474,7 +474,7 @@ mod tests {
         let target = || vec![attribute("Target", vec![]), attribute("FormatRGBA8", vec![])];
         assert!(error(&trail(target(), vec![attribute("Pass", vec![json!(0)])])).contains("needs [Writes(\"target\")]"));
         assert!(error(&trail(target(), vec![attribute("Pass", vec![json!(0)]), attribute("Writes", vec![json!("smoke")])])).contains("smoke, which isn't a target"));
-        assert!(error(&trail(target(), vec![])).contains("written by 0 passes"));
+        assert!(error(&trail(target(), vec![])).contains("0 passes write the target trail"));
         assert!(error(&trail(vec![attribute("Feedback", vec![])], vec![])).contains("[Feedback] goes on a [Target]"));
         assert!(error(&trail(vec![attribute("FormatRGBA16F", vec![])], vec![])).contains("[FormatRGBA16F] goes on a [Target]"));
         assert!(error(&trail(vec![attribute("Target", vec![])], vec![])).contains("trail needs a format: [FormatRGBA8] or [FormatRGBA16F]"));

@@ -99,6 +99,22 @@ pub struct Problem {
     pub place: Place,
     pub severity: Severity,
     pub message: String,
+    /// What the message says, as data. Luau's and Slang's messages don't have it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<Mistake>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Mistake {
+    /// Such as `invalid_version`
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The manifest's field, such as `version`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// What the field has now
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

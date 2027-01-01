@@ -161,7 +161,7 @@ pub(crate) struct Running {
     pub(crate) host: Option<HostSide>,
     pub(crate) live: LiveCache,
     /// The keyboard half's error, once logged, so it's logged once
-    pub(crate) reported: Option<String>,
+    pub(crate) reported: Option<glassdeck_luau::ScriptError>,
     pub(crate) last_frame: Option<Instant>,
     /// The package's qualified id, whose secrets host.luau gets
     package: String,
@@ -206,10 +206,10 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSec
                 let working = running.as_ref().is_some_and(|r| r.instance.error().is_none());
                 match show(&cx, EDITOR_SLOT, &folder, &files, size, &values) {
                     Ok(started) => match started.instance.error() {
-                        Some(error) if working => (cx.out)(PreviewChange::Held { error: crate::script_errors::located(error) }),
+                        Some(error) if working => (cx.out)(PreviewChange::Held { error: error.into() }),
                         _ => running = Some(started),
                     },
-                    Err(e) if working => (cx.out)(PreviewChange::Held { error: crate::script_errors::located(&format!("{e:#}")) }),
+                    Err(e) if working => (cx.out)(PreviewChange::Held { error: crate::script_errors::ScriptError::of(&e) }),
                     Err(e) => {
                         cx.log(LogSource::Pack, LogLevel::Error, format!("{e:#}"));
                         (cx.out)(PreviewChange::Cleared);
@@ -308,12 +308,12 @@ pub(crate) enum Drawn {
 pub(crate) fn step(cx: &Session, r: &mut Running) -> Drawn {
     let pixels = run_due(cx, r, Instant::now());
     if let Some(error) = r.instance.error() {
-        if r.reported.as_deref() == Some(error) {
+        if r.reported.as_ref() == Some(error) {
             return Drawn::Nothing;
         }
-        r.reported = Some(error.to_owned());
-        cx.log(LogSource::Keyboard, LogLevel::Error, error.to_owned());
-        (cx.out)(PreviewChange::Failed { error: crate::script_errors::located(error) });
+        r.reported = Some(error.clone());
+        cx.log(LogSource::Keyboard, LogLevel::Error, error.to_string());
+        (cx.out)(PreviewChange::Failed { error: error.into() });
         return Drawn::Stopped;
     }
     let Some(pixels) = pixels else { return Drawn::Nothing };

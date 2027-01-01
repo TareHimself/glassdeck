@@ -1,11 +1,57 @@
 //! Secrets typed into the app wait here until Apply stores them, and previews read them over the stored ones.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 use glassdeck_luau::options::{Panel, Secrets, read_secrets};
-use glassdeck_platform::secrets::{Secret, SecretName, SecretStore};
+use glassdeck_platform::secrets::{Secret, SecretError, SecretName, SecretStore};
+use serde::Serialize;
+use specta::Type;
+
+use crate::library::{LibraryError, refused};
+
+/// Why a secret can't be kept. It never has the secret's value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SecretProblem {
+    Empty,
+    TooLong { bytes: u32, longest: u32 },
+    /// The option's path has characters that a secret's name can't have
+    Name { option: String },
+    /// The system's store didn't take it; the log says why
+    NotSaved { option: String },
+}
+
+impl SecretProblem {
+    fn of(error: &SecretError, option: &str) -> Self {
+        let bytes = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        match error {
+            SecretError::Empty => Self::Empty,
+            SecretError::TooLong { bytes: length, longest } => Self::TooLong { bytes: bytes(*length), longest: bytes(*longest) },
+            SecretError::Name { .. } => Self::Name { option: option.to_owned() },
+            SecretError::NotText { .. } | SecretError::System { .. } | SecretError::Poisoned | SecretError::Unsupported => Self::NotSaved { option: option.to_owned() },
+        }
+    }
+}
+
+impl fmt::Display for SecretProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("the secret is empty"),
+            Self::TooLong { bytes, longest } => write!(f, "the secret is {bytes} bytes, and the longest allowed is {longest}"),
+            Self::Name { option } => write!(f, "{option:?} can't be a secret's option path. Use only lowercase letters, digits, '.', '_' and '-'"),
+            Self::NotSaved { option } => write!(f, "couldn't save the secret {option}"),
+        }
+    }
+}
+
+/// What the screen hears about `error`, which goes to the log.
+pub fn secret_refused(error: SecretError, option: &str) -> LibraryError {
+    let problem = SecretProblem::of(&error, option);
+    refused(anyhow::Error::from(error).context(format!("the secret {option}")), LibraryError::InvalidSecret { problem })
+}
 
 pub struct ChosenSecrets {
     store: Box<dyn SecretStore>,
@@ -49,12 +95,12 @@ impl ChosenSecrets {
     }
 
     /// Stores every chosen secret; one that fails to store stays chosen, with the rest after it.
-    pub fn store_chosen(&self) -> Result<()> {
+    pub fn store_chosen(&self) -> Result<(), LibraryError> {
         let mut waiting = self.waiting();
         while let Some((name, secret)) = waiting.pop_first() {
             if let Err(e) = self.store.write(&name, &secret) {
                 waiting.insert(name.clone(), secret);
-                return Err(e.context(format!("storing the secret {}", name.path())));
+                return Err(secret_refused(e, name.path()));
             }
         }
         Ok(())
@@ -73,6 +119,8 @@ mod tests {
     use glassdeck_luau::options::OptionsScript;
     use glassdeck_platform::secrets::MemorySecrets;
 
+    use crate::logged::child::log_of;
+
     const WEATHER: &str = "widget.local.user.weather";
 
     fn name(path: &str) -> SecretName {
@@ -87,6 +135,22 @@ mod tests {
         OptionsScript::new(r#"option("city", "City", field.text("London")) secret("token", "API token") secret("backup", "Backup token")"#)
             .first_pass()
             .unwrap()
+    }
+
+    #[test]
+    fn a_refused_secret_is_in_no_message_and_not_in_the_log() {
+        const VALUE: &str = "hunter2";
+        let Some(log) = log_of("secrets::tests::a_refused_secret_is_in_no_message_and_not_in_the_log") else {
+            let chosen = ChosenSecrets::new(glassdeck_platform::secrets::system());
+            chosen.choose(name("token"), secret(&VALUE.repeat(1000)));
+            let error = chosen.store_chosen().unwrap_err();
+            let heard = format!("{error} {}", serde_json::to_string(&error).unwrap());
+            assert!(heard.contains("7000"), "{heard}");
+            assert!(!heard.contains(VALUE), "{heard}");
+            return;
+        };
+        assert!(log.contains("the secret token") && log.contains("7000"), "{log}");
+        assert!(!log.contains(VALUE), "{log}");
     }
 
     #[test]

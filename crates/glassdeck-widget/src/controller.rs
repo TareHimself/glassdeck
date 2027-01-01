@@ -10,7 +10,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, start_keyboard};
 use glassdeck_luau::messages::{ScriptMessages, Sending};
-use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm};
+use glassdeck_luau::{LuaResultExt, PackageResources, Print, ScriptError, Vm};
 use glassdeck_package::ResourceKind;
 use mlua::{Lua, MetaMethod, UserData, UserDataFields, UserDataMethods};
 
@@ -38,15 +38,15 @@ impl PackageScript for Controller {
         &self.installed
     }
 
-    fn error(&self) -> Option<&str> {
+    fn error(&self) -> Option<&ScriptError> {
         self.run.error()
     }
 
-    fn crash(&self) -> Option<&str> {
+    fn crash(&self) -> Option<&ScriptError> {
         self.run.crash()
     }
 
-    fn take_stop(&mut self) -> Option<String> {
+    fn take_stop(&mut self) -> Option<ScriptError> {
         self.run.take_stop()
     }
 
@@ -231,7 +231,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("glassdeck-controller-missing-{}", std::process::id()));
         let controller = Controller::start(installed(&folder, "layers.controlled.Games:set_active(true)", ""), names(&["Music"]), None);
         let error = controller.error().unwrap();
-        assert!(error.contains(r#"no Controlled layer called "Games"; it has Music"#), "{error}");
+        assert!(error.message.contains(r#"no Controlled layer called "Games"; it has Music"#), "{error}");
         fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -249,7 +249,7 @@ mod tests {
 
         let shape = &glassdeck_messages::parse(bridge).unwrap().0[0].shape;
         controller.deliver_message(0, &glassdeck_messages::encode(shape, &glassdeck_messages::Value::String("Steam".into())));
-        assert!(controller.error().is_some_and(|e| e.contains("broke")));
+        assert!(controller.error().is_some_and(|e| e.message.contains("broke")));
         assert_eq!(controller.take_on(), Some(names(&[])));
         fs::remove_dir_all(&folder).unwrap();
     }

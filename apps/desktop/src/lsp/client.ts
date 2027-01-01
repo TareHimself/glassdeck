@@ -1,4 +1,5 @@
 import { commands, events, type LspError, type LspServer, type LspSession } from "../bindings";
+import { describeLibraryError } from "../libraryErrors";
 import { t } from "../texts";
 
 type Json = Record<string, unknown>;
@@ -29,7 +30,7 @@ function describeLspError(error: LspError): string {
     case "unavailable":
       return t("editor.languageServerMissing");
     case "library":
-      return t("editor.languageServerPackageUnreadable", { kind: error.error.kind });
+      return t("editor.languageServerPackageUnreadable", { why: describeLibraryError(error.error) });
     case "no_session":
       return t("editor.languageServerHasStopped");
     case "io":
@@ -148,10 +149,10 @@ export class LanguageClient {
     this.send({ jsonrpc: "2.0", id, result });
   }
 
-  private exited(reason: string) {
+  private exited() {
     this.closed = true;
     LanguageClient.live.delete(this.session);
-    this.failPending(t("editor.languageServerExited", { reason }));
+    this.failPending(t("editor.languageServerHasStopped"));
   }
 
   private failPending(reason: string) {
@@ -175,6 +176,6 @@ export class LanguageClient {
         console.error("a language server sent something that isn't JSON-RPC:", e);
       }
     });
-    void events.lspExited.listen(({ payload }) => LanguageClient.live.get(payload.session)?.exited(payload.reason));
+    void events.lspExited.listen(({ payload }) => LanguageClient.live.get(payload.session)?.exited());
   }
 }

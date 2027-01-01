@@ -158,7 +158,7 @@ fn finish(code: i32, diagnostics: Vec<u8>) -> Result<()> {
     };
     let diagnostics = String::from_utf8_lossy(&diagnostics).into_owned();
     if status.describes_the_shader() {
-        return Err(ShaderError { status, diagnostics }.into());
+        return Err(ShaderError::new(status, &diagnostics).into());
     }
     bail!("the Slang wrapper failed with {status:?}: {}", diagnostics.trim())
 }

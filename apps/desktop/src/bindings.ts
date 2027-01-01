@@ -47,7 +47,7 @@ export const commands = {
 	/**  Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled. */
 	importLayer: (options?: InvokeOptions) => typedError<LayerItem | null, LibraryError>(__TAURI_INVOKE("import_layer", undefined, options)),
 	/**  Why `name` can't be a sub-layer's, beside those called `others`. Null when it can. */
-	subLayerNameProblem: (name: string, others: string[], options?: InvokeOptions) => __TAURI_INVOKE<string | null>("sub_layer_name_problem", { name, others }, options),
+	subLayerNameProblem: (name: string, others: string[], options?: InvokeOptions) => __TAURI_INVOKE<LayerError | null>("sub_layer_name_problem", { name, others }, options),
 	listKeySets: (options?: InvokeOptions) => typedError<KeySetList, LibraryError>(__TAURI_INVOKE("list_key_sets", undefined, options)),
 	createKeySet: (keySet: NewKeySet, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("create_key_set", { keySet }, options)),
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
@@ -95,6 +95,8 @@ export const commands = {
 	pickImage: (options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("pick_image", undefined, options)),
 	/**  A picked picture as it will fill the panel, as a base64 JPEG. */
 	previewImage: (path: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("preview_image", { path }, options)),
+	/**  A canvas's live preview failed in the page, such as without WebGL. `id`: its package, if it is one. */
+	canvasPreviewFailed: (id: string | null, why: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("canvas_preview_failed", { id, why }, options),
 	/**  Puts a new picture in place of the background's, cropped and scaled to the panel; its still is redrawn. */
 	replaceImage: (id: string, source: string, options?: InvokeOptions) => typedError<ImageBackground, LibraryError>(__TAURI_INVOKE("replace_image", { id, source }, options)),
 	/**  Converts a new file into the background, cut as given. */
@@ -291,8 +293,10 @@ export const WIDGET_AREA = {"h":256,"w":1920} as const;
 /* Types */
 export type ApiError = {
 	code: ErrorCode,
-	/**  Says what went wrong, for showing to the user as is */
+	/**  Says what went wrong, for a developer or a log */
 	error: string,
+	/**  The package it's about, such as `widget.local.user.clock`, if it's about one */
+	package?: string | null,
 };
 
 export type AppLogError = 
@@ -324,13 +328,15 @@ export type AppliedTheme = {
 
 /**  Why Apply didn't reach the keyboard. */
 export type ApplyError = 
-/**  A package couldn't be packed from the library */
-{ kind: "library"; error: LibraryError } | 
-/**
- *  A secret typed into the app couldn't be stored
- *  Secrets couldn't be kept in Windows' credential store; the log says why
- */
-{ kind: "secrets" } | { kind: "glassdeckd"; error: GlassdeckdError };
+/**  A package couldn't be packed from the library, or a secret typed into the app couldn't be stored */
+{ kind: "library"; error: LibraryError } | { kind: "glassdeckd"; error: GlassdeckdError };
+
+/**  Why it isn't applied. The AI hears `Display`, and the dialog has its own words. */
+export type ApplyFailure = 
+/**  `shown` is what the page tells the user */
+{ type: "refused"; shown: string } | 
+/**  The library has changed, so that it can't be applied any more */
+{ type: "cant_apply_now"; why: string } | { type: "window_reloaded" };
 
 /**  What the dialog asks. Another change to ask about is another question, with a higher id. */
 export type ApplyQuestion = {
@@ -395,6 +401,10 @@ export type BootRomRead =
 { state: "waiting"; last_crash: Crash | null } | 
 /**  Windows has no driver for the boot ROM, so it can't be read or restarted. */
 { state: "driver_missing" } | { state: "failed" };
+
+export type BrokenSprite = { why: "mistake"; problem: SpriteProblem } | 
+/**  The log says why */
+{ why: "unreadable" };
 
 export type CanvasChange = 
 /**
@@ -486,6 +496,9 @@ export type Crash = {
 	/**  One sentence, such as "Panicked at src/main.rs:120:9, 12 s after starting, build ea909cb". */
 	what: string,
 };
+
+/**  Why a video can't be cut like that. Times are in seconds. */
+export type CutError = { type: "crop"; crop: number | null } | { type: "empty_loop"; start: number | null; end: number | null } | { type: "ends_after_the_video"; end: number | null; length: number | null };
 
 /**  How a PNG is cut into frames: `across` by `down` cells, of which the first `frames` play. */
 export type Cutting = {
@@ -600,12 +613,16 @@ export type ErrorCode =
 "unauthorized" | 
 /**  400: the request itself is wrong, such as a value an option can't hold */
 "bad_request" | 
+/**  400: a package in the request can't be used; `package` is its id */
+"broken_package" | 
 /**  404: no such route, stream, widget or option */
 "not_found" | 
 /**  405: the route exists but doesn't take this method */
 "method_not_allowed" | 
 /**  409: glassdeckd is busy with something that has to finish first */
 "conflict" | 
+/**  502: the keyboard was sent a package and refused it; `package` is its id */
+"keyboard_refused" | 
 /**  503: the keyboard isn't connected */
 "unavailable" | 
 /**  500: something failed that the request couldn't have avoided */
@@ -629,6 +646,17 @@ export type Event =
 export type FormatError = 
 /**  The script doesn't parse, so it can't be formatted */
 { kind: "unparsed"; reason: string };
+
+export type GalleryMistake = { about: "name"; problem: ResourceProblem } | { about: "sprite"; problem: SpriteProblem } | 
+/**  The log says why */
+{ about: "unreadable" };
+
+/**  A file or folder that scripts can't use as it is. */
+export type GalleryProblem = {
+	/**  From the package's folder, such as `assets/keyboard/sparkle.sprite.json` */
+	file: string,
+	mistake: GalleryMistake,
+};
 
 /**  How a GIF goes in. */
 export type GifAs = 
@@ -697,6 +725,18 @@ export type HostVersions = {
 	api: string,
 };
 
+/**  Text that isn't a package's id. */
+export type IdError = {
+	id: string,
+	problem: IdProblem,
+};
+
+export type IdProblem = 
+/**  It isn't three parts of a to z, 0 to 9 and - */
+"parts" | 
+/**  A qualified id that doesn't start with a package type */
+"missing_type";
+
 /**  An image background as its page shows it. */
 export type ImageBackground = {
 	background: BackgroundSummary,
@@ -706,6 +746,11 @@ export type ImageBackground = {
 	width: number,
 	height: number,
 };
+
+/**  Why a picked file can't be an image background. */
+export type ImageProblem = "cant_open" | 
+/**  Not a picture, or in a format the app doesn't read */
+"not_a_picture";
 
 /**  Where an image background's picture came from. */
 export type ImageRecord = {
@@ -742,6 +787,16 @@ export type KeyDesign = {
 	look: string,
 	/**  `#rrggbbaa` */
 	tint: string | null,
+};
+
+/**
+ *  Why nothing can be put on a key that a layer names. `instead` is what was probably meant: one id, or
+ *  ANSI's then ISO's for a position that isn't the same key on both.
+ */
+export type KeyProblem = {
+	instead: string[],
+	/**  Set if that key, or the one that was meant, is one that nothing can be put on */
+	taken: TakenKey | null,
 };
 
 export type KeySetList = {
@@ -784,6 +839,8 @@ export type KeyTravel = {
 	/**  The user moved `actuation` from the keymap's point. */
 	overridden: boolean,
 };
+
+export type KeyType = "action" | "visual";
 
 /**
  *  The keyboard by what it runs, as far as the host can tell. `serial` is the key scanner's USB
@@ -835,6 +892,22 @@ export type Layer = {
 	keyboard_script: string,
 };
 
+export type LayerError = 
+/**  A field that is missing, unknown or of the wrong type, in serde's words */
+{ type: "malformed"; message: string } | { type: "no_sub_layers" } | { type: "sub_layer_name"; name: string; problem: SubLayerNameProblem } | { type: "sub_layer_name_taken"; name: string } | 
+/**  A dynamic sub-layer with slots, which only its script fills */
+{ type: "dynamic_with_slots"; sub_layer: string } | 
+/**  What a layer puts on a key has `key` from before, instead of `id` and `type` */
+{ type: "old_placed_key"; set: string } | { type: "placed_key_without_id"; set: string } | { type: "placed_key_without_type"; id: string } | { type: "visual_with_options"; id: string } | { type: "not_a_key"; key: string; problem: KeyProblem } | 
+/**  A key that its set doesn't declare; `declared` are those it does */
+{ type: "not_declared"; set: string; id: string; key_type: KeyType; declared: string[] } | { type: "wrong_type"; set: string; id: string; declared: KeyType } | 
+/**  A layer's sets don't list the one a key is from */
+{ type: "set_not_listed"; set: string } | 
+/**  A layer uses a key set that isn't installed */
+{ type: "set_not_installed"; layer: string; set: string } | 
+/**  A stack lists a layer that wasn't sent with it */
+{ type: "layer_not_sent"; layer: string } | { type: "on_key"; layer: string; sub_layer: string; key: string; problem: LayerError };
+
 /**  A layer package's qualified id, such as `layer.local.user.music`. */
 export type LayerId = string;
 
@@ -872,25 +945,29 @@ export type LibraryCopy = { state: "found"; content_hash: string } |
 /**  There's nothing to apply */
 { state: "missing" };
 
-export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "invalid_id"; reason: string } | { kind: "invalid_size"; reason: string } | { kind: "already_exists"; id: string } | { kind: "not_found"; id: string } | 
+export type LibraryError = { kind: "missing_title" } | 
+/**  One of a key set's designed keys */
+{ kind: "designed_key_untitled"; id: string } | 
+/**  A designed key's id that is empty, or that another one has */
+{ kind: "designed_key_id"; id: string } | { kind: "invalid_id"; problem: IdError } | { kind: "invalid_size"; problem: SizeProblem } | { kind: "already_exists"; id: string } | { kind: "not_found"; id: string } | 
 /**  A layer that a setup uses */
 { kind: "layer_missing"; id: string } | 
 /**  A background's video file that can't be read; the log says why */
 { kind: "bad_video" } | 
 /**  A crop or loop that doesn't fit the video */
-{ kind: "invalid_cut"; reason: string } | 
+{ kind: "invalid_cut"; problem: CutError } | 
 /**  A video background whose files change until its conversion ends */
 { kind: "still_converting"; id: string } | 
 /**  A picture for an image background that can't be read */
-{ kind: "bad_image"; reason: string } | 
+{ kind: "bad_image"; file: string; problem: ImageProblem } | 
 /**  A file to import that isn't a `.deck` this build reads; the log says why */
 { kind: "not_a_package" } | 
 /**  A `.deck` to import that holds another type of package */
-{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | { kind: "not_a_background"; reason: string } | { kind: "not_a_layer"; reason: string } | 
-/**  A key effect setting out of range, such as its linger */
-{ kind: "invalid_effect"; reason: string } | { kind: "invalid_version"; reason: string } | 
+{ kind: "wrong_type"; id: string; wanted: PackageType } | 
+/**  How long a key effect goes on after the key is released */
+{ kind: "invalid_linger"; problem: LingerError } | { kind: "invalid_version"; problem: VersionError } | 
 /**  A preview time that isn't a number of seconds from 0 on */
-{ kind: "invalid_time"; reason: string } | 
+{ kind: "invalid_time" } | 
 /**  The type checker couldn't run, such as its native library missing */
 { kind: "checker_unavailable" } | 
 /**  A folder in the library that can't be opened as its package; `id` is the folder's name */
@@ -898,17 +975,30 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 /**  Files that changed since the editor opened them; saving over `revision` replaces them as they are now */
 { kind: "changed_on_disk"; revision: string } | 
 /**  A layer whose sub-layers can't be saved like that */
-{ kind: "invalid_layer"; reason: string } | 
+{ kind: "invalid_layer"; problem: LayerError } | 
 /**  A layer deleted since the editor opened it */
 { kind: "deleted_on_disk" } | 
 /**  A resource name, move or file the gallery can't use */
-{ kind: "invalid_resource"; reason: string } | 
+{ kind: "invalid_resource"; problem: ResourceError } | 
 /**  A secret's name or value that can't be kept */
-{ kind: "invalid_secret"; reason: string } | 
-/**  A package whose board couldn't be built for the keyboard, mostly from its own shaders */
-{ kind: "not_built"; reason: string } | 
+{ kind: "invalid_secret"; problem: SecretProblem } | 
+/**  A package whose board couldn't be built for the keyboard, mostly from its own shaders; the log says why */
+{ kind: "not_built"; id: string } | 
 /**  A file or folder that couldn't be read or written; the log says which. */
-{ kind: "io" };
+{ kind: "io" } | 
+/**  Something else that went wrong; the log says why */
+{ kind: "failed"; task: LibraryTask };
+
+/**  What couldn't be done. */
+export type LibraryTask = { type: "pack"; id: string } | { type: "build_packages" } | { type: "draw_keys"; id: string } | { type: "read_options" } | { type: "pick_file" } | { type: "delete"; id: string } | { type: "delete_secrets"; id: string } | { type: "show_in_explorer"; id: string } | { type: "save_picture" } | 
+/**  The app's own mistake, such as a panic */
+{ type: "internal" };
+
+/**  A linger that isn't 0 to `longest` seconds. */
+export type LingerError = {
+	linger: number | null,
+	longest: number | null,
+};
 
 export type LinkStatus = {
 	/**  The keyboard's address, such as `10.0.0.186:7878` */
@@ -935,7 +1025,6 @@ export type LspError =
 /**  A server's process ended; its session is gone. */
 export type LspExited = {
 	session: LspSession,
-	reason: string,
 };
 
 /**  One JSON-RPC message from a server. */
@@ -1032,14 +1121,16 @@ export type OptionView = {
 };
 
 export type OptionsPanel = { state: "ready"; items: PanelItem[] } | 
-/**  `config.luau` didn't run; the message says why, for showing as it is */
-{ state: "failed"; reason: string };
+/**  `config.luau` didn't run. Only its editor shows the error. */
+{ state: "failed"; error: ScriptError };
 
 /**  What's known now about a package that's just been tried, which is newer than its summary. */
 export type PackageTried = {
 	id: string,
 	older_api: OlderApi | null,
 };
+
+export type PackageType = "background" | "widget" | "effect" | "key_set" | "controller" | "layer";
 
 export type PanelItem = ({ item: "section"; path: string; label: string; items: PanelItem[] }) & { text?: never } | ({ item: "heading"; text: string }) & { items?: never; label?: never; path?: never } | {
 	item: "option",
@@ -1089,7 +1180,7 @@ export type PressAnswer = {
 /**  What the user did in the dialog. */
 export type Pressed = { pressed: "apply" } | 
 /**  Applying is done */
-{ pressed: "applied" } | { pressed: "apply_failed"; why: string } | 
+{ pressed: "applied" } | { pressed: "apply_failed"; why: ApplyFailure } | 
 /**  Not now, Escape or the X */
 { pressed: "close" } | { pressed: "show_in_overview" };
 
@@ -1164,6 +1255,19 @@ export type Renamed = {
 	list: ResourceList,
 };
 
+/**  Why the gallery can't do what was asked with a resource. */
+export type ResourceError = { type: "name"; name: string } | 
+/**  A typed name without a single character that a resource name can have */
+{ type: "empty_name"; name: string } | { type: "too_big_to_show"; file: string } | { type: "not_found"; file: string } | { type: "not_a_file"; file: string } | { type: "already_exists"; file: string } | { type: "into_itself"; folder: string } | 
+/**  A sprite has to go on ending in `.sprite.json` */
+{ type: "sprite_ending"; file: string } | 
+/**  What an undo asks for isn't kept any more */
+{ type: "nothing_to_restore" } | { type: "gif_too_big"; file: string; megabytes: number } | { type: "gif_unreadable"; file: string } | { type: "gif_without_frames"; file: string } | { type: "frame_size"; width: number; height: number; longest: number } | { type: "sprite"; file: string; problem: SpriteProblem } | 
+/**  A sprite's files that can't be read; the log says why */
+{ type: "sprite_unreadable"; file: string } | { type: "delay_count"; file: string; frames: number; delays: number } | { type: "no_delay" } | 
+/**  The file is part of a sprite already */
+{ type: "part_of_a_sprite"; file: string } | { type: "not_a_png"; file: string } | { type: "uneven_split"; file: string; width: number; height: number; across: number; down: number } | { type: "frame_count"; frames: number; cells: number };
+
 export type ResourceFile = {
 	half: Half,
 	/**  Its name in the half, like `icons/rain.svg` */
@@ -1185,8 +1289,17 @@ export type ResourceList = {
 	files: ResourceFile[],
 	folders: ResourceFolder[],
 	/**  What keeps a half's `script.resources` from being typed, such as two files with one key */
-	problems: string[],
+	problems: GalleryProblem[],
 };
+
+/**  What is wrong with a resource's name or place. */
+export type ResourceProblem = { type: "name"; name: string } | 
+/**  `assets/` has something besides its `keyboard` and `host` folders */
+{ type: "not_in_a_half"; name: string } | 
+/**  Two paths have the same key in `script.resources` */
+{ type: "same_key"; first: string; second: string; key: string } | 
+/**  The package doesn't have the resource a script names */
+{ type: "missing"; name: string };
 
 /**
  *  Where a canvas background is drawn: on the keyboard, or on the host, which streams its pictures to
@@ -1217,6 +1330,13 @@ export type ScriptError = {
 	/**  It doesn't parse; the language server already marks these in the editor */
 	syntax: boolean,
 };
+
+/**  Why a secret can't be kept. It never has the secret's value. */
+export type SecretProblem = { type: "empty" } | { type: "too_long"; bytes: number; longest: number } | 
+/**  The option's path has characters that a secret's name can't have */
+{ type: "name"; option: string } | 
+/**  The system's store didn't take it; the log says why */
+{ type: "not_saved"; option: string };
 
 /**  A secret, such as an API token. Its value never leaves the secret store, so only whether it's set shows. */
 export type SecretView = {
@@ -1274,6 +1394,9 @@ export type ShowState = "shown" |
 /**  The stream isn't there now, such as an unplugged monitor; the theme keeps it for when it is */
 "unavailable";
 
+/**  Why a widget can't have the size that was entered, in pixels. */
+export type SizeProblem = { type: "no_area"; size: Dims } | { type: "bigger_than_panel"; size: Dims; panel: Dims } | { type: "outside_min_and_max"; size: Dims; min: Dims; max: Dims };
+
 /**  How a widget may be sized when placed. */
 export type Sizing = { kind: "fixed"; size: Dims } | { kind: "range"; size: Dims; min: Dims; max: Dims } | 
 /**  Any size on the panel; stored as the smallest widget up to the whole panel */
@@ -1298,12 +1421,25 @@ export type SpritePart = {
 	rows: number,
 };
 
+/**  What is wrong with a sprite's `.sprite.json` or parts. Parts and frames count from 1. */
+export type SpriteProblem = 
+/**  The `.sprite.json` has a field that is missing or of the wrong type, in serde's words */
+{ type: "malformed"; message: string } | { type: "not_a_sheet"; name: string } | { type: "cell_size"; w: number; h: number } | { type: "no_cells" } | 
+/**  Only the sprites that Glassdeck writes for the keyboard have a slot */
+{ type: "has_slots" } | { type: "slot_too_small" } | 
+/**  `frame` is left out for the delay of every frame */
+{ type: "no_delay"; frame: number | null } | { type: "not_a_frame"; frame: string } | { type: "delay_past_the_end"; frame: number; frames: number } | { type: "no_parts"; first: string } | 
+/**  The parts before `part` are there, but not the one just before it */
+{ type: "part_missing"; missing: string } | { type: "part_without_sheet"; sheet: string } | { type: "part_is_no_png"; part: string } | { type: "part_size"; part: number; width: number; height: number; w: number; h: number } | { type: "too_few_cells"; room: number; cells: number } | 
+/**  Only the last part can have empty cells */
+{ type: "empty_part"; frames: number } | { type: "too_many_frames" };
+
 /**  What a `.sprite.json` and its parts say, or why they can't be read. */
 export type SpriteView = { state: "ready"; cell_w: number; cell_h: number; parts: SpritePart[]; 
 /**  Every frame's delay, in ms */
 delays: number[]; 
 /**  The delay most frames have, which the timing dialog edits as one */
-delay: number } | { state: "broken"; reason: string };
+delay: number } | { state: "broken"; problem: BrokenSprite };
 
 /**  One layer in one stack. */
 export type StackEntry = {
@@ -1316,7 +1452,7 @@ export type StackEntry = {
 /**  How far the user is with it. */
 export type Stage = 
 /**  `changed`: the library changed since the AI asked, so the change isn't the one that was shown first. */
-{ state: "asking"; changed: boolean } | { state: "applying" } | { state: "failed"; why: string };
+{ state: "asking"; changed: boolean } | { state: "applying" } | { state: "failed"; why: ApplyFailure };
 
 export type Status = {
 	/**  The running glassdeckd's */
@@ -1338,9 +1474,13 @@ export type Still = {
 };
 
 /**  Why a still couldn't be drawn. */
-export type StillError = { kind: "library"; error: LibraryError } | { kind: "failed"; error: ScriptError };
+export type StillError = { kind: "library"; error: LibraryError } | 
+/**  The log says why */
+{ kind: "failed" };
 
-export type StillUpdate = { state: "ready"; id: string; still: Still } | { state: "failed"; id: string; reason: string };
+export type StillUpdate = { state: "ready"; id: string; still: Still } | 
+/**  The log says why */
+{ state: "failed"; id: string };
 
 /**  A key layer that's off until it's changed and applied, or taken off the keyboard. */
 export type StoppedLayer = {
@@ -1390,6 +1530,15 @@ export type SubLayerKeys =
 { type: "fixed"; slots: { [key in string]: Placed } } | 
 /**  The layer's script fills it */
 { type: "dynamic" };
+
+export type SubLayerNameProblem = 
+/**  It has to be a to z, 0 to 9 and _, and not start with a digit */
+"characters" | "luau_word";
+
+export type TakenKey = {
+	key: string,
+	why: WhyTaken,
+};
 
 /**  What the app has to finish before it quits. */
 export type Task = "keyboard_update" | "backup" | "video_conversion" | "apply";
@@ -1463,9 +1612,9 @@ export type TravelRead =
 
 /**  Why a library folder can't be opened as its package. */
 export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable" | 
-/**  A layer that says something Glassdeck can't use; `reason` says what to write */
+/**  A layer that says something Glassdeck can't use */
 { layer_mistake: {
-	reason: string,
+	problem: LayerError,
 } };
 
 /**  A library folder that can't be read. The rest still list. */
@@ -1491,6 +1640,11 @@ export type UpdateProgress = { state: "stage"; stage: UpdateStage } |
 export type UpdateStage = "checking" | "uploading" | "starting" | "staying_up";
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
+
+/**  Text that isn't three numbers with dots between them. */
+export type VersionError = {
+	version: string,
+};
 
 /**  A video background as its page shows it. */
 export type VideoBackground = {
@@ -1542,6 +1696,10 @@ export type Watching = {
 	answer: string,
 };
 
+export type WhyTaken = 
+/**  The keyboard has no such key, so a script can only send it */
+"only_sent" | "switches_layers";
+
 /**  What checking a widget found, each problem as "name:line:column: message", and how many scripts it checked. */
 export type WidgetCheck = {
 	problems: string[],
@@ -1549,8 +1707,10 @@ export type WidgetCheck = {
 };
 
 export type WidgetLayerChange = { state: "tile"; index: number; width: number; height: number; png: string } | 
-/**  The widget isn't running: it isn't in the library, or it stopped on an error */
-{ state: "stopped"; index: number; reason: string };
+/**  It isn't in the library */
+{ state: "missing"; index: number } | 
+/**  It stopped on an error, which the log has */
+{ state: "stopped"; index: number };
 
 /**  Something the widget layer did, in the run (the `preview_widget_layer` call) it belongs to. */
 export type WidgetLayerUpdate = {

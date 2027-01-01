@@ -30,13 +30,13 @@ pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
     if ScriptFile::ALL.iter().any(|script| folder.join(script.name()).is_file()) {
         glassdeck_slang::pack::check_package_scripts(&checker()?, folder)?;
     }
-    pack_folder(folder, out)
+    Ok(pack_folder(folder, out)?)
 }
 
 pub fn build(deck: &Deck, out: &Path) -> Result<Board> {
     let native = native_libraries()?;
     let pictures = AstcPictures::load(&native).with_context(|| native_missing(&native))?;
-    build_board(deck, out, compilers, &pictures, glassdeck_proto::RunsOn::Keyboard)
+    Ok(build_board(deck, out, compilers, &pictures, glassdeck_proto::RunsOn::Keyboard)?)
 }
 
 /// `glassdeck board`: for what's built into programs and for tests, as nothing imports a board.

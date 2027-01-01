@@ -777,7 +777,7 @@ mod tests {
         running.run_each(later, |side| side.run_timers(later));
         let lines = logged(&running);
         assert_eq!(lines[0], ("widget.local.user.prints".into(), Some(Host), ScriptOutput::Print, "ready\t3".into()));
-        let errors = [("widget.local.user.broken", "host.luau\"]:1: never started"), ("widget.local.user.prints", "host.luau\"]:2: gone")];
+        let errors = [("widget.local.user.broken", "host.luau:1: never started"), ("widget.local.user.prints", "host.luau:2: gone")];
         for ((from, script, kind, text), (package, error)) in lines[1..].iter().zip(errors) {
             assert_eq!((from.as_str(), *script, *kind), (package, Some(Host), ScriptOutput::Error));
             assert!(text.contains(error), "{text}");

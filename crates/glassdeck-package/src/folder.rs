@@ -5,62 +5,70 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::error::{Doing, Io, Located, PackageProblem, Result};
 use crate::entry::{EntryKind, EntryName};
-use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree};
-use crate::sprite::{SpriteFile, SpriteSheet, SpriteSheetName, png_size};
+use crate::resource::{Resource, ResourceKind, ResourceName, ResourceProblem, ResourceTree};
+use crate::sprite::{SpriteFile, SpriteProblem, SpriteSheet, SpriteSheetName, png_size};
 use crate::{
     ASSETS_FOLDER, ApiVersion, Deck, DeckFormat, EntryReader, Format, MANIFEST, Manifest, PackageId, PackageType, PackageWriter, SourceCanvas, Version, format,
 };
 use crate::manifest::read_details;
+use crate::manifest_fields::{ManifestError, ManifestProblem};
 
 /// The `manifest.json` of a source folder and its `.deck`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct DeckManifest {
     /// The API it's made for, which it needs if it has a script or shader. It's checked when it's
     /// packed or opened, so a folder for another version can still be edited
-    #[serde(default)]
     pub api: Option<ApiVersion>,
     pub id: PackageId,
     pub title: String,
     pub version: Version,
-    #[serde(default)]
     pub author: Option<String>,
-    #[serde(default)]
     pub description: Option<String>,
     /// Its name, such as `MIT`. `LICENSE` can have the full text
-    #[serde(default)]
     pub license: Option<String>,
-    #[serde(rename = "type")]
     pub kind: PackageType,
     /// A folder doesn't need these until it's packed, as they aren't known while a video converts
-    #[serde(default)]
     pub details: Option<Value>,
     /// Seconds into a canvas or video at which the app draws its still; 0 when left out
-    #[serde(default)]
     pub preview_at: Option<f32>,
+    /// The line `details` is on, for what is wrong in it
+    details_line: Option<u32>,
 }
 
 impl DeckManifest {
     pub fn parse(text: &[u8]) -> Result<Self> {
-        Ok(serde_json::from_value(format::parse_manifest::<DeckFormat>(text)?)?)
+        let fields = format::parse_manifest::<DeckFormat>(text)?;
+        Ok(Self {
+            api: fields.api()?,
+            id: fields.id()?,
+            title: fields.required("title")?,
+            version: fields.version()?,
+            author: fields.optional("author")?,
+            description: fields.optional("description")?,
+            license: fields.optional("license")?,
+            kind: fields.package_type()?,
+            details: fields.optional("details")?,
+            preview_at: fields.optional("preview_at")?,
+            details_line: fields.line("details"),
+        })
     }
 
     /// The folder's `manifest.json`, and its text.
     pub fn read(folder: &Path) -> Result<(Self, Vec<u8>)> {
         let path = folder.join(MANIFEST);
-        let text = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let source = Self::parse(&text).with_context(|| format!("parsing {}", path.display()))?;
+        let text = fs::read(&path).doing(Doing::Read).at(&path)?;
+        let source = Self::parse(&text).at(&path)?;
         Ok((source, text))
     }
 
     /// What it says with its details checked, as a `.deck` needs.
     pub fn manifest(&self) -> Result<Manifest<SourceCanvas>> {
-        let details = self.details.as_ref().context("it has no details")?;
-        let kind = read_details::<DeckFormat>(self.kind, details)?;
+        let details = self.details.as_ref().ok_or_else(|| ManifestError::in_field("details", ManifestProblem::Missing))?;
+        let kind = read_details::<DeckFormat>(self.kind, details, self.details_line)?;
         Ok(Manifest { id: self.id.clone(), title: self.title.clone(), version: self.version.clone(), kind })
     }
 }
@@ -90,7 +98,7 @@ pub fn read_script(folder: &Path, name: &str) -> Result<Option<String>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let source = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let source = fs::read_to_string(&path).doing(Doing::Read).at(&path)?;
     Ok((!is_blank_script(&source)).then_some(source))
 }
 
@@ -120,7 +128,7 @@ pub fn is_blank_script(source: &str) -> bool {
 /// Canvases need `glassdeck_slang::pack` instead, which checks their shader and scripts first.
 pub fn pack_folder(folder: &Path, out: &Path) -> Result<Deck> {
     let (source, text) = DeckManifest::read(folder)?;
-    let manifest = source.manifest().with_context(|| format!("parsing {}", folder.join(MANIFEST).display()))?;
+    let manifest = source.manifest().at(&folder.join(MANIFEST))?;
     if matches!(source.kind, PackageType::Widget | PackageType::Effect | PackageType::Layer) {
         check_resources(folder)?;
     }
@@ -152,10 +160,10 @@ fn package_files(folder: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
     let mut pending = vec![(String::new(), folder.to_path_buf())];
     while let Some((prefix, dir)) = pending.pop() {
-        for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
-            let entry = entry?;
+        for entry in fs::read_dir(&dir).doing(Doing::Read).at(&dir)? {
+            let entry = entry.doing(Doing::Read).at(&dir)?;
             let Some(name) = entry.file_name().to_str().map(|name| format!("{prefix}{name}")) else { continue };
-            let file_type = entry.file_type()?;
+            let file_type = entry.file_type().doing(Doing::Read).at(&entry.path())?;
             if file_type.is_dir() && (!prefix.is_empty() || name == ASSETS_FOLDER) {
                 pending.push((format!("{name}/"), entry.path()));
             } else if file_type.is_file() {
@@ -171,25 +179,29 @@ fn check_resources(folder: &Path) -> Result<()> {
     let resources = resource_files(&folder.join(ASSETS_FOLDER))?;
     for kind in ResourceKind::ALL {
         ResourceTree::of(resources.iter().filter(|(r, _)| r.kind == kind).map(|(r, _)| &r.name))
-            .with_context(|| format!("{ASSETS_FOLDER}/{}", kind.folder()))?;
+            .in_entry(format_args!("{ASSETS_FOLDER}/{}", kind.folder()))?;
     }
     check_sprites(&resources)
 }
 
+fn part_size(part: &Resource, bytes: &[u8]) -> Result<(u32, u32), SpriteProblem> {
+    png_size(bytes).ok_or_else(|| SpriteProblem::PartIsNoPng { part: part.to_string() })
+}
+
 /// A sprite's frames, size and length, as its type's comment shows them: "18 frames of 64 x 64, 0.72 s".
 pub fn sprite_note(folder: &Path, sprite: &Resource) -> Result<String> {
-    let read = |resource: &Resource| fs::read(folder.join(resource.entry())).with_context(|| format!("reading {resource}"));
-    let sheet = SpriteSheet::parse(&read(sprite)?)?;
+    let read = |resource: &Resource| fs::read(folder.join(resource.entry())).doing(Doing::Read).at(&folder.join(resource.entry()));
+    let sheet = SpriteSheet::parse(&read(sprite)?).in_entry(sprite)?;
     let sizes = SpriteSheetName::of(sprite.name.clone())?
         .parts(|part| {
             let part = Resource { kind: sprite.kind, name: part };
             if !folder.join(part.entry()).is_file() {
                 return Ok(None);
             }
-            png_size(&read(&part)?).with_context(|| format!("{part} isn't a PNG")).map(Some)
+            part_size(&part, &read(&part)?).in_entry(sprite).map(Some)
         })
         .collect::<Result<Vec<_>>>()?;
-    let layout = sheet.layout(&sizes)?;
+    let layout = sheet.layout(&sizes).in_entry(sprite)?;
     let (w, h) = layout.cell;
     let seconds = format!("{:.3}", layout.duration_ms() as f64 / 1000.0);
     let seconds = seconds.trim_end_matches('0').trim_end_matches('.');
@@ -202,26 +214,35 @@ fn check_sprites(resources: &[(Resource, PathBuf)]) -> Result<()> {
     for (resource, path) in resources {
         match SpriteFile::of(resource.name.as_str()) {
             Some(SpriteFile::Sheet { .. }) => {
-                let sheet = SpriteSheet::parse(&fs::read(path).with_context(|| format!("reading {}", path.display()))?).with_context(|| resource.to_string())?;
-                ensure!(sheet.slot.is_none(), "{resource}: slot is only in a board's sprites");
+                let sheet = SpriteSheet::parse(&fs::read(path).doing(Doing::Read).at(path)?).in_entry(resource)?;
+                if sheet.slot.is_some() {
+                    return Err(SpriteProblem::HasSlots).in_entry(resource);
+                }
                 let sheet_name = SpriteSheetName::of(resource.name.clone())?;
                 let sizes = sheet_name
                     .parts(|part| {
                         let part = Resource { kind: resource.kind, name: part };
                         let Some((_, part_path)) = resources.iter().find(|(r, _)| *r == part) else { return Ok(None) };
-                        let bytes = fs::read(part_path).with_context(|| format!("reading {}", part_path.display()))?;
-                        png_size(&bytes).with_context(|| format!("{part} isn't a PNG")).map(Some)
+                        let bytes = fs::read(part_path).doing(Doing::Read).at(part_path)?;
+                        part_size(&part, &bytes).in_entry(resource).map(Some)
                     })
                     .collect::<Result<Vec<_>>>()?;
-                ensure!(!sizes.is_empty(), "{resource} has no parts: its first is {}", Resource { kind: resource.kind, name: sheet_name.part(1) });
-                sheet.layout(&sizes).with_context(|| resource.to_string())?;
+                if sizes.is_empty() {
+                    let first = Resource { kind: resource.kind, name: sheet_name.part(1) };
+                    return Err(SpriteProblem::NoParts { first: first.to_string() }).in_entry(resource);
+                }
+                sheet.layout(&sizes).in_entry(resource)?;
             }
             Some(SpriteFile::Part { stem, number }) => {
                 let sheet_name = SpriteSheetName::of(ResourceName::parse(&format!("{stem}.sprite.json"))?)?;
                 let sheet = Resource { kind: resource.kind, name: sheet_name.name().clone() };
-                ensure!(has(&sheet), "{resource} is a sprite's part, but there's no {sheet}");
+                if !has(&sheet) {
+                    return Err(SpriteProblem::PartWithoutSheet { sheet: sheet.to_string() }).in_entry(resource);
+                }
                 let before = Resource { kind: resource.kind, name: sheet_name.part(number.max(2) - 1) };
-                ensure!(number == 1 || has(&before), "{resource} has no {before} before it");
+                if number != 1 && !has(&before) {
+                    return Err(SpriteProblem::PartMissing { missing: before.to_string() }).in_entry(sheet);
+                }
             }
             None => {}
         }
@@ -237,15 +258,15 @@ impl Deck {
         for name in &names {
             check_file_path(name)?;
         }
-        fs::create_dir(folder).with_context(|| format!("creating {}", folder.display()))?;
+        fs::create_dir(folder).doing(Doing::Create).at(folder)?;
         for name in names {
             let path = folder.join(name);
             let parent = path.parent().expect("it's in the folder");
-            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+            fs::create_dir_all(parent).doing(Doing::Create).at(parent)?;
             // Two names can be the same file on Windows, such as a.js and A.js.
-            let mut file = fs::File::create_new(&path).with_context(|| format!("creating {}", path.display()))?;
+            let mut file = fs::File::create_new(&path).doing(Doing::Create).at(&path)?;
             let entry = self.entry(name).expect("it's listed");
-            io::copy(&mut EntryReader::new(self, entry), &mut file).with_context(|| format!("unpacking {name}"))?;
+            io::copy(&mut EntryReader::new(self, entry), &mut file).doing(Doing::Write).at(&path)?;
         }
         Ok(())
     }
@@ -260,7 +281,9 @@ fn check_file_path(name: &str) -> Result<()> {
         let numbered = ["COM", "LPT"].iter().any(|port| stem.strip_prefix(port).is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n)));
         let device = numbered || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str());
         let special = part.chars().any(|c| c.is_control() || r#"<>:"|?*"#.contains(c)) || part.ends_with(['.', ' ']);
-        ensure!(!device && !special, "{name:?} isn't a file name Windows can use");
+        if device || special {
+            return Err(PackageProblem::WindowsName).in_entry(name);
+        }
     }
     Ok(())
 }
@@ -276,11 +299,11 @@ fn resource_files(assets: &Path) -> Result<Vec<(Resource, PathBuf)>> {
     if !assets.is_dir() {
         return Ok(found);
     }
-    for entry in fs::read_dir(assets).with_context(|| format!("reading {}", assets.display()))? {
-        let entry = entry?;
+    for entry in fs::read_dir(assets).doing(Doing::Read).at(assets)? {
+        let entry = entry.doing(Doing::Read).at(assets)?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let kind = ResourceKind::ALL.into_iter().find(|k| k.folder() == name && entry.path().is_dir());
-        let kind = kind.with_context(|| format!("{ASSETS_FOLDER}/{name}: {ASSETS_FOLDER}/ holds only the keyboard/ and host/ folders"))?;
+        let kind = kind.ok_or(ResourceProblem::NotInAHalf { name })?;
         collect_files(&entry.path(), "", kind, &mut found)?;
     }
     found.sort_by_key(|(resource, _)| resource.entry());
@@ -288,13 +311,13 @@ fn resource_files(assets: &Path) -> Result<Vec<(Resource, PathBuf)>> {
 }
 
 fn collect_files(folder: &Path, prefix: &str, kind: ResourceKind, found: &mut Vec<(Resource, PathBuf)>) -> Result<()> {
-    for entry in fs::read_dir(folder).with_context(|| format!("reading {}", folder.display()))? {
-        let entry = entry?;
+    for entry in fs::read_dir(folder).doing(Doing::Read).at(folder)? {
+        let entry = entry.doing(Doing::Read).at(folder)?;
         let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
-        if entry.file_type()?.is_dir() {
+        if entry.file_type().doing(Doing::Read).at(&entry.path())?.is_dir() {
             collect_files(&entry.path(), &format!("{name}/"), kind, found)?;
         } else {
-            let name = ResourceName::parse(&name).with_context(|| format!("{}{name}", kind.entry_prefix()))?;
+            let name = ResourceName::parse(&name).in_entry(format_args!("{}{name}", kind.entry_prefix()))?;
             found.push((Resource { kind, name }, entry.path()));
         }
     }
@@ -372,10 +395,10 @@ mod tests {
             let folder = clock_folder(&scratch, script, files);
             format!("{:#}", pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).err().expect("refused"))
         };
-        assert!(refused("widget-flat-asset", "return {}", &[("face.svg", "<svg/>")]).contains("holds only the keyboard/ and host/"));
-        assert!(refused("widget-bad-name", "return {}", &[("keyboard/Face.svg", "<svg/>")]).contains("isn't a resource name"));
+        assert!(refused("widget-flat-asset", "return {}", &[("face.svg", "<svg/>")]).contains("is in the wrong folder"));
+        assert!(refused("widget-bad-name", "return {}", &[("keyboard/Face.svg", "<svg/>")]).contains("can't name a resource"));
         let clash = refused("widget-clash", "return {}", &[("keyboard/rain.svg", "<svg/>"), ("keyboard/rain.png", "png")]);
-        assert!(clash.contains("rename one"), "{clash}");
+        assert!(clash.contains("Rename one"), "{clash}");
     }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
@@ -400,10 +423,10 @@ mod tests {
         let cells = r#"{ "cell": { "w": 8, "h": 8 }, "cells": 3 }"#;
         assert_eq!(packed("sprite-ok", Some(cells), &[("run.sprite.1.png", (16, 8)), ("run.sprite.2.png", (8, 8))]), Ok(()));
         for (name, json, parts, says) in [
-            ("sprite-no-parts", Some(cells), &[][..], "has no parts"),
-            ("sprite-gap", Some(cells), &[("run.sprite.1.png", (16, 8)), ("run.sprite.3.png", (8, 8))], "before it"),
+            ("sprite-no-parts", Some(cells), &[][..], "the sprite has no pictures"),
+            ("sprite-gap", Some(cells), &[("run.sprite.1.png", (16, 8)), ("run.sprite.3.png", (8, 8))], "is missing assets/keyboard/run.sprite.2.png"),
             ("sprite-uneven", Some(cells), &[("run.sprite.1.png", (12, 8))], "whole number"),
-            ("sprite-orphan", None, &[("run.sprite.1.png", (8, 8))], "no assets/keyboard/run.sprite.json"),
+            ("sprite-orphan", None, &[("run.sprite.1.png", (8, 8))], "but assets/keyboard/run.sprite.json is missing"),
         ] {
             let error = packed(name, json, parts).unwrap_err();
             assert!(error.contains(says), "{name}: {error}");
@@ -512,15 +535,15 @@ mod tests {
             let source = DeckManifest::parse(CLOCK.replacen(from, to, 1).as_bytes()).and_then(|source| source.manifest());
             format!("{:#}", source.unwrap_err())
         };
-        assert!(error(r#""format": 1"#, r#""format": 4"#).contains("manifest format 4 is from another version of Glassdeck"));
-        assert!(error(r#""format": 1"#, r#""format": 0"#).contains("manifest format 0 is too old"));
-        assert!(error(r#""format": 1"#, r#""format": "deck 5""#).contains("a format number is missing from the manifest"));
+        assert!(error(r#""format": 1"#, r#""format": 4"#).contains("\"format\" is 4, and this Glassdeck reads 1"));
+        assert!(error(r#""format": 1"#, r#""format": 0"#).contains("\"format\" is 0, which is too old"));
+        assert!(error(r#""format": 1"#, r#""format": "deck 5""#).contains("\"format\" must be a number"));
         assert!(error(r#""format": 1"#, r#""deck": "a44f8ba5ba5d7a5d", "format": 1"#).contains("this is a .board, not a .deck"));
         assert!(error(r#""api": "0.3.0""#, r#""api": 1"#).contains("invalid type"));
-        assert!(error(r#""api": "0.3.0""#, r#""api": "1.0""#).contains(&format!("isn't major.minor.patch, like {}", crate::API)));
-        assert!(error(r#""details": { "format": 1,"#, r#""details": {"#).contains("a format number is missing from the details"));
-        assert!(error(r#""size": { "w": 240"#, r#""size": { "w": 1240"#).contains("outside min and max"));
-        assert!(error(r#""type": "widget""#, r#""type": "background""#).contains("a background's content is"));
+        assert!(error(r#""api": "0.3.0""#, r#""api": "1.0""#).contains("\"api\" is wrong: \"1.0\" isn't a version"));
+        assert!(error(r#""details": { "format": 1,"#, r#""details": {"#).contains("\"details.format\" must be a number"));
+        assert!(error(r#""size": { "w": 240"#, r#""size": { "w": 1240"#).contains("must be between min and max"));
+        assert!(error(r#""type": "widget""#, r#""type": "background""#).contains("must be canvas, video or image"));
     }
 
     #[test]
@@ -541,7 +564,7 @@ mod tests {
 
         write(&folder, &[(MANIFEST, &manifest("11"))]);
         let error = format!("{:#}", pack_folder(&folder, &scratch.0.join("long.deck")).err().expect("refused"));
-        assert!(error.contains("linger is seconds from 0 to 10"), "{error}");
+        assert!(error.contains("\"details.linger\" is 11 seconds, but it must be 0 to 10"), "{error}");
 
         let plain = format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.plain", "title": "Plain", "version": "1.0.0", "type": "effect", "details": {{ "format": 1 }} }}"#);
         let details = *DeckManifest::parse(plain.as_bytes()).unwrap().manifest().unwrap().effect().unwrap();
@@ -572,11 +595,11 @@ mod tests {
             film.write_board(&scratch.0.join("film.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).expect("nor does its board");
         }
         let error = pack("film-host", &of("", VIDEO), &[("video.mp4", "video"), ("host.luau", "return 1")]).err().unwrap();
-        assert!(error.contains("a.b.c can't be used here") && error.contains(&format!(r#""api": "{}""#, crate::API)), "{error}");
+        assert!(error.contains("\"api\" is missing") && error.contains(&format!(r#""api": "{}""#, crate::API)), "{error}");
         for (name, files) in [("shader", &[(CANVAS_SOURCE, "slang")][..]), ("scripted", &[(CANVAS_SOURCE, "slang"), ("keyboard.luau", "return 1")])] {
-            assert!(pack(name, &of("", canvas), files).err().unwrap().contains("needs the API version"));
+            assert!(pack(name, &of("", canvas), files).err().unwrap().contains("needs the API version it was written for"));
             let error = pack(name, &of(future, canvas), files).err().unwrap();
-            assert!(error.contains(&format!("it needs a newer Glassdeck, with API 99.0.0 (this one has {})", crate::API)), "{error}");
+            assert!(error.contains(&format!("the package needs API 99.0.0, and this Glassdeck has {}", crate::API)), "{error}");
         }
 
         // A folder for a newer version can still be read, so it can be fixed.
@@ -605,7 +628,7 @@ mod tests {
         fs::write(scratch.0.join("video.mp4"), "video").unwrap();
         assert_eq!(DeckManifest::read(&scratch.0).unwrap().0.id, id);
         let error = format!("{:#}", pack_folder(&scratch.0, &scratch.0.join("film.deck")).err().unwrap());
-        assert!(error.contains("no details"), "{error}");
+        assert!(error.contains("\"details\" is missing"), "{error}");
     }
 
     #[test]

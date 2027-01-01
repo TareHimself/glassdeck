@@ -5,12 +5,21 @@ use glassdeck_luau::options::{Item, Kind, KeySetScript, ActionValues, OptionsScr
 use serde::Serialize;
 use specta::Type;
 
+use crate::logged::logged;
+use crate::script_errors::ScriptError;
+
 #[derive(Clone, Debug, Serialize, Type)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum OptionsPanel {
     Ready { items: Vec<PanelItem> },
-    /// `config.luau` didn't run; the message says why, for showing as it is
-    Failed { reason: String },
+    /// `config.luau` didn't run. Only its editor shows the error.
+    Failed { error: ScriptError },
+}
+
+impl OptionsPanel {
+    pub fn failed(error: &anyhow::Error) -> Self {
+        logged("reading a package's options", error, Self::Failed { error: ScriptError::of(error) })
+    }
 }
 
 fn kind_of(kind: &Kind) -> OptionKind {
@@ -65,7 +74,7 @@ fn panel(source: &str, chosen: &serde_json::Map<String, serde_json::Value>, set:
 pub fn options_panel(source: &str, chosen: &serde_json::Map<String, serde_json::Value>, set: &IsSet) -> OptionsPanel {
     match panel(source, chosen, set) {
         Ok(items) => OptionsPanel::Ready { items },
-        Err(e) => OptionsPanel::Failed { reason: format!("{e:#}") },
+        Err(e) => OptionsPanel::failed(&e),
     }
 }
 
@@ -82,8 +91,8 @@ type Chosen = serde_json::Map<String, serde_json::Value>;
 /// From the set's `config.luau`, its options with `set_chosen` and, for `key`, that key's with `key_chosen`.
 pub fn key_set_options(source: &str, set_chosen: &Chosen, key: Option<&str>, key_chosen: &Chosen) -> KeySetOptions {
     let failed = |e: anyhow::Error| {
-        let reason = format!("{e:#}");
-        KeySetOptions { set: OptionsPanel::Failed { reason: reason.clone() }, key: OptionsPanel::Failed { reason } }
+        let panel = OptionsPanel::failed(&e);
+        KeySetOptions { set: panel.clone(), key: panel }
     };
     let no_secrets: &IsSet = &|_| Ok(false);
     let shown = || -> anyhow::Result<KeySetOptions> {
@@ -139,7 +148,7 @@ mod tests {
         let [PanelItem::Secret(token), PanelItem::Secret(spare)] = items.as_slice() else { panic!("two secrets: {items:?}") };
         assert_eq!((token.label.as_str(), token.set, spare.label.as_str(), spare.set), ("API token", true, "Spare", false));
         let unreadable = options_panel(source, &serde_json::Map::new(), &|_| anyhow::bail!("Credential Manager is locked"));
-        let OptionsPanel::Failed { reason } = unreadable else { panic!("a store it can't read fails the panel: {unreadable:?}") };
-        assert!(reason.contains("Credential Manager is locked"), "{reason}");
+        let OptionsPanel::Failed { error } = unreadable else { panic!("a store it can't read fails the panel: {unreadable:?}") };
+        assert!(error.message.contains("Credential Manager is locked"), "{error:?}");
     }
 }

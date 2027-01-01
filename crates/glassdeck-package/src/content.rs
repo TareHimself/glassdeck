@@ -6,9 +6,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+use crate::error::{Doing, Io, Located, PackageProblem, Result};
 use crate::entry::{EntryKind, EntryName};
 use crate::folder::{deck_files, is_blank_script};
 use crate::{Deck, DeckFormat, DeckManifest, EntryReader, Fnv, MANIFEST, format};
@@ -19,12 +19,12 @@ const NOT_CONTENT: [&str; 2] = ["$schema", "preview_at"];
 /// The content hash of a source folder, as its `.deck` would have.
 pub fn content_hash(folder: &Path) -> Result<String> {
     let (source, text) = DeckManifest::read(folder)?;
-    let manifest = source.manifest().with_context(|| format!("parsing {}", folder.join(MANIFEST).display()))?;
+    let manifest = source.manifest().at(&folder.join(MANIFEST))?;
     let mut hash = ContentHash::new(&text)?;
     for (name, path) in deck_files(folder, &manifest)? {
-        let mut file = File::open(&path).with_context(|| format!("opening {}", path.display()))?;
-        let len = file.metadata().with_context(|| format!("reading {}", path.display()))?.len();
-        hash.add(&name, len, &mut file).with_context(|| format!("reading {}", path.display()))?;
+        let mut file = File::open(&path).doing(Doing::Open).at(&path)?;
+        let len = file.metadata().doing(Doing::Read).at(&path)?.len();
+        hash.add(&name, len, &mut file).at(&path)?;
     }
     Ok(hash.finish())
 }
@@ -40,7 +40,7 @@ impl Deck {
                 continue;
             }
             let entry = self.entries[name];
-            hash.add(name.as_str(), entry.len, &mut EntryReader::new(self, entry)).with_context(|| format!("reading {name} in {}", self.id()))?;
+            hash.add(name.as_str(), entry.len, &mut EntryReader::new(self, entry)).in_entry(name)?;
         }
         Ok(hash.finish())
     }
@@ -64,11 +64,9 @@ struct ContentHash(Fnv);
 
 impl ContentHash {
     fn new(manifest: &[u8]) -> Result<Self> {
-        let mut manifest = format::parse_manifest::<DeckFormat>(manifest)?;
-        if let Value::Object(fields) = &mut manifest {
-            fields.retain(|name, _| !NOT_CONTENT.contains(&name.as_str()));
-        }
-        let sorted = sorted_json(&manifest);
+        let mut fields = format::parse_manifest::<DeckFormat>(manifest)?.into_values();
+        fields.retain(|name, _| !NOT_CONTENT.contains(&name.as_str()));
+        let sorted = sorted_json(&Value::Object(fields));
         let mut hash = Self(Fnv::new());
         hash.add(MANIFEST, sorted.len() as u64, &mut sorted.as_bytes())?;
         Ok(hash)
@@ -78,9 +76,8 @@ impl ContentHash {
         self.0.add(&(name.len() as u64).to_le_bytes());
         self.0.add(name.as_bytes());
         self.0.add(&len.to_le_bytes());
-        let read = self.0.add_all(|buf| data.read(buf))?;
-        ensure!(read == len, "it changed while it was being read");
-        Ok(())
+        let read = self.0.add_all(|buf| data.read(buf)).doing(Doing::Read)?;
+        if read == len { Ok(()) } else { Err(PackageProblem::ChangedWhileReading.into()) }
     }
 
     fn finish(self) -> String {

@@ -1,6 +1,7 @@
 //! What each of a package's scripts is typed by. The checks and the app's language servers share it.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -12,7 +13,7 @@ use glassdeck_luau_check::LuauFile;
 use glassdeck_luau_check::definitions::{self, Made, ScriptApi, TypeSource};
 use glassdeck_messages::{Half, Problem};
 use glassdeck_key_layers::details::{SubLayer, SubLayerKeys};
-use glassdeck_package::{DeckManifest, EFFECT_SOURCE, Kind, PackageType, ResourceKind, ResourceTree, ScriptFile, SpriteFile, folder_resources, resource_definitions, sprite_note};
+use glassdeck_package::{DeckManifest, EFFECT_SOURCE, Kind, PackageError, PackageProblem, PackageType, ResourceKind, ResourceProblem as NameMistake, ResourceTree, ScriptFile, SpriteFile, SpriteProblem, folder_resources, resource_definitions, sprite_note};
 
 use crate::pack::ScriptSources;
 
@@ -201,7 +202,7 @@ impl ScriptTypes {
     }
 
     /// What kept its `script.resources` from being typed in full.
-    pub fn resource_problems(&self) -> &[String] {
+    pub fn resource_problems(&self) -> &[ResourceProblem] {
         &self.resources.problems
     }
 
@@ -236,8 +237,51 @@ impl ScriptTypes {
     }
 }
 
+/// A file or folder under `assets/` that keeps a half's `script.resources` from being typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceProblem {
+    /// From the package's folder, such as `assets/keyboard/sparkle.sprite.json`
+    pub file: String,
+    pub mistake: ResourceMistake,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceMistake {
+    /// A name or folder that can't be used
+    Name(NameMistake),
+    Sprite(SpriteProblem),
+    /// A file or folder that couldn't be read, in the system's words
+    Unreadable(String),
+}
+
+impl From<PackageError> for ResourceMistake {
+    fn from(error: PackageError) -> Self {
+        match *error.problem {
+            PackageProblem::Resource(problem) => Self::Name(problem),
+            PackageProblem::Sprite(problem) => Self::Sprite(problem),
+            _ => Self::Unreadable(error.to_string()),
+        }
+    }
+}
+
+impl fmt::Display for ResourceMistake {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name(problem) => problem.fmt(f),
+            Self::Sprite(problem) => problem.fmt(f),
+            Self::Unreadable(message) => f.write_str(message),
+        }
+    }
+}
+
+impl fmt::Display for ResourceProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.file, self.mistake)
+    }
+}
+
 /// What keeps a half's `script.resources` from being typed, such as two files with one key.
-pub fn resource_problems(folder: &Path) -> Vec<String> {
+pub fn resource_problems(folder: &Path) -> Vec<ResourceProblem> {
     ResourceTypes::read(folder).problems
 }
 
@@ -246,7 +290,7 @@ pub fn resource_problems(folder: &Path) -> Vec<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResourceTypes {
     definitions: String,
-    problems: Vec<String>,
+    problems: Vec<ResourceProblem>,
 }
 
 impl ResourceTypes {
@@ -258,12 +302,12 @@ impl ResourceTypes {
     fn read(folder: &Path) -> Self {
         let mut problems = Vec::new();
         let resources = folder_resources(folder).unwrap_or_else(|e| {
-            problems.push(format!("assets: {e:#}"));
+            problems.push(ResourceProblem { file: "assets".to_owned(), mistake: e.into() });
             Vec::new()
         });
         let mut tree = |kind: ResourceKind| {
             ResourceTree::of(resources.iter().filter(|r| r.kind == kind).map(|r| &r.name)).unwrap_or_else(|e| {
-                problems.push(format!("assets/{}: {e:#}", kind.folder()));
+                problems.push(ResourceProblem { file: format!("assets/{}", kind.folder()), mistake: ResourceMistake::Name(e) });
                 ResourceTree::default()
             })
         };
@@ -274,7 +318,7 @@ impl ResourceTypes {
                 Ok(note) => {
                     notes.insert(sheet.clone(), note);
                 }
-                Err(e) => problems.push(format!("{sheet}: {e:#}")),
+                Err(e) => problems.push(ResourceProblem { file: sheet.to_string(), mistake: e.into() }),
             }
         }
         let definitions = resource_definitions(&keyboard, &host, &|resource| notes.get(resource).cloned());
@@ -308,7 +352,7 @@ mod tests {
         let problems = resource_problems(&folder);
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(types.resource_problems(), problems);
-        assert!(matches!(&problems[..], [problem] if problem.starts_with("assets/keyboard/sparkle.sprite.json: ")), "{problems:?}");
+        assert!(matches!(&problems[..], [problem] if problem.file == "assets/keyboard/sparkle.sprite.json"), "{problems:?}");
     }
 
     #[test]
@@ -386,7 +430,7 @@ mod tests {
         let layer = ScriptTypes::layer(ANY_LAYER_ACTIONS.into(), &[], halves, folder);
         for (line, in_a_layer) in [("print(net.get('http://a.b').ok, store.get('a'), keyboard.connected())", true), ("live.clear('cover')", false)] {
             let problems = |types: &ScriptTypes| luau.check(&types.definitions(ScriptFile::Host), LuauFile { name: "host.luau", text: &format!("--!strict\n{line}\n") }).unwrap();
-            assert_eq!(problems(&widget), Vec::<String>::new());
+            assert_eq!(problems(&widget), []);
             assert_eq!(problems(&layer).is_empty(), in_a_layer, "{line}: {:?}", problems(&layer));
         }
     }
@@ -457,7 +501,7 @@ local walk = sprite.manual(script.resources.flame)
             "script.on_resize(function(size) local w: number = size.x end)",
         ];
         for line in right {
-            assert_eq!(problems(line), [""; 0], "{line}");
+            assert_eq!(problems(line), [], "{line}");
         }
         let wrong = [
             "local s = sprite.auto(script.resources.dot)",
@@ -516,11 +560,11 @@ local walk = sprite.manual(script.resources.flame)
                 assert!(!problems(script, line).is_empty(), "{script:?}: {line}");
             }
             for line in right {
-                assert_eq!(problems(script, line), [""; 0], "{script:?}: {line}");
+                assert_eq!(problems(script, line), [], "{script:?}: {line}");
             }
         }
         for line in ["print(os.time())", "print(math.random())"] {
-            assert_eq!(problems(ScriptFile::Host, line), [""; 0], "{line}");
+            assert_eq!(problems(ScriptFile::Host, line), [], "{line}");
             assert!(!problems(ScriptFile::Options, line).is_empty(), "{line}");
         }
     }

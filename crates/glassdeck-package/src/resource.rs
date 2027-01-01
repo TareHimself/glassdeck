@@ -5,7 +5,8 @@ use std::fmt;
 
 use std::collections::BTreeMap;
 
-use anyhow::{Result, bail, ensure};
+use serde::Serialize;
+use specta::Type;
 
 use crate::ASSETS_FOLDER;
 use crate::sprite::SpriteFile;
@@ -36,20 +37,42 @@ impl ResourceKind {
     }
 }
 
+/// What is wrong with a resource's name or place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResourceProblem {
+    Name { name: String },
+    /// `assets/` has something besides its `keyboard` and `host` folders
+    NotInAHalf { name: String },
+    /// Two paths have the same key in `script.resources`
+    SameKey { first: String, second: String, key: String },
+    /// The package doesn't have the resource a script names
+    Missing { name: String },
+}
+
+impl fmt::Display for ResourceProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name { name } => write!(f, "{name:?} can't name a resource. Use a to z, 0 to 9, '.', '_' and '-', with / between folders, for example icons/sun.svg"),
+            Self::NotInAHalf { name } => write!(f, "{ASSETS_FOLDER}/{name} is in the wrong folder. Move it into {ASSETS_FOLDER}/keyboard/ or {ASSETS_FOLDER}/host/"),
+            Self::SameKey { first, second, key } => write!(f, "{first} and {second} are both script.resources.{key}. Rename one of them"),
+            Self::Missing { name } => write!(f, "the package has no resource {name}"),
+        }
+    }
+}
+
+impl std::error::Error for ResourceProblem {}
+
 /// A checked resource name: `/`-separated segments of `a-z 0-9 . _ -`, none empty, `.` or `..`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ResourceName(String);
 
 impl ResourceName {
-    pub fn parse(name: &str) -> Result<Self> {
+    pub fn parse(name: &str) -> Result<Self, ResourceProblem> {
         let plain_segment = |s: &str| {
             !s.is_empty() && s != "." && s != ".." && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
         };
-        ensure!(
-            name.split('/').all(plain_segment),
-            "{name:?} isn't a resource name: use lowercase letters, digits, '.', '_' and '-', in folders split by '/'"
-        );
-        Ok(Self(name.to_owned()))
+        if name.split('/').all(plain_segment) { Ok(Self(name.to_owned())) } else { Err(ResourceProblem::Name { name: name.to_owned() }) }
     }
 
     pub fn as_str(&self) -> &str {
@@ -133,7 +156,7 @@ pub enum TreeEntry {
 
 impl ResourceTree {
     /// Fails when two paths would have the same key, like `rain.svg` and `rain.png` side by side.
-    pub fn of<'a>(names: impl IntoIterator<Item = &'a ResourceName>) -> Result<Self> {
+    pub fn of<'a>(names: impl IntoIterator<Item = &'a ResourceName>) -> Result<Self, ResourceProblem> {
         let mut tree = Self::default();
         let mut claimed: BTreeMap<String, String> = BTreeMap::new();
         for name in names {
@@ -154,12 +177,16 @@ impl ResourceTree {
                 key_path = if key_path.is_empty() { key.clone() } else { format!("{key_path}.{key}") };
                 let path = segments[..=i].join("/");
                 let owner = claimed.entry(key_path.clone()).or_insert_with(|| path.clone());
-                ensure!(*owner == path, "{owner:?} and {path:?} would both be resources.{key_path}; rename one");
+                if *owner != path {
+                    return Err(ResourceProblem::SameKey { first: owner.clone(), second: path, key: key_path });
+                }
                 if is_file {
                     folder.entries.insert(key, TreeEntry::File(name.clone()));
                 } else {
                     let entry = folder.entries.entry(key).or_insert_with(|| TreeEntry::Folder(Self::default()));
-                    let TreeEntry::Folder(inner) = entry else { bail!("{path:?} is both a file and a folder") };
+                    let TreeEntry::Folder(inner) = entry else {
+                        return Err(ResourceProblem::SameKey { first: path.clone(), second: path, key: key_path });
+                    };
                     folder = inner;
                 }
             }
@@ -261,7 +288,7 @@ mod tests {
         let note = |name: &ResourceName| (name.as_str() == "pets/run.sprite.json").then(|| "18 frames".to_owned());
         assert_eq!(tree.definition("T", &note), "export type T = {\n    pets: {\n        run: SpriteResource, -- pets/run.sprite.json: 18 frames\n    },\n}\n");
         let error = ResourceTree::of(&names(&["run.png", "run.sprite.json"])).unwrap_err().to_string();
-        assert!(error.contains("rename one"), "{error}");
+        assert!(error.contains("Rename one"), "{error}");
     }
 
     #[test]
@@ -275,7 +302,7 @@ mod tests {
     fn paths_with_one_key_are_refused() {
         for clash in [&["icons/rain.svg", "icons/rain.png"][..], &["icons.svg", "icons/a.svg"], &["icons/a.svg", "icons.svg"], &["a-b.svg", "a_b.svg"]] {
             let error = ResourceTree::of(&names(clash)).unwrap_err().to_string();
-            assert!(error.contains("rename one"), "{clash:?}: {error}");
+            assert!(error.contains("Rename one"), "{clash:?}: {error}");
         }
     }
 }

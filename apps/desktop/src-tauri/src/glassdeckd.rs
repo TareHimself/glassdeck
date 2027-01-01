@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, anyhow};
 use futures_util::StreamExt;
-use glassdeck_api::{ApiError, ApiFile, Event, ScriptLog, Status, Streams, Theme, ThemeApplied, ThemePush};
+use glassdeck_api::{ApiError, ApiFile, Event, ScriptLog, Status, StoppedLayer, Streams, Theme, ThemeApplied, ThemePush};
 use serde::Serialize;
 use specta::Type;
 use tauri::AppHandle;
@@ -220,12 +220,30 @@ impl Glassdeckd {
             pending = rest;
             for data in frames {
                 match serde_json::from_str::<Box<Event>>(&data) {
-                    Ok(event) => emit(app, GlassdeckdUpdate::Message { event }),
+                    Ok(event) => {
+                        log_problems(&event);
+                        emit(app, GlassdeckdUpdate::Message { event });
+                    }
                     Err(e) => return bad_answer("reading glassdeckd's events", anyhow::Error::from(e).context("an event that doesn't parse")),
                 }
             }
         }
         logged("following glassdeckd's events", &anyhow!("glassdeckd closed the event stream"), GlassdeckdError::Unreachable)
+    }
+}
+
+/// The window only says that there is a problem, so the log gets what it is.
+pub(crate) fn log_problems(event: &Event) {
+    let (theme_problem, stopped): (Option<&String>, &[StoppedLayer]) = match event {
+        Event::Status { status } => (status.theme_problem.as_ref(), &status.stopped_layers),
+        Event::StoppedLayers { layers } => (None, layers),
+        _ => return,
+    };
+    if let Some(why) = theme_problem {
+        logged("showing the theme that was applied last", &anyhow!("{why}"), ());
+    }
+    for StoppedLayer { layer, error } in stopped {
+        logged(&format!("the script of {layer} stopped on the keyboard"), &anyhow!("{error}"), ());
     }
 }
 
@@ -293,10 +311,15 @@ async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Gla
     Ok(reply)
 }
 
+/// The window picks its own words by the code and the package, so the log gets glassdeckd's.
+pub(crate) fn refused(error: ApiError) -> GlassdeckdError {
+    logged("asking glassdeckd", &anyhow!("{}", error.error), GlassdeckdError::Refused { error })
+}
+
 async fn refusal(reply: reqwest::Response) -> GlassdeckdError {
     let status = reply.status();
     match reply.json::<ApiError>().await {
-        Ok(error) => GlassdeckdError::Refused { error },
+        Ok(error) => refused(error),
         Err(e) => bad_answer("reading glassdeckd's refusal", anyhow::Error::from(e).context(format!("HTTP {status} without an ApiError body"))),
     }
 }

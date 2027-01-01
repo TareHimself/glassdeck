@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use base64::Engine;
 use glassdeck_gpu::key_effects::{AROUND_KEY, EFFECT_SCALE, KeyEffect, Lifetime, Presses, draw_presses, drawing_area, press_values, shader_lifetime};
 use glassdeck_gpu::offscreen::Offscreen;
@@ -35,7 +35,7 @@ use crate::effects::{EffectEdit, NewEffect, Program, create_effect, write_effect
 use crate::host_half::{HostStart, KeyboardHalf, start_host, step_host};
 use crate::library::LibraryError;
 use crate::preview::{PreviewRun, ShownRun, copy_folder};
-use crate::script_errors::{ScriptError, located};
+use crate::script_errors::ScriptError;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 /// The layout the app shows, as the Overview's keys do
@@ -97,14 +97,15 @@ pub enum EffectPreviewChange {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StillError {
     Library { error: LibraryError },
-    Failed { error: ScriptError },
+    /// The log says why
+    Failed,
 }
 
 pub enum Command {
     Show { run: PreviewRun, source: EffectSource },
     Key { key: u16, down: bool },
     Stop(PreviewRun),
-    Still { source: EffectSource, reply: SyncSender<Result<Option<EffectPicture>, ScriptError>> },
+    Still { source: EffectSource, reply: SyncSender<Result<Option<EffectPicture>>> },
     /// A `net` answer arrived for host.luau
     Answered,
 }
@@ -360,7 +361,7 @@ impl Boards {
         let (folder, edit) = match source {
             EffectSource::BuiltIn => return Ok(None),
             EffectSource::Starting(program) => {
-                let made = create_effect(&slot.join("new"), NewEffect { title: "New effect".into(), id: "local.user.new".into(), program }).map_err(|e| anyhow!("{e:?}"))?;
+                let made = create_effect(&slot.join("new"), NewEffect { title: "New effect".into(), id: "local.user.new".into(), program })?;
                 (slot.join("new").join(made.id), None)
             }
             EffectSource::Folder { folder, edit } => (folder, edit),
@@ -368,7 +369,7 @@ impl Boards {
         let copy = slot.join("source");
         copy_folder(&folder, &copy)?;
         if let Some(edit) = edit {
-            write_effect(&copy, edit).map_err(|e| anyhow!("{e:?}"))?;
+            write_effect(&copy, edit)?;
         }
         let board = slot.join("preview.board");
         let deck = pack_folder(&copy, &slot.join("preview.deck"))?;
@@ -436,7 +437,7 @@ fn still(canvas: &mut Canvas, effect: &mut PreviewEffect) -> Result<Option<Effec
 }
 
 fn failed(e: &anyhow::Error) -> ScriptError {
-    located(&format!("{e:#}"))
+    ScriptError::of(e)
 }
 
 /// The hidden context, made the first time it's needed.
@@ -480,7 +481,7 @@ fn run(app: AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: Wa
                     preview.stop();
                 }
             }
-            Ok(Command::Still { source, reply }) => drop(reply.send(preview.still(source).map_err(|e| failed(&e)))),
+            Ok(Command::Still { source, reply }) => drop(reply.send(preview.still(source))),
         }
     }
 }

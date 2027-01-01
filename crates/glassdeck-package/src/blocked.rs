@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
 use glassdeck_proto::BlockedPackage;
 use serde::{Deserialize, Serialize};
 
+use crate::error::{Doing, Io, Located, Result};
 use crate::{API, ApiVersion, QualifiedId};
 
 /// Long enough for any useful error, and short enough to send
@@ -87,9 +87,9 @@ impl BlockList {
     /// Leaves out those that crashed on another API, so they're tried again.
     pub fn open(file: &Path) -> Result<Self> {
         let saved: Vec<Blocked> = match fs::read(file) {
-            Ok(text) => serde_json::from_slice(&text).with_context(|| format!("parsing {}", file.display()))?,
+            Ok(text) => serde_json::from_slice(&text).at(file)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
+            Err(e) => return Err(e).doing(Doing::Read).at(file),
         };
         let mut list = Self::empty(file.to_owned());
         for blocked in saved {
@@ -118,7 +118,7 @@ impl BlockList {
     }
 
     pub fn save(&self) -> Result<()> {
-        Ok(glassdeck_paths::write_atomically(&self.file, &serde_json::to_vec_pretty(&self.all())?)?)
+        glassdeck_paths::write_atomically(&self.file, &serde_json::to_vec_pretty(&self.all())?).doing(Doing::Write).at(&self.file)
     }
 }
 

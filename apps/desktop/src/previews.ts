@@ -3,8 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { CanvasRenderer } from "./canvasRenderer";
 import { BUILT_IN_BACKGROUND, commands, events, type CanvasChange, type Dims, type PreviewRun, type SourceFile, type Still, type Value, type Watching } from "./bindings";
-import { errorLine } from "./runStatus";
-import { describeLibraryError } from "./library";
+import { describeLibraryError } from "./libraryErrors";
 import { t } from "./texts";
 
 type Values = { [key: string]: Value };
@@ -13,6 +12,7 @@ type Values = { [key: string]: Value };
 type StillNews = { state: "ready"; still: Still } | { state: "converting" } | { state: "failed"; reason: string };
 
 export const CONVERSION_FAILED = t("media.conversionFailed");
+const PREVIEW_FAILED = t("errors.previewFailed");
 
 const useStillNews = create<{ [id: string]: StillNews | undefined }>(() => ({}));
 const requested = new Set<string>();
@@ -25,7 +25,7 @@ function listenForStills() {
   void events.stillUpdate.listen(({ payload }) => {
     // A video has no still until it's converted, which isn't a failure.
     if (payload.state === "failed" && news(payload.id)?.state === "converting") return;
-    useStillNews.setState({ [payload.id]: payload });
+    useStillNews.setState({ [payload.id]: payload.state === "ready" ? payload : { state: "failed", reason: PREVIEW_FAILED } });
   });
   void events.videoUpdate.listen(({ payload: { id, state } }) => {
     if (state === null) {
@@ -119,10 +119,13 @@ function startOwner() {
   const run = nextPreviewRun();
   owner.run = run;
   commands.previewCanvas(owner.wanted.id, owner.wanted.files, owner.wanted.values, run).catch((e: unknown) => {
-    console.error("starting a canvas preview:", e);
+    logCanvasFailure(owner.wanted?.id ?? null, e);
     if (claims.at(-1) === owner && owner.run === run) owner.onChange({ state: "failed", error: { file: null, line: null, message: reasonOf(e), syntax: false } });
   });
 }
+
+/** The app log is the app's other side, so it's told. */
+const logCanvasFailure = (id: string | null, e: unknown) => void commands.canvasPreviewFailed(id, reasonOf(e));
 
 function claimCanvas(onChange: (change: CanvasChange) => void): CanvasClaim {
   const claim: Claim = { onChange, run: null, wanted: null };
@@ -152,6 +155,7 @@ export type LiveStatus = { state: "starting" } | { state: "playing" } | { state:
 const STARTING = { state: "starting" } as const;
 const PLAYING = { state: "playing" } as const;
 const broken = (reason: string) => ({ state: "broken", reason }) as const;
+const BROKEN = broken(PREVIEW_FAILED);
 
 /**
  * A `<canvas>` (give it `ref`) drawing whatever `show` gets, live, through the one canvas preview: the
@@ -171,9 +175,9 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
     if (!element) return;
     const report = (text: string) => listener.current?.({ state: "log", source: "keyboard", level: "error", text });
     const fail = (e: unknown) => {
-      const reason = reasonOf(e);
-      report(reason);
-      setStatus(broken(reason));
+      logCanvasFailure(wanted.current?.id ?? null, e);
+      report(reasonOf(e));
+      setStatus(BROKEN);
     };
     let alive = true;
     let own: CanvasClaim | null = null;
@@ -193,11 +197,10 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
               setStatus(PLAYING);
             }
             if (change.state === "cleared") created.clear();
-            if (change.state === "failed") setStatus(broken(errorLine(change.error)));
+            if (change.state === "failed") setStatus(BROKEN);
             // A held edit keeps the last working run, unless there is none yet
-            if (change.state === "held") setStatus((s) => (s.state === "playing" ? s : broken(errorLine(change.error))));
+            if (change.state === "held") setStatus((s) => (s.state === "playing" ? s : BROKEN));
           } catch (e) {
-            console.error("drawing a canvas preview:", e);
             fail(e);
           }
           listener.current?.(change);
@@ -274,8 +277,8 @@ export function useWidgetPreview(id: string | null, size: Dims): WidgetLive {
       if (payload.run !== run) return;
       const change = payload.change;
       if (change.state === "frame") setLive({ state: "playing", png: change.png });
-      if (change.state === "failed") setLive(broken(errorLine(change.error)));
-      if (change.state === "held") setLive((l) => (l.state === "playing" ? l : broken(errorLine(change.error))));
+      if (change.state === "failed") setLive(BROKEN);
+      if (change.state === "held") setLive((l) => (l.state === "playing" ? l : BROKEN));
     });
     void commands.previewWidget(id, [], size, {}, run).then((result) => {
       if (result.status === "error") setLive(broken(describeLibraryError(result.error)));

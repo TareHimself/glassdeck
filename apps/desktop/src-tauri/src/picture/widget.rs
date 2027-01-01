@@ -64,7 +64,7 @@ impl Part for Widget {
             self.pixels = pixels;
         }
         if !self.stopped && let Some(error) = self.running.instance.error() {
-            self.log.add(&self.id, LogKind::Error, error.to_owned());
+            self.log.add(&self.id, LogKind::Error, error.to_string());
             self.stopped = true;
         }
         Ok(())

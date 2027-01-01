@@ -20,7 +20,7 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 pub(crate) async fn in_library<T: Send + 'static>(call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
     tauri::async_runtime::spawn_blocking(move || call(&crate::library::root()?))
         .await
-        .map_err(|e| crate::library::failed("running a library call")(e.into()))?
+        .map_err(crate::library::internal("running a library call"))?
 }
 
 /// A file dialog that couldn't be shown or gave a path that isn't a file's, as opposed to one that was cancelled.
@@ -28,7 +28,7 @@ pub(crate) struct PickFailed(anyhow::Error);
 
 impl From<PickFailed> for LibraryError {
     fn from(PickFailed(why): PickFailed) -> Self {
-        crate::library::failed("picking a file")(why)
+        crate::library::failed(crate::library::LibraryTask::PickFile)(why)
     }
 }
 
@@ -76,7 +76,7 @@ pub(crate) fn reveal_in_explorer(_path: &Path) -> std::io::Result<()> {
 
 /// Lets the webview load `file` through the asset protocol, whose scope starts empty.
 pub(crate) fn allow_file(app: &AppHandle, file: &Path) -> Result<(), LibraryError> {
-    app.asset_protocol_scope().allow_file(file).map_err(|e| crate::library::failed(&format!("allowing {} for the app to show", file.display()))(e.into()))
+    app.asset_protocol_scope().allow_file(file).map_err(crate::library::internal(&format!("allowing {} for the app to show", file.display())))
 }
 
 #[cfg(test)]

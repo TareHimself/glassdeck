@@ -3,7 +3,8 @@ import { commands, type Half, type ResourceFile, type ResourceList } from "../bi
 import { usePathDrop } from "../fileDrop";
 import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMode";
 import { importsOf, useImportCount } from "../imports";
-import { describeLibraryError, type Answer } from "../library";
+import { type Answer } from "../library";
+import { describeGalleryProblem, describeLibraryError } from "../libraryErrors";
 import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
 import { Button, classes, Input, PlainButton, plainClass, Segments, Toast, useUndoToast } from "../ui";
@@ -573,7 +574,7 @@ export function ResourceGallery({
       {list && list.problems.length > 0 && (
         <div className={styles.problem}>
           {list.problems.map((p) => (
-            <div key={p}>{p}</div>
+            <div key={p.file}>{describeGalleryProblem(p)}</div>
           ))}
         </div>
       )}

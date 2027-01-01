@@ -54,8 +54,8 @@ for (const { route, name, id } of [
     await expect(ring).toBeVisible();
     await expect(problem).toHaveCount(0);
 
-    await page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id, reason: "out of ink" }), id);
-    await expect(problem).toHaveAttribute("title", "out of ink");
+    await page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id }), id);
+    await expect(problem).toHaveAttribute("title", "The preview failed. Open it to see why.");
     await expect(ring).toHaveCount(0);
 
     await page.evaluate((id) => window.glassdeckMock?.drawStill(id), id);
@@ -77,7 +77,7 @@ test("a hovered card that's still loading shows one ring", async ({ page }) => {
 test("a video's card shows its conversion over the thumbnail, and fails with the conversion", async ({ page }) => {
   const id = "background.local.user.rain";
   const convert = (state: ConversionState | null) => page.evaluate(([id, state]) => window.glassdeckMock?.sendVideo({ id, state }), [id, state] as const);
-  const failStill = () => page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id, reason: "not converted" }), id);
+  const failStill = () => page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id }), id);
   await page.goto("/backgrounds?hold-stills");
   const card = page.getByRole("link", { name: /Rain on glass/ });
   const ring = card.getByRole("status", LOADING);
@@ -85,7 +85,7 @@ test("a video's card shows its conversion over the thumbnail, and fails with the
 
   await expect(ring).toBeVisible();
   await failStill();
-  await expect(problem).toHaveAttribute("title", "not converted");
+  await expect(problem).toHaveAttribute("title", "The preview failed. Open it to see why.");
   await convert({ state: "converting", fraction: 0.1 });
   await expect(card.getByRole("status")).toHaveText("Converting 10%");
   await expect(ring).toHaveCount(0);
@@ -132,13 +132,13 @@ test("only one card of a grid plays: hovering another takes over from one that k
   await expect(playing).toHaveCount(0);
 });
 
-test("a card whose widget is broken shows why instead of loading forever", async ({ page }) => {
+test("a card whose widget is broken says so instead of loading forever", async ({ page }) => {
   await page.goto("/widgets");
   const card = page.getByRole("link", { name: /Pomodoro/ });
   await card.hover();
   const problem = card.getByRole("img", { name: "Preview failed" });
   await expect(problem).toBeVisible({ timeout: HOVER_PLAY_DELAY_MS + 3000 });
-  await expect(problem).toHaveAttribute("title", "keyboard.luau:2: attempt to index nil");
+  await expect(problem).toHaveAttribute("title", "The preview failed. Open it to see why.");
   await expect(card.getByRole("status", { name: "Starting the preview" })).toHaveCount(0);
 });
 
@@ -164,10 +164,10 @@ test("Use this frame makes the moment on screen the canvas's still", async ({ pa
 });
 
 for (const [what, fail, reason] of [
-  ["can't be read", { read_canvas: { kind: "io" } }, "Something went wrong. The app log has the details."],
-  ["can't start", { preview_canvas: "the preview isn't allowed" }, "the preview isn't allowed"],
+  ["can't be read", { read_canvas: { kind: "io" } }, "Couldn't read or write a file. The app log has the details."],
+  ["can't start", { preview_canvas: "the preview isn't allowed" }, "The preview failed. Open it to see why."],
 ] as const) {
-  test(`a hovered canvas whose preview ${what} shows why instead of starting forever`, async ({ page }) => {
+  test(`a hovered canvas whose preview ${what} says so instead of starting forever`, async ({ page }) => {
     await page.addInitScript((failing) => localStorage.setItem("glassdeck.mock.fail", failing), JSON.stringify(fail));
     await page.goto("/backgrounds");
     const card = page.getByRole("link", { name: /Aurora/ });

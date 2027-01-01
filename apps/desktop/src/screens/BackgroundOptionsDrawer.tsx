@@ -63,7 +63,7 @@ export function BackgroundOptionsDrawer({
       <div className="px-lg pt-md pb-lg">
         {panel?.state === "failed" && (
           <Text size="sm" tone="danger">
-            {panel.reason}
+            {t("errors.optionsUnreadable")}
           </Text>
         )}
         {secret.problem && (

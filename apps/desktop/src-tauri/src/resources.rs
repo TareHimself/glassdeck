@@ -1,16 +1,19 @@
 //! A widget's resources as the gallery edits them: the files under `assets/keyboard/` and `assets/host/`,
 //! in folders.
 
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use glassdeck_package::{ASSETS_FOLDER, ResourceKind, ResourceName, path_key};
-use glassdeck_slang::types::resource_problems;
+use anyhow::anyhow;
+use glassdeck_package::{ASSETS_FOLDER, ResourceKind, ResourceName, ResourceProblem, SpriteProblem, path_key};
+use glassdeck_slang::types::{ResourceMistake, ResourceProblem as TypingProblem, resource_problems};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::library::{LibraryError, io};
+use crate::library::{LibraryError, io, refused};
+use crate::logged::logged;
 use crate::sprites::{self, SpriteView};
 
 /// The gallery reads an SVG whole for its size, so a bigger one shows its kind instead.
@@ -58,8 +61,98 @@ pub struct ResourceList {
     pub files: Vec<ResourceFile>,
     pub folders: Vec<ResourceFolder>,
     /// What keeps a half's `script.resources` from being typed, such as two files with one key
-    pub problems: Vec<String>,
+    pub problems: Vec<GalleryProblem>,
 }
+
+/// A file or folder that scripts can't use as it is.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct GalleryProblem {
+    /// From the package's folder, such as `assets/keyboard/sparkle.sprite.json`
+    pub file: String,
+    pub mistake: GalleryMistake,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "about", rename_all = "snake_case")]
+pub enum GalleryMistake {
+    Name { problem: ResourceProblem },
+    Sprite { problem: SpriteProblem },
+    /// The log says why
+    Unreadable,
+}
+
+impl GalleryProblem {
+    fn of(problem: TypingProblem) -> Self {
+        let mistake = match &problem.mistake {
+            ResourceMistake::Name(problem) => GalleryMistake::Name { problem: problem.clone() },
+            ResourceMistake::Sprite(problem) => GalleryMistake::Sprite { problem: problem.clone() },
+            ResourceMistake::Unreadable(_) => GalleryMistake::Unreadable,
+        };
+        logged("reading the resources", &anyhow!("{problem}"), Self { file: problem.file, mistake })
+    }
+}
+
+/// Why the gallery can't do what was asked with a resource.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResourceError {
+    Name { name: String },
+    /// A typed name without a single character that a resource name can have
+    EmptyName { name: String },
+    TooBigToShow { file: String },
+    NotFound { file: String },
+    NotAFile { file: String },
+    AlreadyExists { file: String },
+    IntoItself { folder: String },
+    /// A sprite has to go on ending in `.sprite.json`
+    SpriteEnding { file: String },
+    /// What an undo asks for isn't kept any more
+    NothingToRestore,
+    GifTooBig { file: String, megabytes: u32 },
+    GifUnreadable { file: String },
+    GifWithoutFrames { file: String },
+    FrameSize { width: u32, height: u32, longest: u32 },
+    Sprite { file: String, problem: SpriteProblem },
+    /// A sprite's files that can't be read; the log says why
+    SpriteUnreadable { file: String },
+    DelayCount { file: String, frames: u32, delays: u32 },
+    NoDelay,
+    /// The file is part of a sprite already
+    PartOfASprite { file: String },
+    NotAPng { file: String },
+    UnevenSplit { file: String, width: u32, height: u32, across: u32, down: u32 },
+    FrameCount { frames: u32, cells: u32 },
+}
+
+impl fmt::Display for ResourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name { name } => ResourceProblem::Name { name: name.clone() }.fmt(f),
+            Self::EmptyName { name } => write!(f, "{name:?} has no character that a resource name can have"),
+            Self::TooBigToShow { file } => write!(f, "{file} is too big to show"),
+            Self::NotFound { file } => write!(f, "{file} isn't in the resources"),
+            Self::NotAFile { file } => write!(f, "{file} isn't a file"),
+            Self::AlreadyExists { file } => write!(f, "{file} already exists"),
+            Self::IntoItself { folder } => write!(f, "{folder} can't be moved into itself"),
+            Self::SpriteEnding { file } => write!(f, "{file} is a sprite, so its name must end in .sprite.json"),
+            Self::NothingToRestore => f.write_str("the deleted resource isn't there any more"),
+            Self::GifTooBig { file, megabytes } => write!(f, "{file} is over {megabytes} MB"),
+            Self::GifUnreadable { file } => write!(f, "{file} isn't a GIF that Glassdeck reads"),
+            Self::GifWithoutFrames { file } => write!(f, "{file} has no frames"),
+            Self::FrameSize { width, height, longest } => write!(f, "the frame is {width}x{height}, but each side must be 1 to {longest}"),
+            Self::Sprite { file, problem } => write!(f, "{file}: {problem}"),
+            Self::SpriteUnreadable { file } => write!(f, "couldn't read the files of {file}"),
+            Self::DelayCount { file, frames, delays } => write!(f, "{file} has {frames} frames, but {delays} delays were given"),
+            Self::NoDelay => f.write_str("the delay of a frame must be at least 1 ms"),
+            Self::PartOfASprite { file } => write!(f, "{file} isn't a PNG of its own"),
+            Self::NotAPng { file } => write!(f, "{file} isn't a PNG"),
+            Self::UnevenSplit { file, width, height, across, down } => write!(f, "{file} is {width}x{height}, which doesn't split into {across} across and {down} down"),
+            Self::FrameCount { frames, cells } => write!(f, "{frames} frames don't fit in {cells} cells"),
+        }
+    }
+}
+
+impl std::error::Error for ResourceError {}
 
 #[derive(Clone, Debug, Serialize, Type)]
 pub struct Renamed {
@@ -75,8 +168,8 @@ pub struct DeletedResource {
     pub list: ResourceList,
 }
 
-fn invalid(reason: impl Into<String>) -> LibraryError {
-    LibraryError::InvalidResource { reason: reason.into() }
+pub(crate) fn invalid(problem: ResourceError) -> LibraryError {
+    refused(problem.clone(), LibraryError::InvalidResource { problem })
 }
 
 pub fn half_folder(folder: &Path, half: Half) -> PathBuf {
@@ -85,7 +178,7 @@ pub fn half_folder(folder: &Path, half: Half) -> PathBuf {
 
 /// A path in a half that the gallery may touch: a resource name, so it stays inside the half.
 pub fn resource_path(path: &str) -> Result<ResourceName, LibraryError> {
-    ResourceName::parse(path).map_err(|e| invalid(format!("{e:#}")))
+    ResourceName::parse(path).map_err(|_| invalid(ResourceError::Name { name: path.to_owned() }))
 }
 
 /// A folder in a half, or `None` for its top, which the frontend sends as "".
@@ -104,7 +197,7 @@ pub fn plain_name(name: &str) -> Result<String, LibraryError> {
     }
     let plain = plain.trim_matches('-').to_owned();
     if plain.is_empty() || plain == "." || plain == ".." {
-        return Err(invalid(format!("{name:?} has nothing a resource name can use")));
+        return Err(invalid(ResourceError::EmptyName { name: name.to_owned() }));
     }
     Ok(plain)
 }
@@ -121,7 +214,7 @@ pub fn list(folder: &Path) -> Result<ResourceList, LibraryError> {
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     folders.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(ResourceList { files, folders, problems: resource_problems(folder) })
+    Ok(ResourceList { files, folders, problems: resource_problems(folder).into_iter().map(GalleryProblem::of).collect() })
 }
 
 /// A sheet takes in its parts: their bytes count as its own, and they leave the list.
@@ -159,7 +252,7 @@ pub fn read_text(folder: &Path, half: Half, path: &ResourceName) -> Result<Strin
     let file = half_folder(folder, half).join(path.as_str());
     let len = fs::metadata(&file).map_err(io(format!("reading {}", file.display())))?.len();
     if len > MAX_READ_BYTES {
-        return Err(invalid(format!("{} is too big to show", path.as_str())));
+        return Err(invalid(ResourceError::TooBigToShow { file: path.as_str().to_owned() }));
     }
     fs::read_to_string(&file).map_err(io(format!("reading {}", file.display())))
 }
@@ -168,7 +261,7 @@ pub fn read_text(folder: &Path, half: Half, path: &ResourceName) -> Result<Strin
 pub fn file(folder: &Path, half: Half, path: &ResourceName) -> Result<PathBuf, LibraryError> {
     let file = half_folder(folder, half).join(path.as_str());
     if !file.is_file() {
-        return Err(invalid(format!("{} isn't in the resources", path.as_str())));
+        return Err(invalid(ResourceError::NotFound { file: path.as_str().to_owned() }));
     }
     Ok(file)
 }
@@ -190,7 +283,7 @@ pub fn add_files(folder: &Path, half: Half, into: Option<&ResourceName>, sources
     for source in sources {
         let source = Path::new(source);
         if !source.is_file() {
-            return Err(invalid(format!("{} isn't a file", source.display())));
+            return Err(invalid(ResourceError::NotAFile { file: source.display().to_string() }));
         }
         let name = plain_name(&source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())?;
         let target = dir.join(free_name(&dir, &name));
@@ -210,7 +303,7 @@ pub fn in_half(folder: &Path, half: Half, path: Option<&ResourceName>) -> PathBu
 pub fn make_folder(folder: &Path, half: Half, path: &ResourceName) -> Result<ResourceList, LibraryError> {
     let dir = half_folder(folder, half).join(path.as_str());
     if dir.exists() {
-        return Err(invalid(format!("{} is already there", path.as_str())));
+        return Err(invalid(ResourceError::AlreadyExists { file: path.as_str().to_owned() }));
     }
     fs::create_dir_all(&dir).map_err(io(format!("creating {}", dir.display())))?;
     list(folder)
@@ -222,13 +315,13 @@ pub fn move_to(folder: &Path, from_half: Half, from: &ResourceName, to_half: Hal
     let source = half_folder(folder, from_half).join(from);
     let target = half_folder(folder, to_half).join(to);
     if !source.exists() {
-        return Err(invalid(format!("{from} isn't there")));
+        return Err(invalid(ResourceError::NotFound { file: from.to_owned() }));
     }
     if target.exists() {
-        return Err(invalid(format!("{to} is already there")));
+        return Err(invalid(ResourceError::AlreadyExists { file: to.to_owned() }));
     }
     if to_half == from_half && Path::new(to).starts_with(from) {
-        return Err(invalid(format!("{from} can't go inside itself")));
+        return Err(invalid(ResourceError::IntoItself { folder: from.to_owned() }));
     }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(io(format!("creating {}", parent.display())))?;
@@ -236,7 +329,7 @@ pub fn move_to(folder: &Path, from_half: Half, from: &ResourceName, to_half: Hal
     let parts = moved_parts(&half_folder(folder, from_half), from, to)?;
     for (_, part_to) in &parts {
         if half_folder(folder, to_half).join(part_to).exists() {
-            return Err(invalid(format!("{part_to} is already there")));
+            return Err(invalid(ResourceError::AlreadyExists { file: part_to.clone() }));
         }
     }
     fs::rename(&source, &target).map_err(io(format!("moving {} to {}", source.display(), target.display())))?;
@@ -253,7 +346,7 @@ fn moved_parts(from_root: &Path, from: &str, to: &str) -> Result<Vec<(String, St
         return Ok(Vec::new());
     }
     if !sprites::is_sheet(to) {
-        return Err(invalid(format!("{to} has to end in .sprite.json, as {from} is a sprite")));
+        return Err(invalid(ResourceError::SpriteEnding { file: from.to_owned() }));
     }
     let (from_stem, to_stem) = (from.trim_end_matches(".sprite.json"), to.trim_end_matches(".sprite.json"));
     Ok(sprites::part_paths(from_root, from)?.into_iter().map(|part| {
@@ -267,7 +360,7 @@ pub fn delete(folder: &Path, deleted: &Path, half: Half, path: &ResourceName) ->
     let path = path.as_str();
     let source = half_folder(folder, half).join(path);
     if !source.exists() {
-        return Err(invalid(format!("{path} isn't there")));
+        return Err(invalid(ResourceError::NotFound { file: path.to_owned() }));
     }
     let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
     let token = format!("{millis}");
@@ -287,7 +380,7 @@ pub fn delete(folder: &Path, deleted: &Path, half: Half, path: &ResourceName) ->
 
 pub fn restore(folder: &Path, deleted: &Path, token: &str) -> Result<ResourceList, LibraryError> {
     if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(invalid(format!("{token:?} isn't a deleted resource")));
+        return Err(invalid(ResourceError::NothingToRestore));
     }
     let aside = deleted.join(token);
     for half in Half::ALL {
@@ -307,7 +400,7 @@ fn put_back(from: &Path, to: &Path) -> Result<(), LibraryError> {
         if target.exists() && entry.path().is_dir() {
             put_back(&entry.path(), &target)?;
         } else if target.exists() {
-            return Err(invalid(format!("{} is already there", target.display())));
+            return Err(invalid(ResourceError::AlreadyExists { file: entry.file_name().to_string_lossy().into_owned() }));
         } else {
             fs::create_dir_all(to).map_err(io(format!("creating {}", to.display())))?;
             fs::rename(entry.path(), &target).map_err(io(format!("restoring {}", target.display())))?;

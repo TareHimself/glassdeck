@@ -22,6 +22,7 @@ mod key_layers;
 mod keyboard;
 mod keyboard_update;
 mod library;
+mod library_error;
 mod logged;
 mod lsp;
 mod mcp;
@@ -35,10 +36,12 @@ mod quit;
 mod resources;
 mod revision;
 mod script_errors;
+mod script_log;
 mod secrets;
 mod settings;
 mod sprites;
 mod stills;
+mod texts;
 mod tray;
 mod trial;
 mod widget_layer;
@@ -47,8 +50,10 @@ use canvas_preview::{CanvasPreview, CanvasUpdate};
 use copies::LibraryCopies;
 use widget_layer::{WidgetLayer, WidgetLayerUpdate};
 use videos::{Conversions, VideoUpdate};
-use glassdeck_paths::DataFolder;
+use anyhow::anyhow;
+use glassdeck_paths::{DataFolder, DataFolderError};
 use glassdeckd::{Glassdeckd, GlassdeckdUpdate};
+use logged::logged;
 use native::native_libraries;
 use effect_preview::{EffectPreview, EffectPreviewUpdate};
 use preview::{Preview, PreviewUpdate};
@@ -62,7 +67,7 @@ use std::sync::Arc;
 
 use tauri::Manager;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-use windows::core::{HSTRING, w};
+use windows::core::HSTRING;
 use tauri_specta::{Builder, ErrorHandlingMode, Event as _, collect_commands, collect_events};
 
 #[cfg(any(debug_assertions, test))]
@@ -126,6 +131,7 @@ fn bindings() -> Builder<tauri::Wry> {
             commands::backgrounds::read_image,
             commands::backgrounds::pick_image,
             commands::backgrounds::preview_image,
+            commands::backgrounds::canvas_preview_failed,
             commands::backgrounds::replace_image,
             commands::backgrounds::replace_video,
             commands::backgrounds::video_conversions,
@@ -223,15 +229,25 @@ fn bindings() -> Builder<tauri::Wry> {
         .disable_serde_phases()
 }
 
-/// Shows a message only when nothing reads the output, as when the app is opened from the Start menu.
-fn say_cant_start(why: &str) {
-    eprintln!("error: {why}");
-    if glassdeck_platform::log::has_output() {
-        return;
+/// Shows `text` in a box only when nothing reads the output, as when the app is opened from the Start menu.
+fn stop_starting(text: &str, error: &dyn std::fmt::Display) -> ! {
+    eprintln!("{text}\nerror: {error:#}");
+    if !glassdeck_platform::log::has_output() {
+        // SAFETY: both strings outlive the call, and it needs no window.
+        unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(texts::APP), MB_OK | MB_ICONERROR) };
     }
-    let text = HSTRING::from(format!("Glassdeck can't start: {why}."));
-    // SAFETY: both strings outlive the call, and it needs no window.
-    unsafe { MessageBoxW(None, &text, w!("Glassdeck"), MB_OK | MB_ICONERROR) };
+    std::process::exit(1);
+}
+
+fn data_folder() -> DataFolder {
+    DataFolder::find_to_write().unwrap_or_else(|error| {
+        let text = match &error {
+            DataFolderError::NoAppData => texts::NO_APPDATA.to_owned(),
+            DataFolderError::PrivateCopy { .. } => texts::PRIVATE_COPY.to_owned(),
+            DataFolderError::Unusable { folder, .. } => texts::data_folder_unusable(folder),
+        };
+        stop_starting(&text, &error)
+    })
 }
 
 /// Lets the pages load the library's pictures and stills.
@@ -251,18 +267,12 @@ fn main() {
     #[cfg(debug_assertions)]
     bindings.export(Typescript::default(), BINDINGS).expect("exporting TypeScript bindings");
 
-    let data = match DataFolder::find_to_write() {
-        Ok(data) => data,
-        Err(e) => {
-            say_cant_start(&e.to_string());
-            std::process::exit(1);
-        }
-    };
+    let data = data_folder();
+    let log = data.logs().join(logged::APP_LOG);
     if !glassdeck_platform::log::has_output()
-        && let Err(e) = glassdeck_platform::log::to_file(&data.logs().join(logged::APP_LOG))
+        && let Err(e) = glassdeck_platform::log::to_file(&log)
     {
-        say_cant_start(&format!("{e:#}"));
-        std::process::exit(1);
+        stop_starting(&texts::log_unusable(&log), &e);
     }
     match glassdeck_platform::preferences::locale() {
         Ok(locale) => glassdeck_luau::set_locale(locale),
@@ -321,7 +331,12 @@ fn main() {
             app.manage(lsp::Sessions::new(move |output| {
                 let emitted = match output {
                     lsp::Output::Message(message) => message.emit(&lsp_events),
-                    lsp::Output::Exited(exited) => exited.emit(&lsp_events),
+                    lsp::Output::Exited { session, problem } => {
+                        if let Some(problem) = problem {
+                            logged("running a language server", &anyhow!("{problem}"), ());
+                        }
+                        lsp::LspExited { session }.emit(&lsp_events)
+                    }
                 };
                 if let Err(e) = emitted {
                     eprintln!("emitting a language server event: {e}");

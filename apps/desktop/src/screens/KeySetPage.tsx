@@ -4,7 +4,7 @@ import { ButtonLink, Inline, Input, QuietLink, Stack, Text, Title } from "../ui"
 import { KeyFaceTile } from "../components/KeyFaceTile";
 import { Problem } from "../components/Problem";
 import { itemsOf, keysLabel, useFaces, useKeySets, whatKeyDoes } from "../keyLayers";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { matchesQuery } from "../search";
 import { t } from "../texts";
 

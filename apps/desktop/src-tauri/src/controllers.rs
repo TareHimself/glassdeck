@@ -117,7 +117,7 @@ mod tests {
         let made = create_controller(&root).unwrap();
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::native::native_libraries().unwrap()).unwrap();
         let checked = glassdeck_slang::pack::controller_problems(&luau, &root.join(&made.id)).unwrap();
-        assert_eq!(checked.check.problems, Vec::<String>::new());
+        assert_eq!(checked.check.lines(), Vec::<String>::new());
         fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -37,7 +37,7 @@ pub enum Ran {
     Widget(Box<Widget>, Dims),
     Background(Box<Background>),
     Effect(Box<Effect>),
-    KeySet(KeySheet),
+    KeySet(Box<KeySheet>),
     Layer(Box<OneLayer>),
 }
 
@@ -72,7 +72,7 @@ pub fn run_package(package: &Package, asked: &Asked, studio: &mut Studio) -> Res
         Kind::KeySet(_) => {
             let sheet = KeySheet::start(package, options, studio)?;
             let presses = request::presses(given, run_for, |key| sheet.find(key))?;
-            Ran::KeySet(played(sheet, &presses, run_for)?)
+            Ran::KeySet(Box::new(played(sheet, &presses, run_for)?))
         }
         Kind::Controller(_) => bail!("{} is a controller. `test_controller` runs one and says which key layers it turns on", package.id),
         Kind::Layer(_) => {

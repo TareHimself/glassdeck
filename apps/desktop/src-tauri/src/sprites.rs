@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use glassdeck_package::{MAX_CELL_SIDE, SpriteFile, SpriteSheet, SpriteSheetName, png_size, ResourceName, path_key};
+use glassdeck_package::{MAX_CELL_SIDE, SpriteFile, SpriteProblem, SpriteSheet, SpriteSheetName, png_size, ResourceName, path_key};
 use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
@@ -16,6 +16,8 @@ use serde_json::{Map, Value, json};
 use specta::Type;
 
 use crate::library::{LibraryError, io};
+use crate::logged::logged;
+use crate::resources::{ResourceError, invalid};
 
 /// Most a deck's sprite part is across and down, unless one cell is bigger
 const PART_SIDE: u32 = 1024;
@@ -25,10 +27,6 @@ const MAX_GIF_BYTES: u64 = 8 * 1024 * 1024;
 const SHORT_GIF_DELAY_MS: u32 = 10;
 const SHORT_GIF_SHOWN_MS: u32 = 100;
 const SHEET_SUFFIX: &str = ".sprite.json";
-
-fn invalid(reason: impl Into<String>) -> LibraryError {
-    LibraryError::InvalidResource { reason: reason.into() }
-}
 
 /// One part of a sprite, as the gallery draws it: `columns` by `rows` cells.
 #[derive(Clone, Debug, Serialize, Type)]
@@ -52,15 +50,26 @@ pub enum SpriteView {
         delay: u32,
     },
     Broken {
-        reason: String,
+        problem: BrokenSprite,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum BrokenSprite {
+    Mistake { problem: SpriteProblem },
+    /// The log says why
+    Unreadable,
 }
 
 /// The sprite whose sheet is at `path` in a half (`half_root`).
 pub fn view(half_root: &Path, path: &str) -> SpriteView {
     match read_view(half_root, path) {
         Ok(view) => view,
-        Err(e) => SpriteView::Broken { reason: format!("{e:#}") },
+        Err(e) => {
+            let problem = e.downcast_ref::<SpriteProblem>().map_or(BrokenSprite::Unreadable, |problem| BrokenSprite::Mistake { problem: problem.clone() });
+            logged(&format!("reading {path}"), &e, SpriteView::Broken { problem })
+        }
     }
 }
 
@@ -69,7 +78,7 @@ fn read_view(half_root: &Path, path: &str) -> anyhow::Result<SpriteView> {
     let name = SpriteSheetName::of(ResourceName::parse(path)?)?;
     let found = name.parts(|part| {
         let Ok(bytes) = fs::read(half_root.join(part.as_str())) else { return Ok(None) };
-        let size = png_size(&bytes).ok_or_else(|| anyhow::anyhow!("{} isn't a PNG", part.as_str()))?;
+        let size = png_size(&bytes).ok_or_else(|| SpriteProblem::PartIsNoPng { part: part.as_str().to_owned() })?;
         Ok(Some((part.as_str().to_owned(), size)))
     });
     let (paths, sizes): (Vec<String>, Vec<(u32, u32)>) = found.collect::<anyhow::Result<Vec<_>>>()?.into_iter().unzip();
@@ -80,9 +89,8 @@ fn read_view(half_root: &Path, path: &str) -> anyhow::Result<SpriteView> {
 
 /// A sprite's parts, beside its sheet, numbered from 1 for as long as they're there.
 pub fn part_paths(half_root: &Path, sheet: &str) -> Result<Vec<String>, LibraryError> {
-    let name = ResourceName::parse(sheet).and_then(SpriteSheetName::of).map_err(|e| invalid(format!("{e:#}")))?;
-    let found = name.parts(|part| Ok(half_root.join(part.as_str()).is_file().then(|| part.as_str().to_owned())));
-    found.collect::<anyhow::Result<_>>().map_err(|e| invalid(format!("{e:#}")))
+    let name = SpriteSheetName::of(crate::resources::resource_path(sheet)?).map_err(|problem| invalid(ResourceError::Sprite { file: sheet.to_owned(), problem }))?;
+    name.parts(|part| Ok(half_root.join(part.as_str()).is_file().then(|| part.as_str().to_owned()))).collect()
 }
 
 pub fn is_sheet(path: &str) -> bool {
@@ -96,11 +104,13 @@ struct GifFrames {
     frames: Vec<(RgbaImage, u32)>,
 }
 
-fn decode_gif(bytes: &[u8]) -> Result<GifFrames, LibraryError> {
-    let decoder = GifDecoder::new(Cursor::new(bytes)).map_err(|e| invalid(format!("reading the GIF: {e}")))?;
+fn decode_gif(source: &Path) -> Result<GifFrames, LibraryError> {
+    let bytes = read_gif(source)?;
+    let unreadable = |e: image::ImageError| logged(&format!("reading {}", source.display()), &e.into(), LibraryError::InvalidResource { problem: ResourceError::GifUnreadable { file: name_of(source) } });
+    let decoder = GifDecoder::new(Cursor::new(bytes)).map_err(unreadable)?;
     let mut frames: Vec<(RgbaImage, u32)> = Vec::new();
     for frame in decoder.into_frames() {
-        let frame = frame.map_err(|e| invalid(format!("reading the GIF: {e}")))?;
+        let frame = frame.map_err(unreadable)?;
         let (numerator, denominator) = frame.delay().numer_denom_ms();
         let ms = (numerator as f64 / f64::from(denominator.max(1))).round() as u32;
         let ms = if ms <= SHORT_GIF_DELAY_MS { SHORT_GIF_SHOWN_MS } else { ms };
@@ -110,14 +120,14 @@ fn decode_gif(bytes: &[u8]) -> Result<GifFrames, LibraryError> {
             _ => frames.push((picture, ms)),
         }
     }
-    let (width, height) = frames.first().map(|(p, _)| p.dimensions()).ok_or_else(|| invalid("the GIF has no frames"))?;
+    let (width, height) = frames.first().map(|(p, _)| p.dimensions()).ok_or_else(|| invalid(ResourceError::GifWithoutFrames { file: name_of(source) }))?;
     Ok(GifFrames { width, height, frames })
 }
 
 fn read_gif(source: &Path) -> Result<Vec<u8>, LibraryError> {
     let len = fs::metadata(source).map_err(io(format!("reading {}", source.display())))?.len();
     if len > MAX_GIF_BYTES {
-        return Err(invalid(format!("{} is too big to add", source.display())));
+        return Err(invalid(ResourceError::GifTooBig { file: name_of(source), megabytes: (MAX_GIF_BYTES / 1024 / 1024) as u32 }));
     }
     fs::read(source).map_err(io(format!("reading {}", source.display())))
 }
@@ -126,7 +136,7 @@ fn png_bytes(picture: &RgbaImage) -> Result<Vec<u8>, LibraryError> {
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes)
         .write_image(picture.as_raw(), picture.width(), picture.height(), image::ExtendedColorType::Rgba8)
-        .map_err(|e| invalid(format!("writing a PNG: {e}")))?;
+        .map_err(crate::library::failed(crate::library::LibraryTask::SavePicture))?;
     Ok(bytes)
 }
 
@@ -145,8 +155,7 @@ pub struct GifFacts {
 }
 
 pub fn gif_facts(half_dir: &Path, source: &Path) -> Result<GifFacts, LibraryError> {
-    let bytes = read_gif(source)?;
-    let gif = decode_gif(&bytes)?;
+    let gif = decode_gif(source)?;
     let first = png_bytes(&gif.frames[0].0)?;
     Ok(GifFacts {
         name: free_stem(half_dir, &stem_of(source)?),
@@ -170,7 +179,7 @@ pub enum GifAs {
 
 /// Adds the GIF at `source` to `half_dir`, and gives back the path it got there.
 pub fn add_gif(half_dir: &Path, prefix: &str, source: &Path, how: GifAs) -> Result<String, LibraryError> {
-    let gif = decode_gif(&read_gif(source)?)?;
+    let gif = decode_gif(source)?;
     let stem = free_stem(half_dir, &stem_of(source)?);
     fs::create_dir_all(half_dir).map_err(io(format!("creating {}", half_dir.display())))?;
     let write = |name: &str, bytes: &[u8]| fs::write(half_dir.join(name), bytes).map_err(io(format!("writing {name}")));
@@ -183,7 +192,7 @@ pub fn add_gif(half_dir: &Path, prefix: &str, source: &Path, how: GifAs) -> Resu
         GifAs::Sprite { width, height } => {
             let cell = (width, height);
             if !(1..=MAX_CELL_SIDE).contains(&width) || !(1..=MAX_CELL_SIDE).contains(&height) {
-                return Err(invalid(format!("a frame can't be {width} × {height}")));
+                return Err(invalid(ResourceError::FrameSize { width, height, longest: MAX_CELL_SIDE }));
             }
             let frames: Vec<(RgbaImage, u32)> = gif
                 .frames
@@ -247,15 +256,18 @@ fn sheet_json((w, h): (u32, u32), cells: u32, delays: &[u32]) -> Vec<u8> {
 pub fn set_timing(half_root: &Path, path: &str, delays: &[u32]) -> Result<(), LibraryError> {
     let file = half_root.join(path);
     let read = fs::read(&file).map_err(io(format!("reading {path}")))?;
-    SpriteSheet::parse(&read).map_err(|e| invalid(format!("{path}: {e:#}")))?;
-    let SpriteView::Ready { delays: before, .. } = view(half_root, path) else { return Err(invalid(format!("{path} can't be read"))) };
+    SpriteSheet::parse(&read).map_err(|problem| invalid(ResourceError::Sprite { file: path.to_owned(), problem }))?;
+    let before = match view(half_root, path) {
+        SpriteView::Ready { delays, .. } => delays,
+        SpriteView::Broken { problem } => return Err(invalid(broken(path, problem))),
+    };
     if delays.len() != before.len() {
-        return Err(invalid(format!("{path} has {} frames, not {}", before.len(), delays.len())));
+        return Err(invalid(ResourceError::DelayCount { file: path.to_owned(), frames: before.len() as u32, delays: delays.len() as u32 }));
     }
     if delays.contains(&0) {
-        return Err(invalid("a frame's delay is at least 1 ms"));
+        return Err(invalid(ResourceError::NoDelay));
     }
-    let mut json: Map<String, Value> = serde_json::from_slice(&read).map_err(|e| invalid(format!("{path}: {e}")))?;
+    let mut json: Map<String, Value> = serde_json::from_slice(&read).map_err(crate::library::internal("reading a sprite"))?;
     let (delay, differ) = common_delay(delays);
     json.insert("delay".into(), json!(delay));
     json.remove("delays");
@@ -278,25 +290,25 @@ pub struct Cutting {
 /// Makes the PNG at `path` a sprite: it becomes `<stem>.sprite.1.png`, beside a new `<stem>.sprite.json`.
 /// Gives back the sheet's path.
 pub fn use_as_sprite(half_root: &Path, path: &str, cutting: Cutting) -> Result<String, LibraryError> {
-    let stem = path.strip_suffix(".png").filter(|_| SpriteFile::of(path).is_none()).ok_or_else(|| invalid(format!("{path} isn't a PNG of its own")))?;
+    let stem = path.strip_suffix(".png").filter(|_| SpriteFile::of(path).is_none()).ok_or_else(|| invalid(ResourceError::PartOfASprite { file: path.to_owned() }))?;
     let Cutting { across, down, frames, delay } = cutting;
     let source = half_root.join(path);
     let bytes = fs::read(&source).map_err(io(format!("reading {path}")))?;
-    let (w, h) = png_size(&bytes).ok_or_else(|| invalid(format!("{path} isn't a PNG")))?;
+    let (w, h) = png_size(&bytes).ok_or_else(|| invalid(ResourceError::NotAPng { file: path.to_owned() }))?;
     if across == 0 || down == 0 || w % across != 0 || h % down != 0 {
-        return Err(invalid(format!("{w} × {h} doesn't split into {across} across and {down} down")));
+        return Err(invalid(ResourceError::UnevenSplit { file: path.to_owned(), width: w, height: h, across, down }));
     }
     let cells = across * down;
     if !(1..=cells).contains(&frames) {
-        return Err(invalid(format!("{frames} frames don't fit in {cells} cells")));
+        return Err(invalid(ResourceError::FrameCount { frames, cells }));
     }
     if delay == 0 {
-        return Err(invalid("a frame's delay is at least 1 ms"));
+        return Err(invalid(ResourceError::NoDelay));
     }
     let (sheet, part) = (format!("{stem}{SHEET_SUFFIX}"), format!("{stem}.sprite.1.png"));
     for taken in [&sheet, &part] {
         if half_root.join(taken).exists() {
-            return Err(invalid(format!("{taken} is already there")));
+            return Err(invalid(ResourceError::AlreadyExists { file: taken.clone() }));
         }
     }
     let mut json = Map::new();
@@ -307,12 +319,23 @@ pub fn use_as_sprite(half_root: &Path, path: &str, cutting: Cutting) -> Result<S
     json.insert("delay".into(), json!(delay));
     fs::rename(&source, half_root.join(&part)).map_err(io(format!("renaming {path}")))?;
     fs::write(half_root.join(&sheet), serde_json::to_vec_pretty(&Value::Object(json)).expect("JSON of numbers")).map_err(io(format!("writing {sheet}")))?;
-    if let SpriteView::Broken { reason } = view(half_root, &sheet) {
+    if let SpriteView::Broken { problem } = view(half_root, &sheet) {
         fs::remove_file(half_root.join(&sheet)).map_err(io(format!("removing {sheet}")))?;
         fs::rename(half_root.join(&part), &source).map_err(io(format!("renaming {part} back")))?;
-        return Err(invalid(reason));
+        return Err(invalid(broken(&sheet, problem)));
     }
     Ok(sheet)
+}
+
+fn broken(sheet: &str, problem: BrokenSprite) -> ResourceError {
+    match problem {
+        BrokenSprite::Mistake { problem } => ResourceError::Sprite { file: sheet.to_owned(), problem },
+        BrokenSprite::Unreadable => ResourceError::SpriteUnreadable { file: sheet.to_owned() },
+    }
+}
+
+fn name_of(source: &Path) -> String {
+    source.file_name().unwrap_or(source.as_os_str()).to_string_lossy().into_owned()
 }
 
 fn stem_of(source: &Path) -> Result<String, LibraryError> {

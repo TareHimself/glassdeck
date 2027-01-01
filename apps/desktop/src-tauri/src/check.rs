@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow};
 use glassdeck_mcp::{CheckReport, Place, Problem};
 use glassdeck_package::{MANIFEST, QualifiedId};
 
-use problem::error_at;
+use problem::{error_at, mistake};
 use project::{FoundPackage, LAYERS_FOLDER, OLD_LAYER_EXTENSION, Project, name_of};
 
 use crate::projects::{find_in_library, package_id};
@@ -65,7 +65,7 @@ fn old_layer(file: &Path) -> Problem {
     let id = name.strip_suffix(OLD_LAYER_EXTENSION).unwrap_or(&name).to_owned();
     let place = Place::File { file: format!("{LAYERS_FOLDER}/{name}"), line: None, column: None };
     let message = "a layer is a package now. Use `make` with kind \"layer\", put this file's `sets` under `details` in the new manifest.json and its `slots` in the sub-layer main, then delete this file";
-    error_at(&id, place, message.to_owned())
+    error_at(&id, place, mistake("old_layer", None), message)
 }
 
 /// Glassdeck keeps one package per id, so of two with the same one, only one could be in the library.
@@ -73,7 +73,7 @@ fn repeated_ids(packages: &[FoundPackage]) -> Vec<Problem> {
     let repeats = packages.iter().enumerate().filter_map(|(at, package)| Some((packages[..at].iter().find(|before| before.id == package.id)?, package)));
     let problem = |(first, repeat): (&FoundPackage, &FoundPackage)| {
         let manifest = Place::File { file: MANIFEST.to_owned(), line: None, column: None };
-        error_at(&repeat.id, manifest, format!("the folders {} and {} have the same id", name_of(&first.path), name_of(&repeat.path)))
+        error_at(&repeat.id, manifest, mistake("repeated_id", Some(&repeat.id)), format!("the folders {} and {} have the same id", name_of(&first.path), name_of(&repeat.path)))
     };
     repeats.map(problem).collect()
 }

@@ -460,7 +460,7 @@ fn refuse_host_only_on_the_keyboard(active: &ActiveTheme, held: &ActivePackages)
     let id = &active.background.package;
     let Some((board, _)) = held.board(id).filter(|_| active.runs_on == RunsOn::Keyboard) else { return Ok(()) };
     if glassdeck_package::Board::open(&board)?.host_only() {
-        return Err(crate::error::bad_request(format!("Murrine can't compile {id}, so only this device can draw it")));
+        return Err(crate::error::broken_package(id.as_str(), format!("Murrine can't compile {id}, so only this device can draw it")));
     }
     Ok(())
 }
@@ -758,6 +758,35 @@ mod tests {
     #[test]
     fn the_log_starts_over_for_a_package_once_the_keyboard_has_its_new_version() {
         assert_eq!(log_after_an_upload("log", |target| Message::PutDone { target }), ["new"]);
+    }
+
+    #[test]
+    fn a_refusal_names_the_package_it_is_about() {
+        let refusal = |error: anyhow::Error| {
+            let refused = error.downcast::<crate::error::Refused>().unwrap();
+            (refused.code, refused.package.unwrap())
+        };
+        let id = "widget.local.user.clock";
+        let (scratch, api, _commands) = api("names", &starting());
+        let pushed = crate::active::tests::widget(&scratch.0, "clock", "return 1");
+        let placed = ThemeWidget { package: id.into(), x: 0, y: 0, w: 64, h: 32, options: Default::default() };
+        let theme = Theme { widgets: vec![placed], ..starting() };
+        let push = |deck: &str, board: &str| {
+            let pair = glassdeck_api::PushedPackage { deck: deck.into(), board: board.into() };
+            ThemePush { theme: theme.clone(), packages: BTreeMap::from([(id.to_owned(), pair)]) }
+        };
+        let mixed_up = api.apply_theme(push(&pushed.board, &pushed.board)).unwrap_err();
+        assert_eq!(refusal(mixed_up), (ErrorCode::BrokenPackage, id.to_owned()));
+
+        api.uplink.connect_for_test();
+        api.uplink.answered(Message::Inventory { packages: Vec::new() });
+        let refused = std::thread::scope(|scope| {
+            let applying = scope.spawn(|| api.apply_theme(push(&pushed.deck, &pushed.board)));
+            let target = api.uplink.send_upload_for_test();
+            api.uplink.answered(Message::PutRefused { target, reason: "the disk is full".into() });
+            applying.join().unwrap().unwrap_err()
+        });
+        assert_eq!(refusal(refused), (ErrorCode::KeyboardRefused, id.to_owned()));
     }
 
     #[test]

@@ -29,7 +29,7 @@ fn answer_one(listener: &TcpListener) -> String {
         socket.read_exact(&mut byte).unwrap();
         request.push(byte[0]);
     }
-    let body = serde_json::to_string(&ApiError { code: ErrorCode::Unavailable, error: ANSWER.into() }).unwrap();
+    let body = serde_json::to_string(&ApiError { code: ErrorCode::Unavailable, error: ANSWER.into(), package: None }).unwrap();
     write!(socket, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     String::from_utf8(request).unwrap()
 }

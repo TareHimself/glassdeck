@@ -26,7 +26,7 @@ use glassdeck_widget::key_set::KeySet;
 use glassdeck_widget::keys::{NamedKey, ShownKey};
 
 use crate::effect_preview::{LAYOUT, still_key};
-use crate::library::{self, create_package, write_files, NewPackage, failed, first_version, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage};
+use crate::library::{self, create_package, write_files, NewPackage, first_version, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage};
 use crate::revision::{self, Saved};
 
 pub use layer::{Layer, LayerItem, LayerList, LayerScripts, Placed, SubLayer, SubLayerKeys, create_layer, import_layer, key_sets_of, list_layers, open_layer, read_layer_scripts, save_layer, save_layer_scripts, sub_layer_name_problem, write_layer};
@@ -152,7 +152,7 @@ pub fn save_key_set(root: &Path, id: &QualifiedId, opened: &str, edit: SourceEdi
 
 fn set_designed(manifest: &mut Map<String, Json>, designed: &[DesignedKey]) -> Result<(), LibraryError> {
     let details = manifest.entry("details").or_insert_with(|| Json::Object(Map::new()));
-    let Json::Object(details) = details else { return Err(failed("saving a key set")(anyhow!("the manifest's details aren't an object"))) };
+    let Json::Object(details) = details else { return Err(library::internal("saving a key set")(anyhow!("the manifest's details aren't an object"))) };
     if designed.is_empty() {
         details.remove("designed");
     } else {
@@ -169,10 +169,10 @@ fn designed_details(designed: Vec<DesignedKeyEdit>) -> Result<Vec<DesignedKey>, 
         .map(|key| {
             let (id, title) = (key.id.trim().to_owned(), key.title.trim().to_owned());
             if title.is_empty() {
-                return Err(LibraryError::InvalidTitle { reason: "Give each designed key a title".into() });
+                return Err(LibraryError::DesignedKeyUntitled { id });
             }
             if id.is_empty() || !seen.insert(id.clone()) {
-                return Err(LibraryError::InvalidId { reason: format!("Each designed key needs its own id, and {id:?} isn't") });
+                return Err(LibraryError::DesignedKeyId { id });
             }
             Ok(DesignedKey { id, title, look: key.design.look, tint: key.design.tint })
         })
@@ -191,11 +191,15 @@ pub struct OnKey {
     pub with_fn: bool,
 }
 
+fn drawing<E: Into<anyhow::Error>>(set: &QualifiedId) -> impl FnOnce(E) -> LibraryError {
+    library::failed(library::LibraryTask::DrawKeys { id: set.to_string() })
+}
+
 /// What a layer puts on a key, as it draws there, with that layer's values for its set.
 pub fn draw_placed_key(root: &Path, on: &OnKey, placed: Placed, set_options: Map<String, Json>, size: (u32, u32), scratch: &Path) -> Result<String, LibraryError> {
     let placed = PlacedKey::from(placed);
     let set = library::parse_id(placed.set())?;
-    let key = KeyId::parse(&on.id).map_err(|e| failed("finding the key to draw on")(e.into()))?;
+    let key = KeyId::parse(&on.id).map_err(drawing(&set))?;
     let on = named_key(key, if on.with_fn { FwLayer::Fn } else { FwLayer::Base });
     let id = placed.id().to_owned();
     let options = match placed {
@@ -217,7 +221,7 @@ fn named_key(id: KeyId, layer: FwLayer) -> NamedKey {
 
 fn draw_alone(root: &Path, id: &QualifiedId, shown: ShownKey, pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
-    let png = alone_png(&folder, id, shown, pressed, scratch).map_err(failed("drawing a key"))?;
+    let png = alone_png(&folder, id, shown, pressed, scratch).map_err(drawing(id))?;
     Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
 }
 
@@ -236,18 +240,19 @@ pub struct DrawnKey {
 /// Every key of the saved set, each drawn once at `w` by `h` pixels.
 pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch: &Path) -> Result<Vec<DrawnKey>, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
-    let keys = declared(&folder, id, scratch).map_err(failed("reading a key set's keys"))?;
+    let keys = declared(&folder, id, scratch).map_err(drawing(id))?;
     let shown = keys
         .iter()
         .enumerate()
         .map(|(slot, key)| ShownKey { slot, on: preview_key(), id: key.id.clone(), options: Arc::default(), set_options: Arc::default(), size: (w, h) })
         .collect();
-    let drawn = with_board(&folder, id, scratch, |installed| KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font())).map_err(failed("drawing a key set"))?;
+    let drawn = with_board(&folder, id, scratch, |installed| KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font()));
     drawn
+        .map_err(drawing(id))?
         .into_iter()
         .map(|(key, pixmap)| Ok(DrawnKey { key, face: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(pixmap.encode_png()?)) }))
         .collect::<anyhow::Result<_>>()
-        .map_err(failed("drawing a key set"))
+        .map_err(drawing(id))
 }
 
 /// Runs `run` in a new folder under `scratch`, then removes it: several keys of one set draw at once.
@@ -490,7 +495,7 @@ mod tests {
             DesignedKeyEdit { id: "a".into(), title: "A".into(), design: design.clone() },
             DesignedKeyEdit { id: "a".into(), title: "B".into(), design },
         ];
-        assert!(matches!(save_key_set(&root, &id, &revision, edit.clone(), twice, &scratch), Err(LibraryError::InvalidId { .. })));
+        assert!(matches!(save_key_set(&root, &id, &revision, edit.clone(), twice, &scratch), Err(LibraryError::DesignedKeyId { id }) if id == "a"));
         assert!(save_key_set(&root, &id, &revision, edit, Vec::new(), &scratch).unwrap().summary.keys.is_empty(), "taking them all out empties the set");
         fs::remove_dir_all(&root).unwrap();
     }

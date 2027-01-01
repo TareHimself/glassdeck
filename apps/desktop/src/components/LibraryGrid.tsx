@@ -3,7 +3,8 @@ import { GridHoverPlay, useHoverPlay } from "./hoverPlay";
 import styles from "./LibraryGrid.module.css";
 import { PlainButton, Text } from "../ui";
 import type { LibraryError, UnreadablePackage } from "../bindings";
-import { describeLibraryError, describeUnreadable, type Listed } from "../library";
+import { type Listed } from "../library";
+import { describeLibraryError, describeUnreadable } from "../libraryErrors";
 import { Problem } from "./Problem";
 
 /** Cards in as many columns of at least `minColWidth` as fit. One of them plays at a time. */

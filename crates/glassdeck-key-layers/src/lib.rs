@@ -11,6 +11,7 @@ use specta::Type;
 
 pub mod details;
 pub mod doc;
+pub mod error;
 pub mod preview;
 pub mod sub_layers;
 

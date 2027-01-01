@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from "react-router";
 import { commands, type ControllerSummary, type LayerItem, type LayerPriority, type StackEntry, type Theme } from "../bindings";
 import { setDraft } from "../draft";
 import { dropped, itemsOf, keysLabel, priorityOf, PRIORITIES, unreadableLayers, useKeySets, useLayers, type DropTarget } from "../keyLayers";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { useStoppedLayers } from "../glassdeckd";
 import { stackOf, type OverviewTab, type View } from "./OverviewPicture";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
@@ -170,7 +170,7 @@ function LayerStack({ view, stack, layers, unreadable, selected, hasController, 
                     </div>
                     {stopped.has(entry.layer) && (
                       <div role="alert" className={styles.stopped}>
-                        {t("keyLayers.stopped", { error: stopped.get(entry.layer)?.replace(/\.$/, "") ?? "" })}
+                        {t("keyLayers.stopped")}
                       </div>
                     )}
                     {isSelected && (

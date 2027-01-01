@@ -14,12 +14,13 @@ use glassdeck_mcp::{Answer, ApplyAnswer, ApplyRequest};
 use serde::Serialize;
 use specta::Type;
 
-pub use open_question::{ApplyQuestion, OpenQuestion, Pressed};
+pub use open_question::{ApplyFailure, ApplyQuestion, OpenQuestion, Pressed};
 #[cfg(test)]
 pub use open_question::Stage;
 
 use crate::check::Folders;
 use crate::projects::RunningApp;
+use crate::logged::logged;
 use open_question::{Asked, Outcome};
 use proposal::Proposal;
 
@@ -130,7 +131,7 @@ fn press_apply(id: u32, folders: impl FnOnce() -> Result<Folders>, app: &dyn Run
         Ok(false) => Ok(false),
         Err(e) => {
             question.press(id, Pressed::Apply)?;
-            question.press(id, Pressed::ApplyFailed { why: for_the_user(&e) })?;
+            question.press(id, Pressed::ApplyFailed { why: logged("applying what an AI asked", &e, ApplyFailure::CantApplyNow { why: for_the_user(&e) }) })?;
             Ok(false)
         }
     }
