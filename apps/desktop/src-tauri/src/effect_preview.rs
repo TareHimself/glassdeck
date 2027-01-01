@@ -373,7 +373,11 @@ impl Boards {
         }
         let board = slot.join("preview.board");
         let deck = pack_folder(&copy, &slot.join("preview.deck"))?;
-        drop(deck.write_board(&board, LoadWhenNeeded::new(|| self.compilers(), glassdeck_proto::RunsOn::Keyboard), glassdeck_package::BoardPictures::AsTheyAre)?);
+        let mut warnings = Vec::new();
+        let compilers = LoadWhenNeeded::new(|| self.compilers(), glassdeck_proto::RunsOn::Keyboard, &mut warnings);
+        let made = deck.write_board(&board, compilers, glassdeck_package::BoardPictures::AsTheyAre);
+        crate::script_log::warnings(&deck.id().to_string(), &warnings);
+        drop(made?);
         Ok(Some(board))
     }
 
@@ -387,7 +391,7 @@ impl Boards {
 }
 
 /// Starts the effect on `board`, or the ring without one.
-pub(crate) fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<PreviewEffect> {
+pub(crate) fn open(board: Option<&Path>, canvas: &Canvas, print: Print) -> Result<PreviewEffect> {
     let Some(board) = board else { return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::BuiltIn), screen: Screen::new(layer_size()) }) };
     let package = Board::open(board)?;
     if package.manifest().effect().map(|details| details.program) != Some(EffectProgram::Shader) {
@@ -450,7 +454,7 @@ fn ready(canvas: &mut Option<Canvas>) -> Result<&mut Canvas> {
 
 /// Starts the effect from `source`'s board in `slot`, with the `.deck` it was made from, which holds
 /// its host half.
-fn start(boards: &mut Boards, canvas: &mut Option<Canvas>, slot: &str, source: EffectSource, print: Option<Print>) -> Result<(PreviewEffect, Option<PathBuf>)> {
+fn start(boards: &mut Boards, canvas: &mut Option<Canvas>, slot: &str, source: EffectSource, print: Print) -> Result<(PreviewEffect, Option<PathBuf>)> {
     let board = boards.make(slot, source)?;
     let effect = open(board.as_deref(), ready(canvas)?, print)?;
     Ok((effect, board.map(|board| board.with_extension("deck"))))
@@ -528,7 +532,7 @@ impl PreviewThread {
         self.stop();
         let printer = self.app.clone();
         let print: Print = Rc::new(move |text| emit(&printer, run, EffectPreviewChange::Log { text }));
-        match start(&mut self.boards, &mut self.canvas, "live", source, Some(Rc::clone(&print))) {
+        match start(&mut self.boards, &mut self.canvas, "live", source, Rc::clone(&print)) {
             Ok((effect, deck)) => {
                 let options = serde_json::Map::new();
                 let start = HostStart { services: &self.services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: Some(Arc::clone(&self.wake)), options: &options };
@@ -559,7 +563,7 @@ impl PreviewThread {
     }
 
     fn still(&mut self, source: EffectSource) -> Result<Option<EffectPicture>> {
-        let (mut effect, _) = start(&mut self.boards, &mut self.canvas, "still", source, None)?;
+        let (mut effect, _) = start(&mut self.boards, &mut self.canvas, "still", source, crate::script_log::printer("key effect still"))?;
         let canvas = self.canvas.as_mut().expect("starting made it");
         let drawn = still(canvas, &mut effect);
         effect.close(canvas);
@@ -621,7 +625,7 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("glassdeck-effect-{name}-{}", std::process::id()));
         let mut boards = Boards { scratch: scratch.clone(), native: Some(native()), compilers: None };
         let mut canvas = None;
-        let (mut effect, _) = start(&mut boards, &mut canvas, "still", source, None).unwrap();
+        let (mut effect, _) = start(&mut boards, &mut canvas, "still", source, glassdeck_luau::no_print()).unwrap();
         let canvas = canvas.as_mut().expect("starting made it");
         let picture = still(canvas, &mut effect).unwrap();
         effect.close(canvas);
@@ -658,9 +662,9 @@ end)
         let mut boards = Boards { scratch: scratch.join("boards"), native: None, compilers: None };
         let mut canvas = None;
         let source = EffectSource::Folder { folder: folder.clone(), edit: None };
-        let (mut effect, deck) = start(&mut boards, &mut canvas, "host", source, None).unwrap();
+        let (mut effect, deck) = start(&mut boards, &mut canvas, "host", source, glassdeck_luau::no_print()).unwrap();
         let services = Services::new(Media::nothing(), Stores::in_memory());
-        let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print: Rc::new(|_| {}), wake: None, options: &serde_json::Map::new() };
+        let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print: glassdeck_luau::no_print(), wake: None, options: &serde_json::Map::new() };
         let mut host = host_half(&deck.unwrap(), start).unwrap();
         assert!(host.is_some(), "the effect has a host half");
         let canvas = canvas.as_mut().expect("starting made it");

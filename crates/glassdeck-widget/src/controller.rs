@@ -63,16 +63,15 @@ struct Live {
 }
 
 impl Controller {
-    /// Never fails: a controller whose script can't start turns nothing on and logs why.
-    /// `print` takes what the script prints, instead of the process's own output.
-    pub fn start(installed: Installed, names: BTreeSet<String>, print: Option<Print>) -> Self {
-        let run = ScriptRun::start(label(&installed), || Live::start(&installed, names, print));
+    /// Never fails: a controller whose script can't start turns nothing on, and `error` says why.
+    pub fn start(installed: Installed, names: BTreeSet<String>, print: Print) -> Self {
+        let run = ScriptRun::start(|| Live::start(&installed, names, print));
         Self { installed, run, taken: BTreeSet::new() }
     }
 
     /// One that isn't run, because its package is blocked.
     pub fn blocked(installed: Installed, error: &str) -> Self {
-        Self { run: ScriptRun::blocked(label(&installed), error), installed, taken: BTreeSet::new() }
+        Self { run: ScriptRun::blocked(error), installed, taken: BTreeSet::new() }
     }
 
     /// The theme's Controlled layers are now called `names`. A name that's gone stays on, harmlessly,
@@ -105,12 +104,8 @@ impl Controller {
     }
 }
 
-fn label(installed: &Installed) -> String {
-    format!("controller {}", installed.package.id())
-}
-
 impl Live {
-    fn start(installed: &Installed, names: BTreeSet<String>, print: Option<Print>) -> Result<Self> {
+    fn start(installed: &Installed, names: BTreeSet<String>, print: Print) -> Result<Self> {
         let package = &installed.package;
         let source = package.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", package.id()))?;
         let bridge = package.bridge_script()?;
@@ -184,6 +179,8 @@ mod tests {
 
     use glassdeck_package::{Board, NothingToCompile, BoardPictures};
 
+    use glassdeck_luau::no_print;
+
     use super::*;
 
     fn installed(folder: &Path, keyboard: &str, bridge: &str) -> Installed {
@@ -214,7 +211,7 @@ mod tests {
             end)
         "#;
         let bridge = "export type focus = KeyboardState<string>";
-        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music", "Game"]), None);
+        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music", "Game"]), no_print());
         assert_eq!(controller.error(), None);
         assert_eq!(controller.take_on(), None, "nothing is on before the host says");
 
@@ -229,7 +226,7 @@ mod tests {
     #[test]
     fn a_name_the_theme_lacks_stops_the_controller_and_says_which_it_has() {
         let folder = std::env::temp_dir().join(format!("glassdeck-controller-missing-{}", std::process::id()));
-        let controller = Controller::start(installed(&folder, "layers.controlled.Games:set_active(true)", ""), names(&["Music"]), None);
+        let controller = Controller::start(installed(&folder, "layers.controlled.Games:set_active(true)", ""), names(&["Music"]), no_print());
         let error = controller.error().unwrap();
         assert!(error.message.contains(r#"no Controlled layer called "Games"; it has Music"#), "{error}");
         fs::remove_dir_all(&folder).unwrap();
@@ -243,7 +240,7 @@ mod tests {
             bridge.on_focus(function(app) error("broke") end)
         "#;
         let bridge = "export type focus = KeyboardState<string>";
-        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music"]), None);
+        let mut controller = Controller::start(installed(&folder, script, bridge), names(&["Music"]), no_print());
         assert_eq!(controller.take_on(), Some(names(&["Music"])));
         assert_eq!(controller.take_on(), None);
 

@@ -105,7 +105,7 @@ fn run(sample: &Sample) -> Vec<Shape> {
     let messages = read_messages(package.bridge_script().unwrap().as_deref()).unwrap();
     let (w, h) = sample.size;
     let widget = PlacedWidget { package: package.id().clone(), placement: Placement { x: 0, y: 0, w, h } };
-    let mut instance = Instance::start(0, &widget, Installed { package: Rc::new(package), modified: SystemTime::UNIX_EPOCH }, None, None);
+    let mut instance = Instance::start(&widget, Installed { package: Rc::new(package), modified: SystemTime::UNIX_EPOCH }, None, glassdeck_luau::no_print());
 
     let mut live = LiveCache::default();
     if sample.name == "now-playing" {
@@ -118,7 +118,7 @@ fn run(sample: &Sample) -> Vec<Shape> {
         instance.deliver_message(number, &encode(&message.shape, &carried(&message.shape, value)));
     }
     instance.tick(Instant::now(), Some(Duration::from_millis(16)));
-    let drawn = instance.draw(built_in_font(), &live, Drawing::Gpu);
+    let drawn = instance.draw(built_in_font(), &live, Drawing::Gpu).map(|look| look.drawn);
     assert_eq!(instance.error(), None, "{}", sample.name);
     let Some(Drawn::Scene(shapes)) = drawn else { panic!("{} didn't draw a scene", sample.name) };
     drop(instance);

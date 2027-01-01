@@ -14,6 +14,7 @@ use super::request::Package;
 use super::stack::Layer;
 use super::{Moment, Part, Studio};
 use crate::library::Dims;
+use crate::script_log;
 use crate::preview::{self, LogLevel, PreviewChange, Session, run_due};
 
 pub struct Widget {
@@ -23,7 +24,6 @@ pub struct Widget {
     size: Dims,
     /// Premultiplied ARGB; empty until it has drawn
     pixels: Vec<u32>,
-    stopped: bool,
     log: Log,
 }
 
@@ -42,7 +42,7 @@ impl Widget {
             }
         }));
         let running = preview::show(&session, slot, &package.folder, &[], size, options).map_err(|e| package.unbuildable(&e))?;
-        Ok(Self { id, session, running, size, pixels: Vec::new(), stopped: false, log })
+        Ok(Self { id, session, running, size, pixels: Vec::new(), log })
     }
 
     /// What it shows, with its top left corner at `x`, `y`.
@@ -63,9 +63,9 @@ impl Part for Widget {
         if let Some(pixels) = run_due(&self.session, &mut self.running, moment.now) {
             self.pixels = pixels;
         }
-        if !self.stopped && let Some(error) = self.running.instance.error() {
+        if let Some(error) = self.running.instance.take_stop() {
+            script_log::stopped(&self.id, &error);
             self.log.add(&self.id, LogKind::Error, error.to_string());
-            self.stopped = true;
         }
         Ok(())
     }

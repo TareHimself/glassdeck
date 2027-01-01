@@ -290,7 +290,10 @@ pub fn export_background(background: &PackageFolder, out: &Path, native: &Path) 
         Some(BackgroundKind::Canvas) => {
             let compilers = Compilers::load(native).map_err(crate::library::checker_unavailable)?;
             let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(crate::library::checker_unavailable)?;
-            pack_canvas(&compilers, &luau, folder, out).map_err(crate::library::failed(crate::library::LibraryTask::Pack { id: background.id.to_string() }))
+            let mut warnings = Vec::new();
+            let packed = pack_canvas(&compilers, &luau, folder, out, &mut warnings);
+            crate::script_log::warnings(&background.id.to_string(), &warnings);
+            packed.map_err(crate::library::failed(crate::library::LibraryTask::Pack { id: background.id.to_string() }))
         }
         Some(BackgroundKind::Video) => {
             videos::save_details(folder)?;

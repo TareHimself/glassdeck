@@ -14,7 +14,7 @@ use std::time::{Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use glassdeck_luau::messages::Sent;
-use glassdeck_luau::options::{Secrets, changed_secrets, read_secrets, read_values};
+use glassdeck_luau::options::{Secrets, changed_secrets, read_secrets};
 use glassdeck_luau::PackageResources;
 use glassdeck_luau::is_crash;
 use glassdeck_package::{is_blank_script, API, Blocked, Deck, QualifiedId, Unpromised};
@@ -82,7 +82,9 @@ pub fn start(parts: Parts, commands: Sender<HostCommand>, inbox: Receiver<HostCo
         .name("module host".into())
         .spawn(move || {
             let services = Services::new(media, Stores::kept_in(stores));
-            Host { script_log, ..Host::new(packages, theme, uplink, blocked, services, Arc::from(secrets::system()), wake) }.run(&inbox);
+            let mut host = Host::new(packages, theme, uplink, blocked, services, Arc::from(secrets::system()), wake);
+            host.script_log = script_log;
+            host.run(&inbox);
         })?;
     Ok(())
 }
@@ -624,8 +626,9 @@ impl Host {
         if changed.is_empty() {
             return;
         }
-        let chosen = read_values(&label, running.side.first(), running.entry.options.iter());
-        if let Err(e) = running.side.apply_options(&chosen, &secrets, Some(&changed)) {
+        let chosen = running.side.first().resolve_stored(&running.entry.options);
+        log_dropped_options(&label, &chosen.dropped);
+        if let Err(e) = running.side.apply_options(&chosen.values, &secrets, Some(&changed)) {
             self.failed_but_runs(&running.entry.package, &label, running.unpromised.as_ref(), &e);
         }
         running.secrets = secrets;
@@ -682,21 +685,42 @@ impl Host {
             resources: Some(PackageResources::of(package)),
             live: !is_layer,
             message_limit: (!matches!(target, ScriptTarget::Widget(_))).then_some(MAX_SCRIPT_PAYLOAD_LEN),
-            print: Some(Rc::new(move |text: String| {
+            print: Rc::new(move |text: String| {
                 println!("{printing}: {text}");
                 log.add_from_host(from.as_str(), ScriptOutput::Print, text);
-            })),
+            }),
             messages: package.bridge_script()?,
             wake: Some(Arc::clone(&self.wake)),
             package: Some(package.id().clone()),
         };
-        let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
+        let started = HostSide::start(sources, &self.services);
+        for store in self.services.stores.take_damaged() {
+            eprintln!("error: {store}");
+        }
+        let Some(side) = started? else { return Ok(None) };
         let secrets = read_secrets(self.secrets.as_ref(), package.id().as_str(), side.first())?;
         self.known_secrets.add(package.id().as_str(), secrets.values());
-        side.apply_options(&read_values(&label, side.first(), chosen.iter()), &secrets, None)?;
+        let chosen = side.first().resolve_stored(chosen);
+        log_dropped_options(&label, &chosen.dropped);
+        side.apply_options(&chosen.values, &secrets, None)?;
         side.set_keyboard(self.keyboard)?;
         println!("Module host: started {label}");
         Ok(Some((side, secrets)))
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        if let Err(e) = self.services.stores.write_all() {
+            eprintln!("error: saving a store: {e:#}");
+        }
+    }
+}
+
+/// `owner`: whose options they are.
+fn log_dropped_options(owner: &str, dropped: &[String]) {
+    for why in dropped {
+        eprintln!("Options: {owner}: {why}; the default applies");
     }
 }
 
@@ -784,6 +808,52 @@ mod tests {
         }
         assert_eq!(lines.len(), 3, "{lines:?}");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    const IN_CHILD: &str = "GLASSDECKD_TEST_LOGS";
+
+    /// What glassdeckd logs in the test called `name`, by running it again in a process of its own. `None` in
+    /// that process, where the test does what is logged.
+    fn log_of(name: &str) -> Option<String> {
+        if std::env::var_os(IN_CHILD).is_some() {
+            return None;
+        }
+        let run = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--nocapture"]).env(IN_CHILD, "1").output().unwrap();
+        let log = String::from_utf8(run.stderr).unwrap();
+        assert!(run.status.success(), "{name}: {log}");
+        Some(log)
+    }
+
+    #[test]
+    fn stored_options_that_no_longer_fit_are_in_the_log() {
+        let Some(log) = log_of("module_host::tests::stored_options_that_no_longer_fit_are_in_the_log") else {
+            let (mut host, folder) = host("stale-options", &[]);
+            pack_widget(&folder, &host.packages, "clock", &[("config.luau", "option('seconds', field.toggle(true))"), ("host.luau", "script.on_options(function() end)")]);
+            let package = QualifiedId::parse("widget.local.user.clock").unwrap();
+            let options = serde_json::json!({ "seconds": "sometimes", "colour": "red" }).as_object().cloned().unwrap();
+            host.theme.widgets.push((glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 }, theme::Entry { package, options }));
+            assert!(host.sync(Instant::now()));
+            fs::remove_dir_all(folder).unwrap();
+            return;
+        };
+        for option in ["seconds", "colour"] {
+            assert!(log.lines().any(|line| line.contains("widget.local.user.clock") && line.contains(option)), "no {option} in: {log}");
+        }
+    }
+
+    #[test]
+    fn a_store_that_cant_be_saved_is_in_the_log() {
+        let Some(log) = log_of("module_host::tests::a_store_that_cant_be_saved_is_in_the_log") else {
+            let (mut host, folder) = host("unsaved-store", &[("counter", "store.set('count', 1)")]);
+            let not_a_folder = folder.join("stores");
+            host.services.stores = Stores::kept_in(not_a_folder.clone());
+            assert!(host.sync(Instant::now()));
+            fs::write(&not_a_folder, "").unwrap();
+            drop(host);
+            fs::remove_dir_all(folder).unwrap();
+            return;
+        };
+        assert!(log.contains("error: saving a store") && log.contains("widget.local.user.counter"), "{log}");
     }
 
     fn from_keyboard(package: &QualifiedId, kind: glassdeck_proto::ScriptLineKind, ago_ms: u32, text: &str) -> glassdeck_proto::ScriptLog {

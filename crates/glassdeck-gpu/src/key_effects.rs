@@ -327,9 +327,8 @@ impl KeyEffect {
     }
 
     /// A script effect from its `.board`, which says where it draws and how long a press lingers.
-    /// `layout` places `script.keys`. `print` takes what the script prints, instead of the process's own
-    /// output. `font` draws its text.
-    pub fn scripted(board: &Path, layout: Variant, print: Option<Print>, font: &'static Font) -> Result<Self> {
+    /// `layout` places `script.keys`. `font` draws its text.
+    pub fn scripted(board: &Path, layout: Variant, print: Print, font: &'static Font) -> Result<Self> {
         let board = Rc::new(Board::open(board)?);
         let details = *board.manifest().effect().with_context(|| format!("{} isn't a key effect", board.id()))?;
         let source = board.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", board.id()))?;
@@ -520,7 +519,7 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("neon-trace.deck")).unwrap();
         deck.write_board(&scratch.join("neon-trace.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
-        let mut effect = KeyEffect::scripted(&scratch.join("neon-trace.board"), Variant::Ansi, None, built_in_font()).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("neon-trace.board"), Variant::Ansi, glassdeck_luau::no_print(), built_in_font()).unwrap();
         let keymap = glassdeck_layout::keymap::Keymap::default_for(Variant::Ansi);
         let h = (0..keymap.keys()).find(|&key| keymap.label(0, key) == "H").unwrap();
         let key = &glassdeck_layout::Layout::new(Variant::Ansi).keys[h];
@@ -546,7 +545,7 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("sparkle.deck")).unwrap();
         deck.write_board(&scratch.join("sparkle.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
-        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, None, built_in_font()).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, glassdeck_luau::no_print(), built_in_font()).unwrap();
         assert_eq!(effect.lifetime(), Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(0.6) }, "from its manifest");
         let since = Instant::now();
         let press = Press { key: 30, at: rect(100, 500, 105, 105), since, stage: Stage::Held };

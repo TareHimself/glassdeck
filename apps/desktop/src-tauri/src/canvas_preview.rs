@@ -18,9 +18,9 @@ use glassdeck_gpu::program::CanvasProgram;
 use glassdeck_gpu::script::CanvasScript;
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_host::{HostSide, Media, PackageOptions, Services, Sources, Stores, Wake};
-use glassdeck_luau::Print;
+use glassdeck_luau::{Print, no_print};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
-use glassdeck_luau::options::{Secrets, read_values};
+use glassdeck_luau::options::{Secrets, Values};
 use glassdeck_package::{ArmCode, CanvasFiles, CanvasSource, Deck, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, CONFIG_SCRIPT, TargetFormat, is_blank_script};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_arm};
@@ -502,8 +502,9 @@ fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::Map<String,
     if changed.as_ref().is_some_and(BTreeSet::is_empty) {
         return;
     }
-    let chosen = read_values("preview", host.first(), now.values.iter());
-    if let Err(e) = host.apply_options(&chosen, &now.secrets, changed.as_ref()) {
+    let chosen = host.first().resolve_stored(&now.values);
+    script_log::dropped_options(label(r.package.as_deref()), &chosen.dropped);
+    if let Err(e) = host.apply_options(&chosen.values, &now.secrets, changed.as_ref()) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
     r.heard = Some(now);
@@ -556,10 +557,10 @@ fn compiled<'a>(code: ArmCode, sources: &CanvasSources<'a>) -> Compiled<'a> {
 pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<u8>> {
     let compiled = compile(slang, files)?;
     let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale))?;
-    let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT)?;
+    let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, script_log::printer("canvas still"), LAYOUT)?;
     if let Some(source) = compiled.options {
         let options = PackageOptions::new(source)?;
-        let defaults = options.first().resolve(&read_values("still", options.first(), serde_json::Map::new().iter())).values;
+        let defaults = options.first().resolve(&Values::new()).values;
         options.apply(&defaults, None)?;
         if let Some(payload) = options.take_for_keyboard() {
             program.state.deliver_options(&payload)?;
@@ -585,7 +586,7 @@ pub fn try_canvas(slang: &Slang, files: &[SourceFile], deck: &Rc<Deck>) -> Resul
         Err(e) => return Ok(Trial::failed(&e)),
     };
     let period = 1.0 / compiled.files.canvas.frame_rate as f32;
-    let mut program = match CanvasProgram::new(&offscreen.gl, compiled.files, Some(trial::quiet()), LAYOUT) {
+    let mut program = match CanvasProgram::new(&offscreen.gl, compiled.files, no_print(), LAYOUT) {
         Ok(program) => program,
         Err(e) => return Ok(canvas_failed(&e)),
     };
@@ -668,7 +669,7 @@ fn show(cx: &mut Session, package: Option<String>, files: &[SourceFile], values:
         resources: None,
         live: true,
         message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
-        print: Some(cx.printer(LogSource::Host)),
+        print: cx.printer(LogSource::Host),
         messages: files.messages.clone(),
         wake: Some(Arc::clone(&cx.wake)),
         package: None,
@@ -704,7 +705,7 @@ fn show(cx: &mut Session, package: Option<String>, files: &[SourceFile], values:
 /// `keyboard.luau`, ready for its first frame; a canvas without one has none.
 fn load_script(cx: &Session, files: &CanvasFiles) -> Result<Option<CanvasScript>> {
     match &files.script {
-        Some(source) => Ok(Some(CanvasScript::load(source, files.messages.as_deref(), &files.canvas.inputs, Some(cx.printer(LogSource::Keyboard)), LAYOUT)?)),
+        Some(source) => Ok(Some(CanvasScript::load(source, files.messages.as_deref(), &files.canvas.inputs, cx.printer(LogSource::Keyboard), LAYOUT)?)),
         None => Ok(None),
     }
 }
@@ -863,7 +864,7 @@ mod tests {
         let files = ink_files();
         let compiled = compile(&slang, &files).unwrap();
         let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale)).unwrap();
-        let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT).unwrap();
+        let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, no_print(), LAYOUT).unwrap();
         let size = offscreen.size();
         let layout = glassdeck_layout::Layout::new(LAYOUT);
         let key = layout.keys.iter().position(|k| k.x + k.width / 2.0 < 500.0 && k.y > 600.0).expect("a key at the bottom left");
@@ -924,7 +925,7 @@ mod tests {
         let last_press = |busy: bool| {
             let compiled = compile(&slang, &files).unwrap();
             let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale)).unwrap();
-            let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT).unwrap();
+            let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, no_print(), LAYOUT).unwrap();
             let size = offscreen.size();
             let mut frame = 0;
             let mut run = |program: &mut CanvasProgram, frames: u32| {

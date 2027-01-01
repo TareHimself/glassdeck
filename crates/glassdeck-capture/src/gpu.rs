@@ -44,7 +44,7 @@ use windows::Win32::Foundation::{VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::System::Variant::{VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_UI4};
 use windows::core::{GUID, Interface, PWSTR};
 
-use crate::pipeline::{EncodedFrame, EncoderSettings, take_keyframe_request};
+use crate::pipeline::{EncodedFrame, EncoderSettings, Produced, StreamNote, take_keyframe_request};
 
 const QUEUED_FRAMES: usize = 2;
 const HUNDRED_NS_PER_US: u64 = 10;
@@ -99,16 +99,16 @@ pub struct GpuEncoder {
     converter: Nv12Converter,
     input: SyncSender<GpuFrame>,
     thread: Option<JoinHandle<Result<()>>>,
-    pub name: String,
 }
 
 impl GpuEncoder {
+    /// `output` hears the encoder's name first.
     pub fn start(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         config: EncoderSettings,
         input_size: (u32, u32),
-        output: SyncSender<EncodedFrame>,
+        output: SyncSender<Produced>,
     ) -> Result<Self> {
         unsafe {
             let _ = context.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
@@ -121,8 +121,8 @@ impl GpuEncoder {
         let thread = thread::Builder::new()
             .name("gpu-encoder".into())
             .spawn(move || encoder_thread(shared, config, input_rx, output, ready_tx))?;
-        let name = ready_rx.recv().context("encoder thread exited during setup")??;
-        Ok(Self { converter, input, thread: Some(thread), name })
+        ready_rx.recv().context("encoder thread exited during setup")??;
+        Ok(Self { converter, input, thread: Some(thread) })
     }
 
     pub fn submit(&mut self, bgra: &ID3D11Texture2D, capture_us: u64) -> Result<()> {
@@ -131,6 +131,22 @@ impl GpuEncoder {
             return Err(self.thread_failure());
         }
         Ok(())
+    }
+
+    /// Waits for the encoder's last frames, and says how encoding ended.
+    pub fn finish(mut self) -> Result<()> {
+        self.close()
+    }
+
+    /// Closing the input makes the thread drain the encoder's last frames.
+    fn close(&mut self) -> Result<()> {
+        let (closed, _) = mpsc::sync_channel(0);
+        drop(std::mem::replace(&mut self.input, closed));
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(result)) => result.context("GPU encoder failed"),
+            Some(Err(_)) => bail!("GPU encoder thread panicked"),
+            None => Ok(()),
+        }
     }
 
     fn thread_failure(&mut self) -> anyhow::Error {
@@ -142,17 +158,10 @@ impl GpuEncoder {
     }
 }
 
-/// Closing the input makes the thread drain the encoder's last frames, so dropping waits for them and
-/// reports how the thread ended.
+/// Ends the thread if `finish` wasn't called, as nobody hears its error here.
 impl Drop for GpuEncoder {
     fn drop(&mut self) {
-        let (closed, _) = mpsc::sync_channel(0);
-        drop(std::mem::replace(&mut self.input, closed));
-        match self.thread.take().map(JoinHandle::join) {
-            Some(Ok(Err(e))) => eprintln!("error: GPU encoder: {e:#}"),
-            Some(Err(_)) => eprintln!("error: GPU encoder thread panicked"),
-            _ => {}
-        }
+        drop(self.close());
     }
 }
 
@@ -263,8 +272,8 @@ fn encoder_thread(
     device: SendDevice,
     config: EncoderSettings,
     input: Receiver<GpuFrame>,
-    output: SyncSender<EncodedFrame>,
-    ready: SyncSender<Result<String>>,
+    output: SyncSender<Produced>,
+    ready: SyncSender<Result<()>>,
 ) -> Result<()> {
     let mut encoder = match unsafe { HardwareEncoder::open(&device.0, config) } {
         Ok(encoder) => encoder,
@@ -273,7 +282,8 @@ fn encoder_thread(
             return Ok(());
         }
     };
-    let _ = ready.send(Ok(encoder.name.clone()));
+    let _ = ready.send(Ok(()));
+    output.send(Produced::Note(StreamNote::Encoder(std::mem::take(&mut encoder.name)))).map_err(|_| anyhow!("network thread stopped"))?;
     unsafe { encoder.run(input, output) }
 }
 
@@ -332,7 +342,7 @@ impl HardwareEncoder {
     }
 
     /// Encodes until the input closes, then drains the frames the encoder still holds.
-    unsafe fn run(&mut self, input: Receiver<GpuFrame>, output: SyncSender<EncodedFrame>) -> Result<()> {
+    unsafe fn run(&mut self, input: Receiver<GpuFrame>, output: SyncSender<Produced>) -> Result<()> {
         let mut draining = false;
         loop {
             let event = unsafe { self.events.GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))? };
@@ -347,7 +357,7 @@ impl HardwareEncoder {
                 },
                 t if t == METransformHaveOutput => {
                     if let Some(encoded) = unsafe { self.drain()? } {
-                        output.send(encoded).map_err(|_| anyhow!("network thread stopped"))?;
+                        output.send(Produced::Frame(encoded)).map_err(|_| anyhow!("network thread stopped"))?;
                     }
                 }
                 t if t == METransformDrainComplete => return Ok(()),
@@ -673,9 +683,19 @@ mod tests {
         }
     }
 
+    /// The frames, after the encoder's name.
+    fn frames(encoded: &Receiver<Produced>) -> Vec<EncodedFrame> {
+        let mut produced = encoded.try_iter();
+        assert!(matches!(produced.next(), Some(Produced::Note(StreamNote::Encoder(name))) if !name.is_empty()));
+        produced.map(|next| match next {
+            Produced::Frame(frame) => frame,
+            Produced::Note(note) => panic!("{note}"),
+        }).collect()
+    }
+
     #[test]
     #[ignore = "needs a GPU; run with cargo test -- --ignored"]
-    fn dropping_the_encoder_drains_every_submitted_frame() {
+    fn finishing_the_encoder_drains_every_submitted_frame() {
         let (device, context) = device();
         let settings = EncoderSettings {
             width: 1280,
@@ -693,8 +713,8 @@ mod tests {
         for i in 0..FRAMES {
             encoder.submit(&frame, 1_000_000 + i * 16_667).unwrap();
         }
-        drop(encoder);
-        assert_eq!(encoded.try_iter().count() as u64, FRAMES);
+        encoder.finish().unwrap();
+        assert_eq!(frames(&encoded).len() as u64, FRAMES);
     }
 
     #[test]
@@ -711,8 +731,8 @@ mod tests {
             }
             encoder.submit(&frame, 1_000_000 + i * 16_667).unwrap();
         }
-        drop(encoder);
-        let keyframes: Vec<u32> = encoded.try_iter().filter(|f| f.keyframe).map(|f| f.seq).collect();
+        encoder.finish().unwrap();
+        let keyframes: Vec<u32> = frames(&encoded).into_iter().filter(|f| f.keyframe).map(|f| f.seq).collect();
         assert_eq!(keyframes.first(), Some(&0));
         assert!(keyframes.iter().any(|&seq| (10..20).contains(&seq)), "a keyframe soon after the request: {keyframes:?}");
     }

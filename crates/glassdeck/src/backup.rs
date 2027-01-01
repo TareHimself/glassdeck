@@ -82,8 +82,8 @@ pub fn run(command: BackupCommand) -> Result<()> {
             }
         }
         BackupCommand::Check { backup } => {
-            let contents = backups::check(&backup)?;
-            println!("{} checks out: {}", backup.display(), describe(&contents));
+            let contents = backups::check(&backup, &mut |note| Printer::default().note(note))?;
+            println!("{} is valid: {}", backup.display(), describe(&contents));
         }
         BackupCommand::Import { backup, folder } => {
             let store = store(folder)?;
@@ -91,8 +91,8 @@ pub fn run(command: BackupCommand) -> Result<()> {
                 let _turn = wait_for_turn()?;
                 scanner::identify().ok().and_then(|identity| identity.usb_serial)
             };
-            let saved = backups::import(&store, &backup, keyboard.as_deref())?;
-            println!("saved and checked {}", saved.file.display());
+            let saved = backups::import(&store, &backup, keyboard.as_deref(), &mut |note| Printer::default().note(note))?;
+            println!("saved and verified {}", saved.file.display());
         }
     }
     Ok(())

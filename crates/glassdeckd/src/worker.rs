@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_capture::pipeline::{self, StreamOut, request_keyframe, request_stop};
+use glassdeck_capture::pipeline::{self, StreamNote, StreamOut, request_keyframe, request_stop};
 use glassdeck_capture::sources::{self, SourceRequest};
 use glassdeck_proto::{CanvasFrame, Message};
 use serde::{Deserialize, Serialize};
@@ -86,7 +86,7 @@ pub fn run(uplink: SocketAddr) -> Result<()> {
     socket.set_nodelay(true)?;
     socket.write_all(handshake(&token).as_bytes())?;
     let (frames, play): (_, Play) = match request {
-        WorkerRequest::Source { request } => (None, Box::new(|out| sources::build(request).and_then(|source| pipeline::run(source, out)))),
+        WorkerRequest::Source { request } => (None, Box::new(|out| play_source(request, out))),
         WorkerRequest::HostCanvas { board } => {
             let (frames, arriving) = mpsc::channel();
             let play = move |out| HostCanvasSource::open(&board, arriving).and_then(|source| pipeline::run_host_canvas(Box::new(source), out));
@@ -110,6 +110,15 @@ pub fn run(uplink: SocketAddr) -> Result<()> {
         Some(e) => Err(e),
         None => result,
     }
+}
+
+fn play_source(request: SourceRequest, out: Box<dyn StreamOut>) -> Result<()> {
+    let mut notes = Vec::new();
+    let source = sources::build(request, &mut notes);
+    for note in notes {
+        println!("{note}");
+    }
+    pipeline::run(source?, out)
 }
 
 /// Follows glassdeckd's requests until it asks to stop or closes the socket. `frames` takes a canvas's
@@ -164,6 +173,10 @@ struct SocketOut(TcpStream);
 impl StreamOut for SocketOut {
     fn send(&mut self, message: &Message) -> Result<()> {
         self.0.write_all(&message.encode()).context("sending to glassdeckd")
+    }
+
+    fn note(&mut self, note: &StreamNote) {
+        println!("{note}");
     }
 }
 

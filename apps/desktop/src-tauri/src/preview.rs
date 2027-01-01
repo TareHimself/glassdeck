@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use glassdeck_host::{HostSide, Internet, Media, Services, Sources, Stores, Wake};
-use glassdeck_luau::options::{Secrets, changed_secrets, read_values};
+use glassdeck_luau::options::{Secrets, changed_secrets};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
 use glassdeck_package::{QualifiedId, pack_folder};
@@ -28,6 +28,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::library::{Dims, SCRIPTS, SourceFile};
+use crate::script_log;
 use crate::secrets::ChosenSecrets;
 use glassdeck_platform::secrets::MemorySecrets;
 
@@ -312,6 +313,7 @@ pub(crate) fn step(cx: &Session, r: &mut Running) -> Drawn {
             return Drawn::Nothing;
         }
         r.reported = Some(error.clone());
+        script_log::stopped(&r.package, error);
         cx.log(LogSource::Keyboard, LogLevel::Error, error.to_string());
         (cx.out)(PreviewChange::Failed { error: error.into() });
         return Drawn::Stopped;
@@ -340,7 +342,7 @@ pub(crate) fn run_due(cx: &Session, r: &mut Running, now: Instant) -> Option<Vec
     let frame_dt = r.instance.wants_frame().then(|| r.last_frame.map_or(FRAME, |at| now - at));
     r.last_frame = frame_dt.map(|_| now);
     r.instance.tick(now, frame_dt);
-    match r.instance.draw(cx.font, &r.live, Drawing::Cpu) {
+    match r.instance.draw(cx.font, &r.live, Drawing::Cpu).map(|look| look.drawn) {
         Some(glassdeck_widget::Drawn::Pixels(pixels)) => Some(pixels),
         Some(glassdeck_widget::Drawn::Scene(_)) | None => None,
     }
@@ -388,8 +390,9 @@ pub(crate) fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::
     if changed.as_ref().is_some_and(BTreeSet::is_empty) {
         return;
     }
-    let chosen = read_values("preview", host.first(), now.values.iter());
-    if let Err(e) = host.apply_options(&chosen, &now.secrets, changed.as_ref()) {
+    let chosen = host.first().resolve_stored(&now.values);
+    script_log::dropped_options(&r.package, &chosen.dropped);
+    if let Err(e) = host.apply_options(&chosen.values, &now.secrets, changed.as_ref()) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
     r.heard = Some(now);
@@ -445,7 +448,7 @@ pub(crate) fn show(
         resources: Some(PackageResources::of(&package)),
         live: true,
         message_limit: None,
-        print: Some(cx.printer(LogSource::Host)),
+        print: cx.printer(LogSource::Host),
         messages: package.bridge_script()?,
         wake: cx.wake.clone(),
         package: Some(id.clone()),
@@ -460,7 +463,7 @@ pub(crate) fn show(
     };
     let installed = Installed { package: Rc::new(board), modified: SystemTime::now() };
     let widget = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: size.w, h: size.h } };
-    let instance = Instance::start(0, &widget, installed, None, Some(cx.printer(LogSource::Keyboard)));
+    let instance = Instance::start(&widget, installed, None, cx.printer(LogSource::Keyboard));
     let mut running = Running {
         instance,
         host,
@@ -569,6 +572,31 @@ mod tests {
         assert_eq!(prints, ["host up", "drawn by\tkeyboard"]);
         assert!(running.host.is_some());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_print_shows_in_the_editor_and_in_the_log_of_a_picture() {
+        let Some(log) = crate::logged::child::log_of("preview::tests::a_print_shows_in_the_editor_and_in_the_log_of_a_picture") else {
+            let root = std::env::temp_dir().join(format!("glassdeck-print-test-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let script = "print('hello from', 'the script')\nscript.on_draw(function(ui) end)\n";
+            let (cx, seen) = session();
+            let edited = SourceFile { name: "keyboard.luau".into(), text: script.into() };
+            drop(show(&cx, "test", &new_widget(&root), &[edited], Dims { w: 320, h: 160 }, &serde_json::Map::new()).unwrap());
+            let in_editor = |change: &PreviewChange| matches!(change, PreviewChange::Log { level: LogLevel::Print, text, .. } if text == "hello from\tthe script");
+            assert!(seen.borrow().iter().any(in_editor), "{:?}", seen.borrow());
+
+            let scratch = root.join(".scratch");
+            let new = crate::key_layers::NewKeySet { title: "Prints".into(), id: "local.user.prints".into() };
+            let set = glassdeck_package::QualifiedId::parse(&crate::key_layers::create_key_set(&root, new, &scratch).unwrap().id).unwrap();
+            let file = crate::library::typed_folder(&root, &set, glassdeck_package::PackageType::KeySet).unwrap().join("keyboard.luau");
+            let drawing = fs::read_to_string(&file).unwrap();
+            fs::write(&file, format!("print('hello from', 'a key set')\n{drawing}")).unwrap();
+            crate::key_layers::draw_set_keys(&root, &set, (16, 16), &scratch).unwrap();
+            fs::remove_dir_all(&root).unwrap();
+            return;
+        };
+        assert!(log.contains("key_set.local.user.prints: hello from\ta key set"), "{log}");
     }
 
     #[test]

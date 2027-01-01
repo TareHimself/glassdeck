@@ -4,6 +4,7 @@
 pub mod audio_mute;
 mod background_source;
 mod background_stream;
+mod both;
 pub mod clock;
 mod desktop;
 pub mod gpu;
@@ -16,5 +17,6 @@ mod software;
 pub mod sources;
 pub mod wallpaper;
 
+pub use both::both;
 pub use desktop::{EncoderKind, capture_live, capture_still};
 pub use gpu::GpuEncoder;

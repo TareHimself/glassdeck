@@ -23,11 +23,12 @@ use serde_json::{Map, Value as Json};
 use specta::Type;
 
 use glassdeck_widget::key_set::KeySet;
-use glassdeck_widget::keys::{NamedKey, ShownKey};
+use glassdeck_widget::keys::{DroppedOptions, NamedKey, ShownKey};
 
 use crate::effect_preview::{LAYOUT, still_key};
 use crate::library::{self, create_package, write_files, NewPackage, first_version, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage};
 use crate::revision::{self, Saved};
+use crate::script_log;
 
 pub use layer::{Layer, LayerItem, LayerList, LayerScripts, Placed, SubLayer, SubLayerKeys, create_layer, import_layer, key_sets_of, list_layers, open_layer, read_layer_scripts, save_layer, save_layer_scripts, sub_layer_name_problem, write_layer};
 
@@ -226,8 +227,10 @@ fn draw_alone(root: &Path, id: &QualifiedId, shown: ShownKey, pressed: bool, scr
 }
 
 fn alone_png(folder: &Path, id: &QualifiedId, shown: ShownKey, pressed: bool, scratch: &Path) -> anyhow::Result<Vec<u8>> {
-    let drawn = with_board(folder, id, scratch, |installed| KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font()))?;
-    Ok(drawn.encode_png()?)
+    let mut dropped = DroppedOptions::default();
+    let drawn = with_board(folder, id, scratch, |installed| KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font(), script_log::printer(id.as_str()), &mut dropped));
+    script_log::dropped_options(id.as_str(), &dropped.0);
+    Ok(drawn?.encode_png()?)
 }
 
 /// A key's look as its set draws it, as a `data:` PNG URL.
@@ -246,7 +249,9 @@ pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch:
         .enumerate()
         .map(|(slot, key)| ShownKey { slot, on: preview_key(), id: key.id.clone(), options: Arc::default(), set_options: Arc::default(), size: (w, h) })
         .collect();
-    let drawn = with_board(&folder, id, scratch, |installed| KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font()));
+    let mut dropped = DroppedOptions::default();
+    let drawn = with_board(&folder, id, scratch, |installed| KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font(), script_log::printer(id.as_str()), &mut dropped));
+    script_log::dropped_options(id.as_str(), &dropped.0);
     drawn
         .map_err(drawing(id))?
         .into_iter()
@@ -378,8 +383,8 @@ mod tests {
             let id = QualifiedId::parse(&format!("key_set.local.user.{set}")).unwrap();
             let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
             let sends = with_board(&folder, &id, &scratch, |installed| {
-                let mut running = KeySet::start(installed, None);
-                running.show(vec![ShownKey { slot: 0, on: preview_key(), id: key.into(), options: Arc::default(), set_options: Arc::default(), size: (48, 48) }]);
+                let mut running = KeySet::start(installed, glassdeck_luau::no_print());
+                let _ = running.show(vec![ShownKey { slot: 0, on: preview_key(), id: key.into(), options: Arc::default(), set_options: Arc::default(), size: (48, 48) }]);
                 running.press(0, true);
                 running.press(0, false);
                 Ok(running.take_sends())

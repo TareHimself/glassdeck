@@ -87,7 +87,7 @@ pub fn run(command: ScannerCommand) -> Result<()> {
             println!("backup complete ({described})");
         }
         ScannerCommand::CheckBackup { backup } => {
-            let checked = backups::scanner_part(&backup)?;
+            let checked = backups::scanner_part(&backup, notes)?;
             println!(
                 "the key scanner's part of {} checks out: {}",
                 backup.display(),
@@ -107,10 +107,10 @@ pub fn run(command: ScannerCommand) -> Result<()> {
             println!("the key scanner is starting its firmware");
         }
         ScannerCommand::Flash { uf2, backup } => {
-            scanner::flash(&uf2, &backups::scanner_part(&backup)?, notes)?
+            scanner::flash(&uf2, &backups::scanner_part(&backup, notes)?, notes)?
         }
         ScannerCommand::Restore { backup, settings } => {
-            scanner::restore(&backups::scanner_part(&backup)?, settings, notes)?
+            scanner::restore(&backups::scanner_part(&backup, notes)?, settings, notes)?
         }
         ScannerCommand::RestoreCalibration {
             backup,
@@ -122,7 +122,7 @@ pub fn run(command: ScannerCommand) -> Result<()> {
             } else {
                 InBootRom::Refuse
             };
-            let backup = backups::scanner_part(&backup)?;
+            let backup = backups::scanner_part(&backup, notes)?;
             scanner::restore_calibration(&backup, &save_current, in_boot_rom, notes)?
         }
     }

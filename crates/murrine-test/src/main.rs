@@ -50,6 +50,15 @@ mod widgets;
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
     checks::check_unprivileged()?;
+    let result = run();
+    for unfreed in murrine::take_unfreed() {
+        eprintln!("error: {unfreed}");
+    }
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn run() -> anyhow::Result<()> {
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => checks::run(),
         [mode] if mode == "--arm" => arm::run(),

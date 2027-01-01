@@ -25,8 +25,8 @@ pub struct Track {
 pub struct NowPlaying {
     pub track: Track,
     pub playing: bool,
-    /// The cover as the player gave it, usually JPEG or PNG
-    pub cover: Option<Arc<Vec<u8>>>,
+    /// The cover as the player gave it, usually JPEG or PNG, or why it can't be read
+    pub cover: Result<Option<Arc<Vec<u8>>>, String>,
     /// Changes whenever the track does, so a script knows when to send a new cover
     pub track_number: u64,
     /// Where playback is and how long the track runs, when the player says
@@ -46,7 +46,29 @@ pub enum MediaAction {
     Previous,
 }
 
-pub type Snapshot = Arc<Mutex<Option<NowPlaying>>>;
+impl MediaAction {
+    /// What a script calls it, as in `media.next()`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PlayPause => "play_pause",
+            Self::Next => "next",
+            Self::Previous => "previous",
+        }
+    }
+}
+
+/// Something a script asked the player to do.
+pub struct Asked {
+    pub action: MediaAction,
+    /// Hears why, if the player doesn't do it
+    pub refused: Refused,
+}
+
+/// Called on the watcher's thread.
+pub type Refused = Box<dyn FnOnce(String) + Send>;
+
+/// What's playing when the watcher last looked, or why that can't be read
+pub type Snapshot = Arc<Mutex<Result<Option<NowPlaying>, String>>>;
 
 /// What's playing, and a way to control it.
 #[derive(Clone)]
@@ -65,7 +87,7 @@ enum Source {
 
 impl Media {
     /// The machine's media controls, through the process's one watcher, which starts at the first
-    /// read. Where the machine has no media controls, the log says why and nothing ever plays.
+    /// read. Where the machine has no media controls, every read is an error.
     pub fn watched() -> Self {
         Self { source: Source::Watched }
     }
@@ -81,22 +103,26 @@ impl Media {
     }
 
     /// Empty for a moment after a while with no reads, as the watcher starts again.
-    pub fn now_playing(&self) -> Option<NowPlaying> {
+    pub fn now_playing(&self) -> Result<Option<NowPlaying>> {
         match &self.source {
-            Source::Nothing => None,
-            Source::Showing(now) => Some(now.clone()),
+            Source::Nothing => Ok(None),
+            Source::Showing(now) => Ok(Some(now.clone())),
             Source::Watched => WATCHER.read(),
         }
     }
 
-    /// Asks the player. A player that refuses says so in the log, as the request goes to the watcher.
-    pub fn send(&self, action: MediaAction) -> Result<()> {
-        ensure!(self.now_playing().is_some(), "nothing is playing");
+    /// Asks the player, through the watcher, which answers only if the player refuses.
+    pub fn send(&self, asked: Asked) -> Result<()> {
+        ensure!(self.now_playing()?.is_some(), "nothing is playing");
         match self.source {
-            Source::Watched => WATCHER.send(action),
-            Source::Nothing | Source::Showing(_) => bail!("this has no media controls"),
+            Source::Watched => WATCHER.send(asked),
+            Source::Nothing | Source::Showing(_) => bail!("media controls aren't available here"),
         }
     }
+}
+
+fn nothing_seen() -> Snapshot {
+    Arc::new(Mutex::new(Ok(None)))
 }
 
 static WATCHER: Watcher = Watcher { watch: Mutex::new(Watch::Stopped) };
@@ -107,8 +133,8 @@ struct Watcher {
 
 enum Watch {
     Stopped,
-    Watching { snapshot: Snapshot, actions: Sender<MediaAction>, last_read: Instant },
-    Failed,
+    Watching { snapshot: Snapshot, actions: Sender<Asked>, last_read: Instant },
+    Failed { why: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,7 +152,7 @@ impl Watch {
         match self {
             Self::Stopped => Stage::Stopped,
             Self::Watching { .. } => Stage::Watching,
-            Self::Failed => Stage::Failed,
+            Self::Failed { .. } => Stage::Failed,
         }
     }
 
@@ -142,36 +168,32 @@ impl Watch {
 }
 
 impl Watcher {
-    fn read(&'static self) -> Option<NowPlaying> {
+    fn read(&'static self) -> Result<Option<NowPlaying>> {
         let mut watch = self.watch.lock().expect("media poisoned");
         match &mut *watch {
             Watch::Watching { snapshot, last_read, .. } => {
                 *last_read = Instant::now();
-                snapshot.lock().expect("media poisoned").clone()
+                snapshot.lock().expect("media poisoned").clone().map_err(|why| anyhow!(why))
             }
-            Watch::Failed => None,
+            Watch::Failed { why } => bail!("{why}"),
             Watch::Stopped => {
-                let snapshot = Snapshot::default();
+                let snapshot = nothing_seen();
                 let (actions, asked) = channel();
                 watch.move_to(Watch::Watching { snapshot: Arc::clone(&snapshot), actions, last_read: Instant::now() });
-                if let Err(e) = self.start(snapshot, asked) {
-                    eprintln!("error: media: {e:#}; media.current() stays empty");
-                    watch.move_to(Watch::Failed);
-                }
-                None
+                self.start(snapshot, asked).inspect_err(|e| watch.move_to(Watch::Failed { why: format!("{e:#}") }))?;
+                Ok(None)
             }
         }
     }
 
     /// Runs until nothing has read for a while. The caller holds the lock, so the thread waits for
     /// its `Watching` before it looks.
-    fn start(&'static self, snapshot: Snapshot, asked: Receiver<MediaAction>) -> Result<()> {
+    fn start(&'static self, snapshot: Snapshot, asked: Receiver<Asked>) -> Result<()> {
         thread::Builder::new()
             .name("media".into())
             .spawn(move || {
                 if let Err(e) = os::media::watch(&snapshot, &asked, &|| self.still_read()) {
-                    eprintln!("error: media: {e:#}; media.current() stays empty");
-                    self.watch.lock().expect("media poisoned").move_to(Watch::Failed);
+                    self.watch.lock().expect("media poisoned").move_to(Watch::Failed { why: format!("{e:#}") });
                 }
             })
             .context("starting the media watcher")?;
@@ -189,10 +211,12 @@ impl Watcher {
         false
     }
 
-    fn send(&self, action: MediaAction) -> Result<()> {
-        let watch = self.watch.lock().expect("media poisoned");
-        let Watch::Watching { actions, .. } = &*watch else { bail!("the media controls have stopped; the log says why") };
-        actions.send(action).map_err(|_| anyhow!("the media controls have stopped; the log says why"))
+    fn send(&self, asked: Asked) -> Result<()> {
+        match &*self.watch.lock().expect("media poisoned") {
+            Watch::Watching { actions, .. } => actions.send(asked).map_err(|_| anyhow!("the media controls have stopped")),
+            Watch::Stopped => bail!("the media controls have stopped"),
+            Watch::Failed { why } => bail!("{why}"),
+        }
     }
 }
 
@@ -201,12 +225,16 @@ mod tests {
     use super::*;
 
     fn song() -> NowPlaying {
-        NowPlaying { track: Track { title: "Midnight City".into(), artist: "M83".into(), album: String::new() }, playing: true, cover: None, track_number: 1, timeline: None }
+        NowPlaying { track: Track { title: "Midnight City".into(), artist: "M83".into(), album: String::new() }, playing: true, cover: Ok(None), track_number: 1, timeline: None }
+    }
+
+    fn next() -> Asked {
+        Asked { action: MediaAction::Next, refused: Box::new(|_| {}) }
     }
 
     fn watching(read_ago: Duration) -> Watcher {
         let last_read = Instant::now().checked_sub(read_ago).expect("the clock is older than the test's gap");
-        Watcher { watch: Mutex::new(Watch::Watching { snapshot: Snapshot::default(), actions: channel().0, last_read }) }
+        Watcher { watch: Mutex::new(Watch::Watching { snapshot: nothing_seen(), actions: channel().0, last_read }) }
     }
 
     #[test]
@@ -230,8 +258,8 @@ mod tests {
 
     #[test]
     fn controls_need_something_playing_and_a_watcher() {
-        assert_eq!(Media::nothing().send(MediaAction::Next).unwrap_err().to_string(), "nothing is playing");
-        assert_eq!(Media::showing(song()).send(MediaAction::Next).unwrap_err().to_string(), "this has no media controls");
-        assert_eq!(Media::showing(song()).now_playing().unwrap().track.title, "Midnight City");
+        assert_eq!(Media::nothing().send(next()).unwrap_err().to_string(), "nothing is playing");
+        assert_eq!(Media::showing(song()).send(next()).unwrap_err().to_string(), "media controls aren't available here");
+        assert_eq!(Media::showing(song()).now_playing().unwrap().unwrap().track.title, "Midnight City");
     }
 }

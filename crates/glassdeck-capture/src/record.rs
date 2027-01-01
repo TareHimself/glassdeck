@@ -1,7 +1,9 @@
+use std::fmt;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::encoder::{
     AudioSettingsBuilder, ContainerSettingsBuilder, VideoEncoder, VideoSettingsBuilder,
@@ -23,13 +25,29 @@ pub struct RecordOptions {
     pub fps: u32,
 }
 
+/// A finished recording.
+#[derive(Clone, Copy, Debug)]
+pub struct Recording {
+    pub frames: u64,
+    pub took: Duration,
+}
+
+impl fmt::Display for Recording {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let seconds = self.took.as_secs_f64();
+        write!(f, "{} frames in {seconds:.1} s ({:.1} fps)", self.frames, self.frames as f64 / seconds)
+    }
+}
+
 struct Flags {
     options: RecordOptions,
+    done: SyncSender<Recording>,
     width: u32,
     height: u32,
 }
 
 struct Recorder {
+    done: SyncSender<Recording>,
     encoder: Option<VideoEncoder>,
     duration: Duration,
     started: Instant,
@@ -43,7 +61,7 @@ impl GraphicsCaptureApiHandler for Recorder {
     type Error = BoxError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let Flags { options, width, height } = ctx.flags;
+        let Flags { options, done, width, height } = ctx.flags;
         let video = VideoSettingsBuilder::new(width, height)
             .sub_type(VideoSettingsSubType::H264)
             .bitrate(options.bitrate)
@@ -55,6 +73,7 @@ impl GraphicsCaptureApiHandler for Recorder {
             &options.out,
         )?;
         Ok(Self {
+            done,
             encoder: Some(encoder),
             duration: options.duration,
             started: Instant::now(),
@@ -75,12 +94,7 @@ impl GraphicsCaptureApiHandler for Recorder {
 
         if self.started.elapsed() >= self.duration {
             self.encoder.take().expect("encoder present").finish()?;
-            let secs = self.started.elapsed().as_secs_f64();
-            println!(
-                "Wrote {} frames in {secs:.1}s ({:.1} fps)",
-                self.frames,
-                self.frames as f64 / secs
-            );
+            self.done.send(Recording { frames: self.frames, took: self.started.elapsed() })?;
             control.stop();
         }
         Ok(())
@@ -97,8 +111,9 @@ impl GraphicsCaptureApiHandler for Recorder {
     }
 }
 
-pub fn run(found: FoundMonitor, options: RecordOptions) -> Result<()> {
-    let flags = Flags { options, width: found.info.width, height: found.info.height };
+pub fn run(found: FoundMonitor, options: RecordOptions) -> Result<Recording> {
+    let (done, recording) = mpsc::sync_channel(1);
+    let flags = Flags { options, done, width: found.info.width, height: found.info.height };
     let settings = Settings::new(
         found.monitor,
         CursorCaptureSettings::WithoutCursor,
@@ -109,5 +124,6 @@ pub fn run(found: FoundMonitor, options: RecordOptions) -> Result<()> {
         ColorFormat::Bgra8,
         flags,
     );
-    Recorder::start(settings).map_err(|e| anyhow!("capture failed: {e}"))
+    Recorder::start(settings).map_err(|e| anyhow!("capture failed: {e}"))?;
+    recording.try_recv().context("the recording was stopped before it finished")
 }

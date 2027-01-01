@@ -1,10 +1,10 @@
 //! Media Foundation reads a background's video entry in place: an `IStream` over its byte range, no copy.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
-use glassdeck_package::{Deck, Entry};
+use glassdeck_package::{Deck, Entry, PackageError};
 use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, S_FALSE, S_OK, STG_E_ACCESSDENIED, STG_E_INVALIDFUNCTION};
 use windows::Win32::Media::MediaFoundation::{IMFAttributes, IMFByteStream, MF_BYTESTREAM_CONTENT_TYPE, MFCreateMFByteStreamOnStream};
 use windows::Win32::System::Com::{
@@ -13,8 +13,22 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{HRESULT, Interface, Ref, implement, w};
 
-pub fn mp4_byte_stream(background: Arc<Deck>, entry: Entry) -> Result<IMFByteStream> {
-    let stream: IStream = RangeStream { background, entry, position: AtomicU64::new(0) }.into();
+/// Why the background couldn't be read, as Media Foundation only passes on that it failed.
+#[derive(Clone, Default)]
+pub struct ReadFailure(Arc<Mutex<Option<PackageError>>>);
+
+impl ReadFailure {
+    /// Media Foundation's error, with the cause if that was a failed read.
+    pub fn explain(&self, error: windows::core::Error) -> anyhow::Error {
+        match self.0.lock().expect("read failure poisoned").take() {
+            Some(cause) => anyhow::Error::new(cause).context("reading the background's video"),
+            None => error.into(),
+        }
+    }
+}
+
+pub fn mp4_byte_stream(background: Arc<Deck>, entry: Entry, failure: ReadFailure) -> Result<IMFByteStream> {
+    let stream: IStream = RangeStream { background, entry, position: AtomicU64::new(0), failure }.into();
     unsafe {
         let bytes = MFCreateMFByteStreamOnStream(&stream).context("wrapping the background's video for Media Foundation")?;
         bytes.cast::<IMFAttributes>()?.SetString(&MF_BYTESTREAM_CONTENT_TYPE, w!("video/mp4"))?;
@@ -27,6 +41,7 @@ struct RangeStream {
     background: Arc<Deck>,
     entry: Entry,
     position: AtomicU64,
+    failure: ReadFailure,
 }
 
 impl ISequentialStream_Impl for RangeStream_Impl {
@@ -39,7 +54,7 @@ impl ISequentialStream_Impl for RangeStream_Impl {
                 Ok(0) => break,
                 Ok(n) => filled += n,
                 Err(e) => {
-                    eprintln!("reading the background's video: {e:#}");
+                    *self.failure.0.lock().expect("read failure poisoned") = Some(e);
                     return E_FAIL;
                 }
             }
@@ -105,6 +120,6 @@ impl IStream_Impl for RangeStream_Impl {
 
     fn Clone(&self) -> windows::core::Result<IStream> {
         let position = AtomicU64::new(self.position.load(Ordering::Acquire));
-        Ok(RangeStream { background: self.background.clone(), entry: self.entry, position }.into())
+        Ok(RangeStream { background: self.background.clone(), entry: self.entry, position, failure: self.failure.clone() }.into())
     }
 }

@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use glassdeck_package::Deck;
+use glassdeck_convert::SpecVideo;
+use glassdeck_package::{Deck, PackageError};
 use glassdeck_proto::Codec;
 use serde::{Deserialize, Serialize};
 
 use crate::background_source;
 use crate::desktop::{DesktopSource, EncoderKind};
-use crate::monitors::{self, MonitorQuery};
-use crate::pipeline::{EncoderSettings, Source};
+use crate::monitors::{self, MonitorInfo, MonitorQuery};
+use crate::pipeline::{EncoderSettings, Source, VideoFormat};
 use crate::play::{FileSource, Media};
 use crate::wallpaper;
 
@@ -60,7 +61,34 @@ impl fmt::Display for Play {
     }
 }
 
-pub fn build(request: SourceRequest) -> Result<Source> {
+/// What the program that plays a source can log about it.
+#[derive(Debug)]
+pub enum SourceNote {
+    Monitor(MonitorInfo),
+    Background { title: String, id: String },
+    Wallpaper { title: String, id: String, kind: glassdeck_wallpaper_engine::Kind },
+    /// The wallpaper's .deck was there but didn't open
+    BuildingAgain { path: PathBuf, why: PackageError },
+    /// The wallpaper's video, now in a .deck
+    Converted(SpecVideo),
+    Playing { media: String, format: VideoFormat },
+}
+
+impl fmt::Display for SourceNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Monitor(info) => write!(f, "Streaming {info}"),
+            Self::Background { title, id } => write!(f, "{title} ({id})"),
+            Self::Wallpaper { title, id, kind } => write!(f, "{title} ({id}, {kind})"),
+            Self::BuildingAgain { path, why } => write!(f, "building {} again: {why}", path.display()),
+            Self::Converted(video) => write!(f, "Video: {video}"),
+            Self::Playing { media, format } => write!(f, "Playing {media} ({:?} {}x{}) without encoding it again", format.codec, format.width, format.height),
+        }
+    }
+}
+
+/// `notes` gets what there is to log, even if this fails.
+pub fn build(request: SourceRequest, notes: &mut Vec<SourceNote>) -> Result<Source> {
     let duration = request.seconds.map(Duration::from_secs);
     if duration.is_some() && !matches!(request.play, Play::Monitor { .. }) {
         bail!("--seconds only applies to monitors, not to {}", request.play);
@@ -68,7 +96,7 @@ pub fn build(request: SourceRequest) -> Result<Source> {
     Ok(match request.play {
         Play::Monitor { monitor, encoder, codec, mbps, fps, keyframe_every, vbv_frames, max_width } => {
             let found = monitors::find(&monitor)?;
-            println!("Streaming {}", found.info);
+            notes.push(SourceNote::Monitor(found.info.clone()));
             if max_width.is_some() && encoder != EncoderKind::Gpu {
                 bail!("scaling a monitor down needs the GPU encoder");
             }
@@ -84,9 +112,13 @@ pub fn build(request: SourceRequest) -> Result<Source> {
             };
             Source::Frames(Box::new(DesktopSource::new(found, encoder, settings, duration)?))
         }
-        Play::File { path, looping } => Source::Encoded(Box::new(FileSource::open(Media::File(path), looping)?)),
-        Play::Background { path, looping } => background_source::open(Deck::open(&path)?, looping)?,
-        Play::Wallpaper { item, rebuild, mbps } => wallpaper::source(&item, rebuild, mbps)?,
+        Play::File { path, looping } => {
+            let file = FileSource::open(Media::File(path), looping)?;
+            notes.push(file.note());
+            Source::Encoded(Box::new(file))
+        }
+        Play::Background { path, looping } => background_source::open(Deck::open(&path)?, looping, notes)?,
+        Play::Wallpaper { item, rebuild, mbps } => wallpaper::source(&item, rebuild, mbps, notes)?,
     })
 }
 

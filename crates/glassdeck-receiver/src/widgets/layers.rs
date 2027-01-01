@@ -9,12 +9,12 @@ use std::time::{Duration, Instant, SystemTime};
 use fontdue::Font;
 use glassdeck_key_layers::LayerId;
 use glassdeck_layout::Variant;
-use glassdeck_luau::ScriptError;
+use glassdeck_luau::{Print, ScriptError};
 use glassdeck_package::PackageType;
-use glassdeck_widget::PackageScript;
+use glassdeck_widget::{Installed, PackageScript};
 use glassdeck_widget::layer_script::LayerScript;
 
-use super::installed;
+use super::{installed, log_stop};
 use super::key_sets::send;
 use super::outside::Outside;
 use crate::key_caps::{LayersNow, LayersWanted, ShownScripts};
@@ -180,8 +180,8 @@ impl Layers {
 
     fn turn_off(&mut self, layer: &LayerId, outside: &dyn Outside) {
         let Some(state) = self.states.get_mut(layer).filter(|state| !matches!(state, State::Off)) else { return };
-        if let Some(error) = state.script().and_then(PackageScript::take_stop) {
-            outside.script_log(&layer.0).error(error.to_string());
+        if let Some(script) = state.script() {
+            log_stop(script, outside);
         }
         state.change(|state| {
             if let State::Running(run) = state {
@@ -216,9 +216,10 @@ impl Layers {
     }
 
     /// The layers' own keys that show now.
-    pub fn show(&mut self, shown: &ShownScripts) {
+    pub fn show(&mut self, shown: &ShownScripts, outside: &dyn Outside) {
         for (layer, script) in running(&mut self.states) {
-            script.show(shown.get(&layer.0).cloned().unwrap_or_default());
+            let dropped = script.show(shown.get(&layer.0).cloned().unwrap_or_default());
+            outside.script_log(&layer.0).dropped_options(&dropped);
         }
     }
 
@@ -301,7 +302,7 @@ fn running(states: &mut BTreeMap<LayerId, State>) -> impl Iterator<Item = (&Laye
 fn unload(layer: &LayerId, script: LayerScript, outside: &dyn Outside) {
     let left = script.unload();
     if let Some(error) = left.error {
-        outside.script_log(&layer.0).error(error.to_string());
+        outside.script_log(&layer.0).stopped(error.to_string());
     }
     send(left.sends, outside);
 }
@@ -312,16 +313,24 @@ fn start(layer: &LayerId, number: u32, keyboard: Variant, packages: &Path, outsi
         Ok(installed) => installed,
         Err(e) => {
             let error = format!("{e:#}");
-            eprintln!("error: layer {}: {error}", layer.0);
-            outside.script_log(&layer.0).error(error.clone());
+            outside.script_log(&layer.0).stopped(error.clone());
             return State::Stopped(Stopped::NotInstalled(error));
         }
     };
     let script = match outside.blocked_error(&installed.package) {
         Some(error) => LayerScript::blocked(installed, &error),
-        None => LayerScript::start(installed, keyboard, Some(outside.script_log(&layer.0).printer())),
+        None => start_logged(installed, keyboard, outside.script_log(&layer.0).printer()),
     };
     if script.error().is_some() { State::Stopped(Stopped::Failed(Box::new(script))) } else { State::Running(Box::new(Run { number, script })) }
+}
+
+fn start_logged(installed: Installed, keyboard: Variant, print: Print) -> LayerScript {
+    let began = Instant::now();
+    let script = LayerScript::start(installed, keyboard, print);
+    if let Some(memory) = script.used_memory() {
+        println!("{}: started in {:.2} ms, VM {} KB", script.installed().package.id(), began.elapsed().as_secs_f64() * 1000.0, memory / 1024);
+    }
+    script
 }
 
 #[cfg(test)]

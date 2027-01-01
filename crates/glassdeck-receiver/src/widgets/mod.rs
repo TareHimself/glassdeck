@@ -369,9 +369,7 @@ impl Host {
 
     fn log_stops(&mut self) {
         for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.layers, &mut self.controllers) {
-            if let Some(error) = script.take_stop() {
-                self.outside.script_log(script.installed().package.id().as_str()).error(error.to_string());
-            }
+            log_stop(script, &*self.outside);
         }
     }
 
@@ -386,14 +384,24 @@ impl Host {
         }
     }
 
-    fn start_instance(&self, instance: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>) -> Instance {
+    fn start_instance(&self, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>) -> Instance {
         match self.outside.blocked_error(&installed.package) {
-            Some(error) => Instance::blocked(instance, widget, installed, &error),
+            Some(error) => Instance::blocked(widget, installed, &error),
             None => {
                 let print = self.outside.script_log(installed.package.id().as_str()).printer();
-                Instance::start(instance, widget, installed, saved, Some(print))
+                Instance::start(widget, installed, saved, print)
             }
         }
+    }
+
+    /// What its `script.on_unload` gave back, for the widget that takes its place.
+    fn unload(&self, instance: Instance) -> Option<Vec<u8>> {
+        let package = instance.installed().package.id().clone();
+        let left = instance.unload();
+        if let Some(error) = left.error {
+            self.outside.script_log(package.as_str()).stopped(error.to_string());
+        }
+        left.saved
     }
 
     /// What each widget's script sent its host half.
@@ -425,7 +433,7 @@ impl Host {
             Input::ShownKeys(shown) => {
                 let (layers, key_sets): (ShownScripts, ShownScripts) = shown.into_iter().partition(|(package, _)| is_layer(package));
                 self.key_sets.show(key_sets, &self.config.packages, &*self.outside);
-                self.layers.show(&layers);
+                self.layers.show(&layers, &*self.outside);
             }
             Input::KeyPress { package, slot, down } if is_layer(&package) => self.layers.press(&package, slot, down),
             Input::KeyPress { package, slot, down } => self.key_sets.press(&package, slot, down),
@@ -475,8 +483,11 @@ impl Host {
         for (instance, running) in self.instances.iter_mut().enumerate() {
             let live = u16::try_from(instance).ok().and_then(|instance| self.live.get(&instance)).unwrap_or(&none);
             if let Some(look) = running.draw(self.config.font, live, self.config.drawing) {
+                if let Some(times) = look.times {
+                    println!("widget {instance} ({}): {times}", running.package);
+                }
                 let Placement { x, y, w, h } = running.placement;
-                self.outside.put(Change::Put { layer: layer_of(instance), at: Rect { x, y, w, h }, look });
+                self.outside.put(Change::Put { layer: layer_of(instance), at: Rect { x, y, w, h }, look: look.drawn });
             }
         }
         self.key_sets.publish(self.config.font, &*self.outside);
@@ -596,8 +607,8 @@ impl Host {
                 Some(replaced) => {
                     self.take_down(instance);
                     let same_module = replaced.package == widget.package.as_str();
-                    let saved = replaced.unload();
-                    let mut started = self.start_instance(instance, widget, installed, if same_module { saved } else { None });
+                    let saved = self.unload(replaced);
+                    let mut started = self.start_instance(widget, installed, if same_module { saved } else { None });
                     let number = u16::try_from(instance).expect("layouts hold at most u16::MAX widgets");
                     if !same_module {
                         self.options.remove(&number);
@@ -606,14 +617,14 @@ impl Host {
                     }
                     started
                 }
-                None => self.start_instance(instance, widget, installed, None),
+                None => self.start_instance(widget, installed, None),
             };
             self.instances.push(running);
         }
         for (instance, removed) in old.into_iter().enumerate() {
             let Some(removed) = removed else { continue };
             self.take_down(instance);
-            drop(removed.unload());
+            self.unload(removed);
         }
         let count = self.instances.len();
         self.live.retain(|instance, _| usize::from(*instance) < count);
@@ -629,6 +640,13 @@ fn scripts<'a>(
     controllers: &'a mut Controllers,
 ) -> impl Iterator<Item = &'a mut dyn PackageScript> {
     instances.iter_mut().map(|instance| instance as &mut dyn PackageScript).chain(key_sets.scripts()).chain(layers.scripts()).chain(controllers.script())
+}
+
+/// Logs why `script` stopped, once.
+fn log_stop(script: &mut dyn PackageScript, outside: &dyn Outside) {
+    if let Some(error) = script.take_stop() {
+        outside.script_log(script.installed().package.id().as_str()).stopped(error.to_string());
+    }
 }
 
 fn is_layer(package: &str) -> bool {

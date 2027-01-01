@@ -16,8 +16,9 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::HSTRING;
 
-use crate::background_stream::mp4_byte_stream;
+use crate::background_stream::{ReadFailure, mp4_byte_stream};
 use crate::pipeline::{EncodedFrame, EncodedSource, VideoFormat};
+use crate::sources::SourceNote;
 
 const HUNDRED_NS_PER_US: i64 = 10;
 const PANEL: (u32, u32) = (1920, 1080);
@@ -25,6 +26,7 @@ const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 
 struct VideoFile {
     reader: IMFSourceReader,
+    failure: ReadFailure,
     codec: Codec,
     width: u32,
     height: u32,
@@ -79,8 +81,11 @@ impl FileSource {
             );
         }
         let format = VideoFormat { codec: file.codec, width: file.width as u16, height: file.height as u16 };
-        println!("Playing {media} ({:?} {}x{}) without re-encoding", file.codec, file.width, file.height);
         Ok(Self { media, looping, file, format, seq: 0, loop_offset_us: 0, end_us: 0 })
+    }
+
+    pub fn note(&self) -> SourceNote {
+        SourceNote::Playing { media: self.media.to_string(), format: self.format }
     }
 }
 
@@ -110,6 +115,7 @@ impl EncodedSource for FileSource {
 
 impl VideoFile {
     fn open(media: &Media) -> Result<Self> {
+        let failure = ReadFailure::default();
         unsafe {
             let reader = match media {
                 Media::File(path) => {
@@ -117,8 +123,8 @@ impl VideoFile {
                     MFCreateSourceReaderFromURL(&url, None).context("opening the video file")?
                 }
                 Media::BackgroundEntry { background, entry } => {
-                    let bytes = mp4_byte_stream(background.clone(), *entry)?;
-                    MFCreateSourceReaderFromByteStream(&bytes, None).context("opening the background's video")?
+                    let bytes = mp4_byte_stream(background.clone(), *entry, failure.clone())?;
+                    MFCreateSourceReaderFromByteStream(&bytes, None).map_err(|e| failure.explain(e)).context("opening the background's video")?
                 }
             };
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
@@ -137,6 +143,7 @@ impl VideoFile {
             let (width, height) = visible_size(&native)?;
             Ok(Self {
                 reader,
+                failure,
                 codec,
                 width,
                 height,
@@ -151,7 +158,7 @@ impl VideoFile {
                 let mut flags = 0;
                 let mut timestamp = 0;
                 let mut sample = None;
-                self.reader.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut timestamp), Some(&mut sample))?;
+                self.reader.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut timestamp), Some(&mut sample)).map_err(|e| self.failure.explain(e))?;
                 if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                     return Ok(None);
                 }

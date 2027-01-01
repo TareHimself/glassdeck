@@ -24,8 +24,8 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::core::{BOOL, Interface};
 
-use glassdeck_capture::GpuEncoder;
-use glassdeck_capture::pipeline::{EncodedFrame, EncoderSettings, FrameSource, Timing, VideoFormat, request_stop, stop_requested};
+use glassdeck_capture::{GpuEncoder, both};
+use glassdeck_capture::pipeline::{EncoderSettings, FrameSource, Produced, StreamNote, Timing, VideoFormat, request_stop, stop_requested};
 use serde_json::{Map, Value};
 
 const POLL: Duration = Duration::from_millis(50);
@@ -140,21 +140,23 @@ impl FrameSource for WebSource {
         Timing::Paced
     }
 
-    fn run(self: Box<Self>, out: SyncSender<EncodedFrame>) -> Result<()> {
+    fn run(self: Box<Self>, out: SyncSender<Produced>) -> Result<()> {
         let (device, context) = create_device()?;
-        let encoder = GpuEncoder::start(&device, &context, self.settings, (self.settings.width, self.settings.height), out)?;
-        println!("Encoder: {}", encoder.name);
+        let encoder = GpuEncoder::start(&device, &context, self.settings, (self.settings.width, self.settings.height), out.clone())?;
         let (width, height) = (self.settings.width, self.settings.height);
         let sink = Box::new(Mutex::new(FrameSink::new(&device, context, encoder, (width, height))?));
 
         let cache = CString::new(std::env::temp_dir().join("glassdeck-cef").to_string_lossy().as_bytes())?;
         let user = (&*sink as *const Mutex<FrameSink>).cast_mut().cast();
-        let provider = self.background.as_ref().map(|background| BackgroundProvider {
-            user: Arc::as_ptr(background).cast_mut().cast(),
+        let page_files = self.background.clone().map(|background| PageFiles { background, problems: Mutex::default() });
+        let provider = page_files.as_ref().map(|files| BackgroundProvider {
+            user: std::ptr::from_ref(files).cast_mut().cast(),
             lookup: background_lookup,
             read: background_read,
         });
         let provider_ptr = provider.as_ref().map_or(std::ptr::null(), |p| p as *const BackgroundProvider);
+        let say = |text: String| out.send(Produced::Note(StreamNote::Source(text))).map_err(|_| anyhow!("network thread stopped"));
+        say(format!("Rendering {} at {width}x{height}@{}", self.url.to_string_lossy(), self.settings.fps))?;
         let started = unsafe {
             gd_web_start(
                 self.url.as_ptr(),
@@ -171,12 +173,13 @@ impl FrameSource for WebSource {
         ensure!(started == 0, "CEF failed to start (step {started})");
         // Chromium adds a console handler that quits at once; Windows asks the newest handler first.
         unsafe { SetConsoleCtrlHandler(Some(on_console_signal), true) }.context("installing the Ctrl+C handler")?;
-        println!("Rendering {} at {width}x{height}@{}", self.url.to_string_lossy(), self.settings.fps);
-
         let begun = Instant::now();
         let failure = loop {
             thread::sleep(POLL);
             if let Some(e) = sink.lock().map_err(|_| anyhow!("frame sink poisoned"))?.failure.take() {
+                break Some(e);
+            }
+            if let Err(e) = page_files.iter().flat_map(PageFiles::take_problems).try_for_each(say) {
                 break Some(e);
             }
             if stop_requested() || self.duration.is_some_and(|d| begun.elapsed() >= d) {
@@ -184,14 +187,14 @@ impl FrameSource for WebSource {
             }
         };
         unsafe { gd_web_stop() };
-        let sink = sink.lock().map_err(|_| anyhow!("frame sink poisoned"))?;
-        println!(
+        let sink = sink.into_inner().map_err(|_| anyhow!("frame sink poisoned"))?;
+        say(format!(
             "Rendered {} frames; each held CEF's thread {:.2} ms on average (max {:.2}) while we copied it",
             sink.frames,
             sink.callback_total.as_secs_f64() * 1000.0 / sink.frames.max(1) as f64,
             sink.callback_max.as_secs_f64() * 1000.0
-        );
-        failure.map_or(Ok(()), Err)
+        ))?;
+        both(failure.map_or(Ok(()), Err), sink.encoder.finish())
     }
 }
 
@@ -295,17 +298,32 @@ impl FrameSink {
             };
             let mut texture = None;
             self.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
-            println!("CEF frames are {:?}", source.Format);
             texture.context("CreateTexture2D returned nothing")
         }
     }
 }
 
+/// The files a page loads from its background, and what went wrong with them.
+struct PageFiles {
+    background: Arc<Deck>,
+    problems: Mutex<Vec<String>>,
+}
+
+impl PageFiles {
+    fn problem(&self, problem: String) {
+        self.problems.lock().expect("page problems poisoned").push(problem);
+    }
+
+    fn take_problems(&self) -> Vec<String> {
+        std::mem::take(&mut *self.problems.lock().expect("page problems poisoned"))
+    }
+}
+
 extern "C" fn background_lookup(user: *mut c_void, path: *const c_char, offset: *mut u64, len: *mut u64, mime: *mut c_char, mime_cap: u32) -> i32 {
-    let background = unsafe { &*(user as *const Deck) };
+    let files = unsafe { &*(user as *const PageFiles) };
     let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else { return 1 };
-    let Some(entry) = background.entry(path) else {
-        eprintln!("background: the page asked for {path:?}, which the background does not hold");
+    let Some(entry) = files.background.entry(path) else {
+        files.problem(format!("the page asked for {path:?}, which isn't in the background"));
         return 1;
     };
     let kind = mime_type(path).as_bytes();
@@ -320,12 +338,12 @@ extern "C" fn background_lookup(user: *mut c_void, path: *const c_char, offset: 
 }
 
 extern "C" fn background_read(user: *mut c_void, offset: u64, len: u64, at: u64, buf: *mut c_void, buf_len: u32) -> i64 {
-    let background = unsafe { &*(user as *const Deck) };
+    let files = unsafe { &*(user as *const PageFiles) };
     let buf = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), buf_len as usize) };
-    match background.read_range(Entry { offset, len }, at, buf) {
+    match files.background.read_range(Entry { offset, len }, at, buf) {
         Ok(n) => n as i64,
         Err(e) => {
-            eprintln!("background: {e:#}");
+            files.problem(format!("reading the background: {e}"));
             -1
         }
     }

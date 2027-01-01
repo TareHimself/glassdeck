@@ -5,14 +5,18 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_luau::{LiveName, LuaResultExt, MAX_LIVE_RESOURCE_BYTES};
+use glassdeck_luau::failed_reading::FailedReadings;
+use glassdeck_luau::{LiveName, LuaResultExt, MAX_LIVE_RESOURCE_BYTES, Print};
 use image::{ImageFormat, ImageReader, Limits};
 use image::imageops::FilterType;
 use mlua::{Lua, Table, Value};
 
-use glassdeck_platform::media::{Media, MediaAction};
+use glassdeck_platform::media::{Asked, Media, MediaAction};
+
+use crate::net::Wake;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// Larger than any widget can be, so a script asking for more has made a mistake.
@@ -79,21 +83,66 @@ pub fn image_api(lua: &Lua) -> Result<Table> {
     Ok(api)
 }
 
+/// What the media player didn't do for one script, on its way from the watcher's thread to that script's output.
+pub struct MediaRefusals {
+    asking: Asking,
+    arrived: Receiver<String>,
+}
+
+#[derive(Clone)]
+struct Asking {
+    refused: Sender<String>,
+    wake: Option<Wake>,
+}
+
+impl Asking {
+    fn ask(&self, action: MediaAction) -> Asked {
+        let Self { refused, wake } = self.clone();
+        let refused = move |why| {
+            // The script may be gone by now.
+            let _ = refused.send(format!("media.{}: {why}", action.name()));
+            if let Some(wake) = wake {
+                wake();
+            }
+        };
+        Asked { action, refused: Box::new(refused) }
+    }
+}
+
+impl MediaRefusals {
+    pub fn new(wake: Option<Wake>) -> Self {
+        let (refused, arrived) = channel();
+        Self { asking: Asking { refused, wake }, arrived }
+    }
+
+    fn handle(&self) -> Asking {
+        self.asking.clone()
+    }
+
+    pub fn print_arrived(&self, print: &Print) {
+        self.arrived.try_iter().for_each(|refusal| print(refusal));
+    }
+}
+
 /// `media.current()`: nil when nothing is playing or paused, else
 /// `{ title, artist, album, playing, track, cover?, position?, duration? }`. `track` changes with the track.
-pub fn media_api(lua: &Lua, media: &Media) -> Result<Table> {
+/// A reading that fails is nil, and `print` hears why.
+/// What a player refuses to do is for `refusals`.
+pub fn media_api(lua: &Lua, media: &Media, refusals: &MediaRefusals, print: Print) -> Result<Table> {
     let api = lua.create_table().lua_context("creating media")?;
     let reading = media.clone();
+    let covers = FailedReadings::new(Rc::clone(&print));
+    let failed = FailedReadings::new(print);
     let current = lua
         .create_function(move |lua, ()| {
-            let Some(now) = reading.now_playing() else { return Ok(Value::Nil) };
+            let Some(now) = failed.value("media.current", reading.now_playing()) else { return Ok(Value::Nil) };
             let track = lua.create_table()?;
             track.set("title", now.track.title)?;
             track.set("artist", now.track.artist)?;
             track.set("album", now.track.album)?;
             track.set("playing", now.playing)?;
             track.set("track", now.track_number)?;
-            if let Some(cover) = now.cover {
+            if let Some(cover) = covers.value("media.current", now.cover) {
                 track.set("cover", lua.create_string(cover.as_slice())?)?;
             }
             if let Some(timeline) = now.timeline {
@@ -104,10 +153,12 @@ pub fn media_api(lua: &Lua, media: &Media) -> Result<Table> {
         })
         .lua_context("creating media.current")?;
     api.set("current", current).lua_context("filling media")?;
-    for (name, action) in [("play_pause", MediaAction::PlayPause), ("next", MediaAction::Next), ("previous", MediaAction::Previous)] {
+    for action in [MediaAction::PlayPause, MediaAction::Next, MediaAction::Previous] {
+        let name = action.name();
         let controls = media.clone();
+        let refusals = refusals.handle();
         let call = lua
-            .create_function(move |_, ()| controls.send(action).map_err(|e| mlua::Error::runtime(format!("media.{name}: {e:#}"))))
+            .create_function(move |_, ()| controls.send(refusals.ask(action)).map_err(|e| mlua::Error::runtime(format!("media.{name}: {e:#}"))))
             .lua_context(&format!("creating media.{name}"))?;
         api.set(name, call).lua_context(&format!("installing media.{name}"))?;
     }
@@ -132,7 +183,32 @@ fn resize(bytes: &[u8], w: u32, h: u32, how: Resize) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
+
+    #[test]
+    fn a_refusal_wakes_and_reaches_only_the_script_that_asked() {
+        let woken = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&woken);
+        let asked = MediaRefusals::new(Some(Arc::new(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        })));
+        let other = MediaRefusals::new(None);
+        (asked.handle().ask(MediaAction::Next).refused)("the player rejected the command".into());
+        let printed = |refusals: &MediaRefusals| {
+            let lines = Rc::new(RefCell::new(Vec::new()));
+            let heard = Rc::clone(&lines);
+            refusals.print_arrived(&(Rc::new(move |line| heard.borrow_mut().push(line)) as Print));
+            lines.take()
+        };
+        assert_eq!(woken.load(Ordering::Relaxed), 1);
+        assert!(printed(&other).is_empty());
+        assert_eq!(printed(&asked), ["media.next: the player rejected the command"]);
+        assert!(printed(&asked).is_empty());
+    }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
         let mut out = Vec::new();

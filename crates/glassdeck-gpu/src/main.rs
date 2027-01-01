@@ -7,6 +7,11 @@ mod compositor;
 
 use glassdeck_gpu::job::Job;
 
+/// For a canvas drawn offscreen, which no receiver logs.
+fn print_here() -> glassdeck_luau::Print {
+    std::rc::Rc::new(|text| println!("keyboard.luau: {text}"))
+}
+
 /// On the PC only a snapshot works, through the same shader and script the keyboard runs.
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
@@ -36,7 +41,7 @@ fn main() -> anyhow::Result<()> {
             let size = glassdeck_draw::render_size(files.canvas.scale);
             let offscreen = Offscreen::new(size)?;
             println!("glassdeck-gpu: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
-            let mut canvas = CanvasProgram::new(&offscreen.gl, files, None, layout.into())?;
+            let mut canvas = CanvasProgram::new(&offscreen.gl, files, print_here(), layout.into())?;
             canvas.draw(&offscreen.gl, offscreen.framebuffer(), size, 10.0)?;
             offscreen
         }
@@ -57,6 +62,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use super::print_here;
     use std::os::fd::AsFd;
     use std::path::Path;
     use std::rc::Rc;
@@ -134,7 +140,19 @@ mod linux {
 
     const STATS_EVERY: Duration = Duration::from_secs(5);
 
+    fn log_unfreed() {
+        for unfreed in murrine::take_unfreed() {
+            eprintln!("error: {unfreed}");
+        }
+    }
+
     pub fn run(job: Job) -> Result<()> {
+        let result = run_job(job);
+        log_unfreed();
+        result
+    }
+
+    fn run_job(job: Job) -> Result<()> {
         match job {
             Job::Canvas { board, layout, display } => {
                 let compositor = connect(display.compositor_fd);
@@ -152,7 +170,7 @@ mod linux {
             }
             Job::BuiltInEffect { display } => show_effects(display, |_| Ok(LayerEffect::built_in(EFFECT_SCALE))),
             Job::Effect { board, layout, font, display } => {
-                show_effects(display, |print| LayerEffect::open(&board, ScriptSetup { layout: layout.into(), print: Some(print) }, EFFECT_SCALE, || font_from(&font)))
+                show_effects(display, |print| LayerEffect::open(&board, ScriptSetup { layout: layout.into(), print }, EFFECT_SCALE, || font_from(&font)))
             }
             Job::Bench { frames, board, layout, driver } => {
                 let gpu = Gpu::open()?;
@@ -202,7 +220,7 @@ mod linux {
         let (buffers, turned, driver, print) = match target {
             Target::Display(rotation, compositor) => {
                 let buffers = (0..BUFFERS).map(|_| gpu.compressed(size.0, size.1)).collect::<Result<_>>()?;
-                (Buffers::Compressed(buffers), rotation == PanelRotation::Turned180, GpuDriver::Murrine, Some(print_to(compositor)))
+                (Buffers::Compressed(buffers), rotation == PanelRotation::Turned180, GpuDriver::Murrine, print_to(compositor))
             }
             Target::Offscreen(driver) => {
                 let buffers = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<_>>()?;
@@ -210,7 +228,7 @@ mod linux {
                     Driver::Gl => GpuDriver::Arms,
                     Driver::Murrine => GpuDriver::Murrine,
                 };
-                (Buffers::Linear(buffers), false, driver, None)
+                (Buffers::Linear(buffers), false, driver, print_here())
             }
         };
         let modifier = buffers.shared()[0].1.modifier;
@@ -294,6 +312,7 @@ mod linux {
                 Some(took) => {
                     stats.add(took, canvas);
                     compositor.present(ids[index])?;
+                    log_unfreed();
                 }
                 None => free.push(index),
             }
@@ -304,7 +323,7 @@ mod linux {
     /// nothing itself, so it never opens the GPU.
     fn script_for_host(path: &Path, layout: KeyboardLayout, compositor: &Rc<Compositor>) -> Result<()> {
         let files = CanvasFiles::read(&Board::open(path).with_context(|| format!("opening the canvas {}", path.display()))?)?;
-        let mut state = CanvasState::new(&files, Some(print_to(compositor)), layout.into())?;
+        let mut state = CanvasState::new(&files, print_to(compositor), layout.into())?;
         let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
         println!("glassdeck-gpu: running {}'s script; the host draws it", path.display());
         let started = Instant::now();
@@ -486,6 +505,7 @@ mod linux {
             painter.redraw(&mut screen, &presses, now, &StaleBuffer { index, stale: &stale, size, turned })?;
             stats.drawing.record(now.elapsed());
             compositor.present(ids[index])?;
+            log_unfreed();
             if let Some(key_at) = key_at.take() {
                 stats.handing.record(key_at.elapsed());
             }

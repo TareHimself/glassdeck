@@ -132,7 +132,7 @@ fn add_video(into: &Path, name: &str) -> String {
     let settings = glassdeck_convert::EncodeSettings { bitrate: 8_000_000 };
     let converted = folder.join("video.mp4");
     let convert = move || glassdeck_convert::spec_video(&original, &converted, settings, glassdeck_convert::video::Cut::WHOLE, &|_| {}).unwrap();
-    let format = std::thread::spawn(convert).join().unwrap();
+    let format = std::thread::spawn(convert).join().unwrap().format;
     let mut details = serde_json::to_value(format).unwrap();
     details.as_object_mut().unwrap().extend([("format".to_owned(), json!(1)), ("content".to_owned(), json!("video")), ("file".to_owned(), json!("video.mp4"))]);
     add_background(into, name, &details);

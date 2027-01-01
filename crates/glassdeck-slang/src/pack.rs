@@ -15,6 +15,7 @@ use glassdeck_package::{
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
 use crate::effect::EffectShape;
 use crate::compile::Compilers;
+use crate::warning::Warning;
 use crate::types::{HalfTypes, ResourceProblem, ScriptTypes, sub_layers_of};
 use crate::{Slang, Source, Target, essl, murrine};
 
@@ -193,7 +194,7 @@ pub fn compile_murrine(slang: &Slang, shader: Source, scripted: bool) -> Result<
 }
 
 /// Its shader has to compile for ARM's driver. Whether it compiles for Murrine only matters in a `.board`.
-pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path) -> Result<Deck> {
+pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path, warnings: &mut Vec<Warning>) -> Result<Deck> {
     let manifest = DeckManifest::read(folder)?.0;
     check_api(manifest.api)?;
     if !matches!(manifest.manifest()?.kind, Kind::Background(Content::Canvas(_))) {
@@ -206,14 +207,14 @@ pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out
     let sources = scripts.with_shader(&shader, &path);
 
     let types = canvas_types(&compilers.slang, &sources)?;
-    compilers.arm(&sources.source())?;
-    refuse_problems("canvas", manifest.api, &canvas_problems(luau, &types, &sources)?)?;
+    compilers.arm(&sources.source(), warnings)?;
+    warnings.extend(refuse_problems("canvas", manifest.api, &canvas_problems(luau, &types, &sources)?)?);
 
     Ok(pack_folder(folder, out)?)
 }
 
 /// Its shader has to compile for GL, and its scripts type-check, as for a canvas.
-pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path) -> Result<Deck> {
+pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path, warnings: &mut Vec<Warning>) -> Result<Deck> {
     let manifest = DeckManifest::read(folder)?.0;
     check_api(manifest.api)?;
     if !matches!(manifest.manifest()?.kind, Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. })) {
@@ -225,8 +226,8 @@ pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Pa
     let path = source_path.to_string_lossy();
     let sources = scripts.with_shader(&shader, &path);
     let types = shader_effect_types(&compilers.slang, &sources)?;
-    compilers.effect_arm(&EffectSource { shader: shader.clone(), scripted: sources.keyboard.is_some() })?;
-    refuse_problems("effect", manifest.api, &canvas_problems(luau, &types, &sources)?)?;
+    compilers.effect_arm(&EffectSource { shader: shader.clone(), scripted: sources.keyboard.is_some() }, warnings)?;
+    warnings.extend(refuse_problems("effect", manifest.api, &canvas_problems(luau, &types, &sources)?)?);
     Ok(pack_folder(folder, out)?)
 }
 
@@ -254,18 +255,17 @@ fn check_scripts(luau: &LuauChecker, types: &ScriptTypes, bridge: Option<&str>, 
 }
 
 /// The types are this API's, so something made for an older one can have problems and still work.
-fn refuse_problems(what: &str, api: Option<ApiVersion>, check: &ScriptCheck) -> Result<()> {
+fn refuse_problems(what: &str, api: Option<ApiVersion>, check: &ScriptCheck) -> Result<Option<Warning>> {
     if check.is_clean() {
-        return Ok(());
+        return Ok(None);
     }
-    let found = format!("the {what}'s scripts don't type-check:\n  {}", check.lines().join("\n  "));
-    let Some(made_for) = unpromised(api) else { bail!(found) };
-    eprintln!("It's made for API {made_for}, so it's packed anyway: {found}");
-    Ok(())
+    let problems = format!("the {what}'s scripts don't type-check:\n  {}", check.lines().join("\n  "));
+    let Some(made_for) = unpromised(api) else { bail!(problems) };
+    Ok(Some(Warning::OlderApi { made_for, problems }))
 }
 
-/// Fails with every problem a package's scripts have, unless it's made for an older API.
-pub fn check_package_scripts(luau: &LuauChecker, folder: &Path) -> Result<()> {
+/// Fails with every problem a package's scripts have, unless it's made for an older API. Then they're a warning.
+pub fn check_package_scripts(luau: &LuauChecker, folder: &Path) -> Result<Option<Warning>> {
     let (deck, _) = DeckManifest::read(folder)?;
     let checked = match deck.kind {
         PackageType::Effect => effect_problems(luau, folder)?,
@@ -400,8 +400,8 @@ mod tests {
         let wrong = check(vec![TypeProblem { file: "keyboard.luau".into(), line: 1, column: 1, message: "no".into() }]);
         let older = ApiVersion::parse("0.1.0").unwrap();
         assert!(refuse_problems("canvas", Some(glassdeck_package::API), &wrong).is_err());
-        assert!(refuse_problems("canvas", Some(older), &wrong).is_ok());
-        assert!(refuse_problems("canvas", Some(glassdeck_package::API), &check(Vec::new())).is_ok());
+        assert!(refuse_problems("canvas", Some(older), &wrong).unwrap().is_some());
+        assert!(refuse_problems("canvas", Some(glassdeck_package::API), &check(Vec::new())).unwrap().is_none());
     }
 
     #[test]

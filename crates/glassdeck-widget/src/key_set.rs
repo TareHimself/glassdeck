@@ -10,14 +10,14 @@ use fontdue::Font;
 use glassdeck_key_layers::Options;
 use glassdeck_key_layers::doc::{DeclaredKey, DeclaredKeys};
 use glassdeck_luau::events::Event;
-use glassdeck_luau::options::{KeySetConfig, Secrets, Values, current_changed_table, options_table, read_values};
+use glassdeck_luau::options::{KeySetConfig, Secrets, Values, current_changed_table, options_table};
 use glassdeck_luau::{LuaResultExt, Print, Vm};
 use glassdeck_package::{Format, Kind, Package, ResourceKind, SpriteFile, path_key};
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use resvg::tiny_skia::Pixmap;
 
 use crate::Installed;
-use crate::keys::{KeySend, Keys, KeysScript, KeyKinds, SharedPresses, ShownKey, read_config};
+use crate::keys::{DroppedOptions, KeySend, Keys, KeysScript, KeyKinds, SharedPresses, ShownKey, read_config};
 use crate::run::PackageScript;
 
 /// What `package` declares: its `config.luau`'s actions, and its designed keys, which are visuals.
@@ -75,27 +75,28 @@ impl AsMut<Keys> for RunningSet {
 pub type KeySet = KeysScript<RunningSet>;
 
 impl KeySet {
-    /// Never fails: a set whose script can't start shows nothing and logs why. `print` takes what the
-    /// script prints, instead of the process's own output.
-    pub fn start(installed: Installed, print: Option<Print>) -> Self {
-        Self::start_as(label(&installed), installed, |package, presses| RunningSet::start(package, presses, print))
+    /// Never fails: a set whose script can't start shows nothing, and `error` says why.
+    pub fn start(installed: Installed, print: Print) -> Self {
+        Self::start_as(installed, |package, presses| RunningSet::start(package, presses, print))
     }
 
     /// One that isn't run, because its package is blocked.
     pub fn blocked(installed: Installed, error: &str) -> Self {
-        Self::blocked_as(label(&installed), installed, error)
+        Self::blocked_as(installed, error)
     }
 
     /// Starts the keys newly shown and stops the ones no longer shown or shown differently.
-    pub fn show(&mut self, keys: Vec<ShownKey>) {
-        self.run.with(|running| running.show(keys));
+    pub fn show(&mut self, keys: Vec<ShownKey>) -> DroppedOptions {
+        let mut dropped = DroppedOptions::default();
+        self.run.with(|running| running.show(keys, &mut dropped));
+        dropped
     }
 
-    /// One key's look, pressed or not, from a set started just for it.
-    pub fn draw_alone(installed: Installed, key: ShownKey, pressed: bool, font: &Font) -> Result<Pixmap> {
-        let mut set = Self::start(installed, None);
+    /// One key's look, pressed or not, from a set started just for it. `dropped` is filled even if that fails.
+    pub fn draw_alone(installed: Installed, key: ShownKey, pressed: bool, font: &Font, print: Print, dropped: &mut DroppedOptions) -> Result<Pixmap> {
+        let mut set = Self::start(installed, print);
         let slot = key.slot;
-        set.show(vec![key]);
+        *dropped = set.show(vec![key]);
         if pressed {
             set.press(slot, true);
         }
@@ -107,10 +108,10 @@ impl KeySet {
     }
 
     /// Each key's first look, for previews: one run of the set, each key in its own slot.
-    pub fn draw_each(installed: Installed, keys: Vec<ShownKey>, font: &Font) -> Result<Vec<(String, Pixmap)>> {
-        let mut set = Self::start(installed, None);
+    pub fn draw_each(installed: Installed, keys: Vec<ShownKey>, font: &Font, print: Print, dropped: &mut DroppedOptions) -> Result<Vec<(String, Pixmap)>> {
+        let mut set = Self::start(installed, print);
         let names: BTreeMap<usize, String> = keys.iter().map(|k| (k.slot, k.id.clone())).collect();
-        set.show(keys);
+        *dropped = set.show(keys);
         let drawn = set.draw(font);
         if let Some(error) = set.error() {
             return Err(error.clone().into());
@@ -120,17 +121,13 @@ impl KeySet {
 
     /// Stops every key, then lets go of whatever the script still holds.
     pub fn unload(mut self) -> Vec<KeySend> {
-        self.show(Vec::new());
+        self.run.with(|running| running.keys.show(Vec::new(), &mut DroppedOptions::default()));
         self.let_go()
     }
 }
 
-fn label(installed: &Installed) -> String {
-    format!("key set {}", installed.package.id())
-}
-
 impl RunningSet {
-    fn start<F: Format>(package: &Rc<Package<F>>, presses: &SharedPresses, print: Option<Print>) -> Result<Self> {
+    fn start<F: Format>(package: &Rc<Package<F>>, presses: &SharedPresses, print: Print) -> Result<Self> {
         let Declared { config, designed } = Declared::read(package)?;
         let options = Event::new("options");
         let kinds = KeyKinds::new(&config, designed.into_iter().map(|(id, _)| id));
@@ -139,19 +136,18 @@ impl RunningSet {
         Ok(Self { config, options, set_values: None, keys })
     }
 
-    fn show(&mut self, keys: Vec<ShownKey>) -> Result<()> {
+    fn show(&mut self, keys: Vec<ShownKey>, dropped: &mut DroppedOptions) -> Result<()> {
         if let Some(first) = keys.iter().min_by_key(|key| key.slot) {
-            self.give_set_options(&first.set_options)?;
+            self.give_set_options(&first.set_options, dropped)?;
         }
-        self.keys.show(keys)
+        self.keys.show(keys, dropped)
     }
 
     /// Hands `script.on_options` the set's options when they're new: one set of values for the whole set,
     /// from its first shown key's layer.
-    fn give_set_options(&mut self, stored: &Options) -> Result<()> {
+    fn give_set_options(&mut self, stored: &Options, dropped: &mut DroppedOptions) -> Result<()> {
         let panel = &self.config.panel;
-        let label = format!("key set {}", self.config.actions.first().map(|action| action.id.as_str()).unwrap_or_default());
-        let values = panel.resolve(&read_values(&label, panel, stored.iter())).values;
+        let values = dropped.values_of(panel.resolve_stored(stored), "the key set");
         let changed: Option<BTreeSet<String>> = match &self.set_values {
             Some(before) if *before == values => return Ok(()),
             Some(before) => Some(values.iter().filter(|(path, value)| before.get(*path) != Some(*value)).map(|(path, _)| path.clone()).collect()),
@@ -249,6 +245,8 @@ mod tests {
     use glassdeck_layout::usage::SendUsage;
     use glassdeck_package::pack_folder;
 
+    use glassdeck_luau::no_print;
+
     use super::*;
     use crate::keys::NamedKey;
 
@@ -344,8 +342,8 @@ mod tests {
     fn a_shown_key_draws_hears_presses_and_sends() {
         let (_scratch, installed) = key_set("shown", CONFIG, PLAY);
         let font = crate::built_in_font();
-        let mut set = KeySet::start(installed, None);
-        set.show(vec![shown(7, "play", "#ff0000")]);
+        let mut set = KeySet::start(installed, no_print());
+        let _ = set.show(vec![shown(7, "play", "#ff0000")]);
         let drawn = set.draw(font);
         assert_eq!(drawn.len(), 1);
         assert_eq!((drawn[0].0.slot, red_columns(&drawn[0].1)), (7, 5));
@@ -363,7 +361,7 @@ mod tests {
 
     fn started(name: &str, config: &str, script: &str) -> (Scratch, KeySet) {
         let (scratch, installed) = key_set(name, config, script);
-        (scratch, KeySet::start(installed, None))
+        (scratch, KeySet::start(installed, no_print()))
     }
 
     #[test]
@@ -393,7 +391,7 @@ mod tests {
             script.actions.go.on_released(function() keyboard.release(keyboard.keys.LeftCtrl) end)
         ";
         let (_scratch, mut set) = started("sends", "action('go', 'Go')", script);
-        set.show(vec![shown(7, "go", "#ff0000")]);
+        let _ = set.show(vec![shown(7, "go", "#ff0000")]);
         let (f13, ctrl, f7) = (SendUsage::Key(0x68), SendUsage::Key(0xe0), SendUsage::Key(0x40));
         set.press(7, true);
         let tap = |usage| [KeySend { usage, down: true }, KeySend { usage, down: false }];
@@ -451,7 +449,7 @@ mod tests {
     fn one_action_on_two_keys_knows_which_it_is_on() {
         let script = "script.actions.go.on_pressed(function(key) keyboard.send(key.id) end)";
         let (_scratch, mut set) = started("two-keys", "action('go', 'Go')", script);
-        set.show(vec![shown(7, "go", "#ff0000"), shown(8, "go", "#ff0000")]);
+        let _ = set.show(vec![shown(7, "go", "#ff0000"), shown(8, "go", "#ff0000")]);
         for (slot, usage) in [(7, 0x40), (8, 0x41)] {
             set.press(slot, true);
             assert_eq!(set.take_sends()[0].usage, SendUsage::Key(usage));
@@ -468,12 +466,12 @@ mod tests {
         let (_scratch, mut set) = started("label", "action('go', 'Go')", script);
         let labelled = |label: &str| ShownKey { on: NamedKey { label: label.into(), ..on(7) }, ..shown(7, "go", "#ff0000") };
         let font = crate::built_in_font();
-        set.show(vec![labelled("F7")]);
+        let _ = set.show(vec![labelled("F7")]);
         assert_eq!(set.draw(font).len(), 1);
         set.press(7, true);
-        set.show(vec![labelled("F7")]);
+        let _ = set.show(vec![labelled("F7")]);
         assert!(set.draw(font).is_empty(), "nothing changed");
-        set.show(vec![labelled("Prev")]);
+        let _ = set.show(vec![labelled("Prev")]);
         assert_eq!(set.draw(font).len(), 1);
         assert_eq!(set.error(), None);
         assert!(shown(7, "go", "#ff0000").goes_on_as(&labelled("Prev")) && !shown(7, "go", "#ff0000").goes_on_as(&shown(8, "go", "#ff0000")));
@@ -483,9 +481,9 @@ mod tests {
     fn set_options_reach_on_options_and_key_options_default() {
         let (_scratch, installed) = key_set("options", CONFIG, PLAY);
         let font = crate::built_in_font();
-        let mut set = KeySet::start(installed, None);
+        let mut set = KeySet::start(installed, no_print());
         let set_options = serde_json::json!({ "pressed_width": 3 }).as_object().unwrap().clone();
-        set.show(vec![ShownKey { slot: 1, on: on(1), id: "play".into(), options: Arc::default(), set_options: Arc::new(set_options), size: (10, 4) }]);
+        let _ = set.show(vec![ShownKey { slot: 1, on: on(1), id: "play".into(), options: Arc::default(), set_options: Arc::new(set_options), size: (10, 4) }]);
         set.press(1, true);
         assert_eq!(red_columns(&set.draw(font)[0].1), 3, "the set's options, and the key's default colour");
     }
@@ -494,10 +492,10 @@ mod tests {
     fn a_key_shown_differently_starts_again_and_unloading_lets_go() {
         let (_scratch, installed) = key_set("again", CONFIG, PLAY);
         let font = crate::built_in_font();
-        let mut set = KeySet::start(installed, None);
-        set.show(vec![shown(7, "play", "#ff0000"), shown(8, "shift", "#ff0000")]);
+        let mut set = KeySet::start(installed, no_print());
+        let _ = set.show(vec![shown(7, "play", "#ff0000"), shown(8, "shift", "#ff0000")]);
         set.draw(font);
-        set.show(vec![shown(7, "play", "#00ff00"), shown(8, "shift", "#ff0000")]);
+        let _ = set.show(vec![shown(7, "play", "#00ff00"), shown(8, "shift", "#ff0000")]);
         let drawn = set.draw(font);
         assert_eq!((drawn.len(), red_columns(&drawn[0].1)), (1, 0), "only the changed key draws again, green now");
 
@@ -510,16 +508,16 @@ mod tests {
     #[test]
     fn a_failing_key_stops_its_set() {
         let (_scratch, installed) = key_set("fails", "action('bad', 'Bad')", "script.actions.bad.on_draw(function() error('no') end)");
-        let mut set = KeySet::start(installed, None);
-        set.show(vec![shown(1, "bad", "#ff0000")]);
+        let mut set = KeySet::start(installed, no_print());
+        let _ = set.show(vec![shown(1, "bad", "#ff0000")]);
         set.draw(crate::built_in_font());
         assert!(set.error().is_some_and(|e| e.to_string().starts_with("in bad's on_draw: keyboard.luau:1: no")));
         let (_scratch, installed) = key_set("unknown", CONFIG, PLAY);
-        let mut unknown = KeySet::start(installed, None);
-        unknown.show(vec![shown(1, "rewind", "#ff0000")]);
+        let mut unknown = KeySet::start(installed, no_print());
+        let _ = unknown.show(vec![shown(1, "rewind", "#ff0000")]);
         assert!(unknown.error().is_some_and(|e| e.message.contains("no action or visual rewind")));
         let (_scratch, installed) = key_set("undeclared", CONFIG, "script.actions.rewind.on_draw(function() end)");
-        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.message.contains("script.actions.rewind isn't an action config.luau declares with action(...) (it declares: play, shift)")));
+        assert!(KeySet::start(installed, no_print()).error().is_some_and(|e| e.message.contains("script.actions.rewind isn't an action config.luau declares with action(...) (it declares: play, shift)")));
     }
 
     const WHITE_SQUARE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/></svg>"##;
@@ -531,8 +529,8 @@ mod tests {
         let declared = declare(&installed.package).unwrap();
         assert_eq!(declared["replay"], DeclaredKey::Visual { title: "Replay".into() });
 
-        let mut set = KeySet::start(installed, None);
-        set.show(vec![ShownKey { slot: 2, on: on(2), id: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }]);
+        let mut set = KeySet::start(installed, no_print());
+        let _ = set.show(vec![ShownKey { slot: 2, on: on(2), id: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }]);
         let drawn = set.draw(crate::built_in_font());
         assert_eq!(set.error(), None);
         let middle = drawn[0].1.pixel(4, 4).unwrap();
@@ -544,8 +542,8 @@ mod tests {
     fn a_key_drawn_alone_can_be_pressed() {
         let (_scratch, installed) = key_set("alone", CONFIG, PLAY);
         let font = crate::built_in_font();
-        let up = KeySet::draw_alone(installed.clone(), shown(0, "play", "#ff0000"), false, font).unwrap();
-        let down = KeySet::draw_alone(installed, shown(0, "play", "#ff0000"), true, font).unwrap();
+        let up = KeySet::draw_alone(installed.clone(), shown(0, "play", "#ff0000"), false, font, no_print(), &mut DroppedOptions::default()).unwrap();
+        let down = KeySet::draw_alone(installed, shown(0, "play", "#ff0000"), true, font, no_print(), &mut DroppedOptions::default()).unwrap();
         assert_eq!((red_columns(&up), red_columns(&down)), (5, 10));
     }
 
@@ -554,7 +552,7 @@ mod tests {
         let designed = r##"[{ "id": "replay", "title": "Replay", "look": "icons/replay.svg" }]"##;
         let (_scratch, installed) = designed_set("each", Some(CONFIG), PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
         let keys = vec![shown(0, "play", "#ff0000"), ShownKey { slot: 1, on: on(1), id: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }];
-        let mut drawn = KeySet::draw_each(installed, keys, crate::built_in_font()).unwrap();
+        let mut drawn = KeySet::draw_each(installed, keys, crate::built_in_font(), no_print(), &mut DroppedOptions::default()).unwrap();
         drawn.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(drawn.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["play", "replay"]);
         assert_eq!(red_columns(&drawn[0].1), 5);
@@ -564,7 +562,7 @@ mod tests {
     fn a_designed_key_needs_its_look_and_an_id_of_its_own() {
         let designed = r#"[{ "id": "gone", "title": "Gone", "look": "icons/gone.svg" }]"#;
         let (_scratch, installed) = designed_set("lookless", None, "-- only designed keys", designed, &[]);
-        assert!(KeySet::start(installed, None).error().is_some_and(|e| e.message.contains("isn't one of its resources")));
+        assert!(KeySet::start(installed, no_print()).error().is_some_and(|e| e.message.contains("isn't one of its resources")));
         let designed = r#"[{ "id": "play", "title": "Play", "look": "icons/replay.svg" }]"#;
         let (_scratch, installed) = designed_set("clash", Some(CONFIG), PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
         assert!(format!("{:#}", declare(&installed.package).unwrap_err()).contains("has the id of an action config.luau declares"));
@@ -577,8 +575,8 @@ mod tests {
             script.actions.play.on_released(function() error("broke") end)
         "#;
         let (_scratch, installed) = key_set("breaks-holding", CONFIG, script);
-        let mut set = KeySet::start(installed, None);
-        set.show(vec![shown(0, "play", "#ff0000")]);
+        let mut set = KeySet::start(installed, no_print());
+        let _ = set.show(vec![shown(0, "play", "#ff0000")]);
         set.press(0, true);
         assert_eq!(set.take_sends().iter().map(|send| send.down).collect::<Vec<_>>(), [true]);
         set.press(0, false);

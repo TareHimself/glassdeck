@@ -9,7 +9,7 @@ pub mod steam;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use glassdeck_convert::{Details, EncodeSettings};
+use glassdeck_convert::{Converted, Details, EncodeSettings};
 use glassdeck_package::{Deck, PackageId, PackageType, QualifiedId};
 
 pub use library::{Item, find, subscribed};
@@ -38,7 +38,7 @@ pub fn package_path(packages_dir: &Path, item: &Item) -> Result<PathBuf> {
 }
 
 /// Converts a video item into a background at `out`; other kinds are refused.
-pub fn convert(item: &Item, project: &Project, out: &Path, settings: EncodeSettings) -> Result<Deck> {
+pub fn convert(item: &Item, project: &Project, out: &Path, settings: EncodeSettings) -> Result<Converted> {
     let details = Details {
         id: package_id(item)?,
         title: project.title.clone(),

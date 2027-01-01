@@ -36,8 +36,11 @@ pub fn focused_app() -> Result<Option<String>> {
     os::focused_app()
 }
 
+/// Hears the app in front, or why it can't be read.
+pub type OnFocus = dyn Fn(Result<Option<String>>) + Send;
+
 /// Calls `on_change` with the app's name each time a different app comes to the front of your PC.
-pub fn watch_focused_app(on_change: Box<dyn Fn(Option<String>) + Send>) -> Result<()> {
+pub fn watch_focused_app(on_change: Box<OnFocus>) -> Result<()> {
     os::watch_focused_app(on_change)
 }
 
@@ -122,7 +125,7 @@ pub trait Machine {
     fn uptime(&self) -> Result<Duration>;
     fn disks(&mut self) -> Vec<Disk>;
     fn network(&mut self) -> Rates;
-    fn gpu(&mut self) -> Option<Gpu>;
+    fn gpu(&mut self) -> Result<Option<Gpu>>;
     fn battery(&self) -> Option<Battery>;
     fn temperatures(&self) -> Vec<Sensor>;
     fn info(&self) -> Result<Info>;
@@ -194,7 +197,7 @@ impl Machine for LocalMachine {
         parse::rates(received, sent, seconds)
     }
 
-    fn gpu(&mut self) -> Option<Gpu> {
+    fn gpu(&mut self) -> Result<Option<Gpu>> {
         self.gpu.read()
     }
 
@@ -263,7 +266,7 @@ mod tests {
         assert!(rates.down >= 0.0 && rates.up >= 0.0, "{rates:?}");
         let info = machine.info().unwrap();
         assert!(!info.os.is_empty() && !info.name.is_empty(), "{info:?}");
-        if let Some(gpu) = machine.gpu() {
+        if let Ok(Some(gpu)) = machine.gpu() {
             assert!(gpu.percent.is_none_or(|p| (0.0..=100.0).contains(&p)), "{gpu:?}");
             assert!(gpu.memory_used.zip(gpu.memory_total).is_none_or(|(used, total)| used <= total), "{gpu:?}");
         }

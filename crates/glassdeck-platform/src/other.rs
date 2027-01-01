@@ -11,8 +11,8 @@ impl GpuReader {
         Self
     }
 
-    pub fn read(&mut self) -> Option<Gpu> {
-        None
+    pub fn read(&mut self) -> anyhow::Result<Option<Gpu>> {
+        Ok(None)
     }
 }
 
@@ -28,6 +28,6 @@ pub fn focused_app() -> anyhow::Result<Option<String>> {
     anyhow::bail!("only your PC has a focused app")
 }
 
-pub fn watch_focused_app(_: Box<dyn Fn(Option<String>) + Send>) -> anyhow::Result<()> {
+pub fn watch_focused_app(_: Box<crate::OnFocus>) -> anyhow::Result<()> {
     anyhow::bail!("only your PC has a focused app")
 }

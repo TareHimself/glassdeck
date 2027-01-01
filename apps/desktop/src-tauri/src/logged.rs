@@ -103,8 +103,8 @@ pub(crate) mod child {
             return None;
         }
         let run = Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--nocapture"]).env(IN_CHILD, "1").output().unwrap();
-        let log = String::from_utf8(run.stderr).unwrap();
-        assert!(run.status.success() && !log.is_empty(), "{name} logged nothing: {log}");
+        let log = String::from_utf8([run.stdout, run.stderr].concat()).unwrap();
+        assert!(run.status.success(), "{name}: {log}");
         Some(log)
     }
 }

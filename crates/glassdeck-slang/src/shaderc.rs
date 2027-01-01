@@ -14,6 +14,7 @@ use murrine::program::Program;
 use glassdeck_package::MurrineFunction;
 
 use crate::murrine::Function;
+use crate::warning::Warning;
 
 /// The slowest canvas in the repo takes about 50 ms in all.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
@@ -35,15 +36,18 @@ impl Shaderc {
     }
 
     /// Also checks that the driver can run the result.
-    pub fn compile(&self, function: &Function) -> Result<MurrineFunction> {
-        ensure!(self.program.is_file(), "{} isn't there; build the native modules", self.program.display());
-        let scratch = Scratch::new()?;
-        let file = |name: &str| scratch.0.join(name);
+    pub fn compile(&self, function: &Function, warnings: &mut Vec<Warning>) -> Result<MurrineFunction> {
+        ensure!(self.program.is_file(), "{} is missing; build the native modules", self.program.display());
+        in_temporary_folder(warnings, |folder| self.compile_in(folder, function))
+    }
+
+    fn compile_in(&self, folder: &Path, function: &Function) -> Result<MurrineFunction> {
+        let file = |name: &str| folder.join(name);
         for (name, spirv) in [("vertex.spv", &function.vertex), ("fragment.spv", &function.fragment)] {
             fs::write(file(name), spirv).with_context(|| format!("writing {name}"))?;
         }
         let mut command = Command::new(&self.program);
-        command.current_dir(&scratch.0).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out", "--aligned-pointers", "--pilot"]);
+        command.current_dir(folder).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out", "--aligned-pointers", "--pilot"]);
         let status = run(command, &file(MESSAGES), TIME_LIMIT)?;
         if !status.success() {
             let messages = fs::read(file(MESSAGES)).with_context(|| format!("reading {MESSAGES}"))?;
@@ -94,25 +98,16 @@ fn end_of(messages: &str) -> &str {
     messages[messages.ceil_char_boundary(start)..].trim_start()
 }
 
-/// A new folder for one run, deleted afterwards.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Self> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("glassdeck-shaderc-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let folder = std::env::temp_dir().join(name);
-        fs::create_dir(&folder).with_context(|| format!("creating {}", folder.display()))?;
-        Ok(Self(folder))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Err(e) = fs::remove_dir_all(&self.0) {
-            eprintln!("error: deleting {}: {e}", self.0.display());
-        }
-    }
+/// Gives `work` a new folder, and deletes the folder afterwards.
+fn in_temporary_folder<T>(warnings: &mut Vec<Warning>, work: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let name = format!("glassdeck-shaderc-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let folder = std::env::temp_dir().join(name);
+    fs::create_dir(&folder).with_context(|| format!("creating {}", folder.display()))?;
+    let done = work(&folder);
+    let deleted = fs::remove_dir_all(&folder).with_context(|| format!("couldn't delete {}", folder.display()));
+    warnings.extend(deleted.err().map(Warning::FolderNotDeleted));
+    done
 }
 
 #[cfg(test)]
@@ -125,7 +120,7 @@ mod tests {
 
     #[test]
     fn a_missing_compiler_says_where_it_should_be() {
-        let error = Shaderc::in_folder(Path::new("no-such-folder")).compile(&function()).unwrap_err().to_string();
+        let error = Shaderc::in_folder(Path::new("no-such-folder")).compile(&function(), &mut Vec::new()).unwrap_err().to_string();
         assert!(error.contains("no-such-folder") && error.contains("glassdeck-shaderc"), "{error}");
     }
 
@@ -147,7 +142,7 @@ mod tests {
             );
             let shader = crate::Source { name: "canvas", path: "canvas.slang", text: &text };
             let functions = crate::pack::compile_murrine(&slang, shader, false).unwrap();
-            functions.iter().map(|function| shaderc.compile(function).unwrap().pilot.is_some()).collect::<Vec<_>>()
+            functions.iter().map(|function| shaderc.compile(function, &mut Vec::new()).unwrap().pilot.is_some()).collect::<Vec<_>>()
         };
         assert_eq!(pilots("frame.time"), [false, true], "there's enough for a pilot");
         for read in ["state.SampleLevel(float2(0.5), 0).r", "state.Sample(float2(0.5)).r", "state.Load(int3(0)).r"] {
@@ -158,11 +153,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_program_that_takes_too_long_is_stopped() {
-        let scratch = Scratch::new().unwrap();
         let mut command = Command::new("ping");
         command.args(["-n", "60", "127.0.0.1"]);
         let started = Instant::now();
-        let error = run(command, &scratch.0.join(MESSAGES), Duration::from_millis(200)).unwrap_err().to_string();
+        let error = in_temporary_folder(&mut Vec::new(), |folder| run(command, &folder.join(MESSAGES), Duration::from_millis(200))).unwrap_err().to_string();
         assert!(error.contains("so it was stopped"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(10));
     }
@@ -176,11 +170,26 @@ mod tests {
 
     #[test]
     fn each_run_has_its_own_folder_thats_deleted() {
-        let (first, second) = (Scratch::new().unwrap(), Scratch::new().unwrap());
-        assert_ne!(first.0, second.0);
-        let folder = first.0.clone();
-        fs::write(folder.join("file"), "").unwrap();
-        drop(first);
-        assert!(!folder.exists() && second.0.exists());
+        let folders = in_temporary_folder(&mut Vec::new(), |first| {
+            fs::write(first.join("file"), "")?;
+            let second = in_temporary_folder(&mut Vec::new(), |second| Ok(second.to_owned()))?;
+            Ok((first.to_owned(), second))
+        });
+        let (first, second) = folders.unwrap();
+        assert_ne!(first, second);
+        assert!(!first.exists() && !second.exists());
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_deleted_is_a_warning_beside_the_result() {
+        for answer in [Ok(3), Err("it didn't compile")] {
+            let mut warnings = Vec::new();
+            let done = in_temporary_folder(&mut warnings, |folder| {
+                fs::remove_dir(folder)?;
+                answer.map_err(|e| anyhow::anyhow!(e))
+            });
+            assert_eq!(done.map_err(|e| e.to_string()), answer.map_err(str::to_owned));
+            assert!(matches!(&warnings[..], [left @ Warning::FolderNotDeleted(_)] if left.to_string().starts_with("couldn't delete ")), "{warnings:?}");
+        }
     }
 }

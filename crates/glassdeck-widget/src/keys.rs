@@ -16,7 +16,7 @@ use glassdeck_layout::usage::SendUsage;
 use glassdeck_luau::events::Event;
 use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, start_keyboard};
 use glassdeck_luau::messages::{ScriptMessages, Sending};
-use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel, Secrets, options_table, read_values};
+use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel, Secrets, Resolved, Values, options_table};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, ResourceRef, ScriptError, Vm, strict};
 use glassdeck_package::{Board, Format, Package, ResourceKind};
 use mlua::{Function, Lua, Table};
@@ -88,6 +88,19 @@ pub(crate) fn read_config<F: Format>(package: &Package<F>) -> Result<KeySetConfi
     }
 }
 
+/// The stored options that no longer fit their package, each with why. Their defaults apply.
+#[derive(Debug, Default, PartialEq)]
+#[must_use]
+pub struct DroppedOptions(pub Vec<String>);
+
+impl DroppedOptions {
+    /// The values to use. `owner`: whose options they are.
+    pub(crate) fn values_of(&mut self, resolved: Resolved, owner: &str) -> Values {
+        self.0.extend(resolved.dropped.into_iter().map(|why| format!("{owner}: {why}")));
+        resolved.values
+    }
+}
+
 /// A package whose script has keys on the keyboard, as long as `R` runs.
 pub struct KeysScript<R> {
     pub(crate) installed: Installed,
@@ -118,16 +131,16 @@ impl<R> PackageScript for KeysScript<R> {
 }
 
 impl<R: AsRef<Keys> + AsMut<Keys>> KeysScript<R> {
-    /// Never fails: one whose script can't start shows nothing and logs why.
-    pub(crate) fn start_as(label: String, installed: Installed, start: impl FnOnce(&Rc<Board>, &SharedPresses) -> Result<R>) -> Self {
+    /// Never fails: one whose script can't start shows nothing, and `error` says why.
+    pub(crate) fn start_as(installed: Installed, start: impl FnOnce(&Rc<Board>, &SharedPresses) -> Result<R>) -> Self {
         let presses = SharedPresses::default();
-        let run = ScriptRun::start(label, || start(&installed.package, &presses));
+        let run = ScriptRun::start(|| start(&installed.package, &presses));
         Self { installed, run, presses }
     }
 
     /// One that isn't run, because its package is blocked.
-    pub(crate) fn blocked_as(label: String, installed: Installed, error: &str) -> Self {
-        Self { run: ScriptRun::blocked(label, error), installed, presses: SharedPresses::default() }
+    pub(crate) fn blocked_as(installed: Installed, error: &str) -> Self {
+        Self { run: ScriptRun::blocked(error), installed, presses: SharedPresses::default() }
     }
 
     pub fn press(&mut self, slot: usize, down: bool) {
@@ -289,7 +302,7 @@ impl Keys {
         package: &Rc<Package<F>>,
         kinds: KeyKinds,
         presses: &SharedPresses,
-        print: Option<Print>,
+        print: Print,
         events: &[&Event],
         install: impl FnOnce(&Vm, &Table) -> Result<()>,
     ) -> Result<(Self, ScriptMessages)> {
@@ -322,7 +335,7 @@ impl Keys {
     }
 
     /// Starts the keys newly shown and stops the ones no longer shown or shown differently.
-    pub(crate) fn show(&mut self, keys: Vec<ShownKey>) -> Result<()> {
+    pub(crate) fn show(&mut self, keys: Vec<ShownKey>, dropped: &mut DroppedOptions) -> Result<()> {
         let wanted: BTreeMap<usize, ShownKey> = keys.into_iter().map(|key| (key.slot, key)).collect();
         for (_, gone) in self.shown.extract_if(.., |slot, shown| !wanted.get(slot).is_some_and(|key| shown.key.goes_on_as(key))) {
             // Its animations end here. The key shown next starts its own.
@@ -332,7 +345,7 @@ impl Keys {
             match self.shown.get_mut(&slot) {
                 Some(shown) => shown.relabel(key)?,
                 None => {
-                    let shown = self.create(key)?;
+                    let shown = self.create(key, dropped)?;
                     self.shown.insert(slot, shown);
                 }
             }
@@ -402,10 +415,9 @@ impl Keys {
         Ok(drawn)
     }
 
-    fn create(&mut self, key: ShownKey) -> Result<RunningKey> {
+    fn create(&mut self, key: ShownKey, dropped: &mut DroppedOptions) -> Result<RunningKey> {
         let panel = &self.kinds.panel(&key.id)?;
-        let label = format!("action {}", key.id);
-        let values = panel.resolve(&read_values(&label, panel, key.options.iter())).values;
+        let values = dropped.values_of(panel.resolve_stored(&*key.options), &format!("action {}", key.id));
         let lua = self.vm.lua();
         let (w, h) = key.size;
         let ui = self.uis.entry((key.slot, key.id.clone())).or_insert_with(|| Ui::new(w, h)).clone();

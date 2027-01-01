@@ -51,11 +51,11 @@ pub struct Link {
 
 impl Link {
     /// Waits for the receiver to say what it holds, which `on_message` hears first. `on_end` hears when
-    /// nothing more can be read, by when the session is closed. If this fails, `on_message` hears nothing.
+    /// nothing more can be read, by when the session is closed, with the error if it broke. If this fails, `on_message` hears nothing.
     pub fn open(
         connection: Arc<dyn Connection>,
         on_message: impl Fn(Message) + Send + Sync + 'static,
-        on_end: impl FnOnce() + Send + 'static,
+        on_end: impl FnOnce(Result<()>) + Send + 'static,
     ) -> Result<Self> {
         let (replies, clock_replies) = mpsc::channel();
         let (read_first, first) = mpsc::channel();
@@ -65,11 +65,9 @@ impl Link {
         let hears = Arc::clone(&on_message);
         thread::Builder::new().name("link-read".into()).spawn(move || {
             let _ = read_first.send(first_message(&*connection));
-            if accepted.recv().is_ok() {
-                read_loop(&*connection, &replies, &*hears);
-            }
+            let read = if accepted.recv().is_ok() { read_loop(&*connection, &replies, &*hears) } else { Ok(()) };
             connection.close();
-            on_end();
+            on_end(read);
         })?;
         let first = match first.recv_timeout(REPLY_TIMEOUT) {
             Ok(first) => first?,
@@ -148,20 +146,17 @@ fn first_message(connection: &dyn Connection) -> Result<Message> {
 }
 
 /// Ends when the session does, or with a message the receiver shouldn't send.
-fn read_loop(connection: &dyn Connection, clock_replies: &mpsc::Sender<Message>, on_message: &impl Fn(Message)) {
+fn read_loop(connection: &dyn Connection, clock_replies: &mpsc::Sender<Message>, on_message: &impl Fn(Message)) -> Result<()> {
     loop {
         match Message::read_from(&mut Reading(connection)) {
             Ok(Some(reply @ Message::ClockReply { .. })) => {
                 if clock_replies.send(reply).is_err() {
-                    return;
+                    return Ok(());
                 }
             }
             Ok(Some(message)) => on_message(message),
-            Ok(None) => return,
-            Err(e) => {
-                eprintln!("Link: reading from the receiver failed ({e}); closing the connection");
-                return;
-            }
+            Ok(None) => return Ok(()),
+            Err(e) => return Err(anyhow::Error::new(e).context("reading from the receiver")),
         }
     }
 }
@@ -199,7 +194,7 @@ mod tests {
     }
 
     fn open(to: SocketAddr, on_message: impl Fn(Message) + Send + Sync + 'static) -> Result<Link> {
-        Link::open(connect_tcp(to)?, on_message, || {})
+        Link::open(connect_tcp(to)?, on_message, |_| {})
     }
 
     #[test]
@@ -207,7 +202,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let (ended, end) = mpsc::channel();
         let connection = connect_tcp(listener.local_addr().unwrap()).unwrap();
-        let error = Link::open(connection, |_| {}, move || ended.send(()).unwrap()).err().expect("given up on");
+        let error = Link::open(connection, |_| {}, move |_| ended.send(()).unwrap()).err().expect("given up on");
         assert!(error.to_string().contains("didn't say what it holds"), "{error}");
         end.recv_timeout(Duration::from_secs(5)).expect("its reader should stop too");
     }
@@ -231,7 +226,7 @@ mod tests {
                 socket.write_all(&Message::ClockReply { probe_sent_us: sent_us, received_us: 1 }.encode()).unwrap();
             }
         });
-        let link = Link::open(connection, |_| {}, || {}).unwrap();
+        let link = Link::open(connection, |_| {}, |_| {}).unwrap();
         for _ in 0..3 {
             link.check(Duration::from_secs(5)).unwrap();
         }
@@ -241,7 +236,7 @@ mod tests {
     #[test]
     fn a_receiver_that_reads_but_never_answers_fails_its_check() {
         let connection = receiver_that(|mut socket| while let Ok(Some(_)) = Message::read_from(&mut socket) {});
-        let link = Link::open(connection, |_| {}, || {}).unwrap();
+        let link = Link::open(connection, |_| {}, |_| {}).unwrap();
         let error = link.check(Duration::from_millis(100)).unwrap_err();
         assert!(error.to_string().contains("didn't answer"), "{error}");
     }
@@ -256,7 +251,8 @@ mod tests {
             socket.write_all(&unknown).unwrap();
             thread::sleep(Duration::from_secs(20));
         });
-        let link = Link::open(Arc::clone(&connection), |_| {}, || {}).unwrap();
+        let (ended, end) = mpsc::channel();
+        let link = Link::open(Arc::clone(&connection), |_| {}, move |read| ended.send(read).unwrap()).unwrap();
         let (failed, failure) = mpsc::channel();
         thread::spawn(move || {
             let piece = vec![0; 1_000_000];
@@ -267,6 +263,8 @@ mod tests {
         assert!(failure.try_recv().is_err(), "it should be waiting for the receiver to read");
         stuck.send(()).unwrap();
         failure.recv_timeout(Duration::from_secs(5)).expect("the send stayed stuck");
+        let error = end.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
+        assert!(error.to_string().contains("reading from the receiver"), "{error:#}");
         drop(link);
     }
 
@@ -299,7 +297,7 @@ mod tests {
         let inner = receiver_that(|_socket| thread::sleep(Duration::from_secs(5)));
         let late = Arc::new(TooLate { inner, closing: false.into() });
         let ((heard, hears), (ended, end)) = (mpsc::channel(), mpsc::channel());
-        let opened = Link::open(late, move |m| heard.send(m).unwrap(), move || ended.send(()).unwrap());
+        let opened = Link::open(late, move |m| heard.send(m).unwrap(), move |_| ended.send(()).unwrap());
         assert!(opened.is_err());
         end.recv_timeout(Duration::from_secs(5)).expect("its reader should stop");
         assert!(hears.try_recv().is_err(), "a Link that failed to open was told what the receiver holds");
@@ -309,7 +307,7 @@ mod tests {
     fn the_owner_hears_when_the_session_ends_without_sending_anything() {
         let (ended, end) = mpsc::channel();
         let connection = connect_tcp(receiver_speaking(VERSION)).unwrap();
-        let _link = Link::open(connection, |_| {}, move || ended.send(()).unwrap()).unwrap();
+        let _link = Link::open(connection, |_| {}, move |_| ended.send(()).unwrap()).unwrap();
         end.recv_timeout(Duration::from_secs(5)).expect("the receiver closed its end");
     }
 

@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use anyhow::{Result, bail};
-use glassdeck_package::{FrameRate, ProbedVideo};
+use glassdeck_package::ProbedVideo;
 
-use super::{Cut, EncodeSettings};
+use super::{Cut, EncodeSettings, Encoded};
 
 fn unsupported<T>() -> Result<T> {
     bail!("videos aren't supported on {} yet", std::env::consts::OS)
@@ -21,7 +21,7 @@ pub(super) fn frame_at(_path: &Path, _seconds: f64) -> Result<(u32, u32, Vec<u8>
     unsupported()
 }
 
-pub(super) fn transcode(_src: &Path, _dst: &Path, _settings: EncodeSettings, _cut: Cut, _progress: &dyn Fn(f32)) -> Result<FrameRate> {
+pub(super) fn transcode(_src: &Path, _dst: &Path, _settings: EncodeSettings, _cut: Cut, _progress: &dyn Fn(f32)) -> Result<Encoded> {
     unsupported()
 }
 

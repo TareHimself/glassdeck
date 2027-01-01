@@ -3,12 +3,13 @@
 
 pub mod video;
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use glassdeck_package::{Content, Deck, DeckFormat, Kind, PackageId, PackageType, PackageWriter, SourceCanvas, Version, VideoFormat, new_manifest, write_details};
 
-pub use video::EncodeSettings;
+pub use video::{EncodeSettings, Encoded};
 
 const VIDEO_ENTRY: &str = "video.mp4";
 
@@ -16,6 +17,31 @@ const VIDEO_ENTRY: &str = "video.mp4";
 pub struct Details {
     pub id: PackageId,
     pub title: String,
+}
+
+/// A video in the background spec, and how it got there.
+#[derive(Clone, Copy, Debug)]
+pub struct SpecVideo {
+    pub format: VideoFormat,
+    /// `None` when its picture was copied as it is
+    pub encoded: Option<Encoded>,
+}
+
+impl fmt::Display for SpecVideo {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let VideoFormat { codec, width, height, .. } = self.format;
+        write!(f, "{codec:?}, {width}x{height}, ")?;
+        match self.encoded {
+            Some(Encoded { frames, took }) => write!(f, "{frames} frames encoded in {:.1} s", took.as_secs_f64()),
+            None => write!(f, "copied without encoding it again"),
+        }
+    }
+}
+
+/// A video as a background.
+pub struct Converted {
+    pub deck: Deck,
+    pub video: SpecVideo,
 }
 
 /// Where streaming a wallpaper keeps the background it builds on first use: `cache\wallpapers` in Glassdeck's folder.
@@ -31,25 +57,27 @@ pub fn video_format(path: &Path) -> Result<VideoFormat> {
 /// Writes `cut` of `source` to `out` as an MP4 in the background spec, with only its picture. The
 /// picture is copied as it is when it already meets the spec and nothing is trimmed, and encoded again
 /// otherwise, with `progress` hearing how far, 0 to 1.
-pub fn spec_video(source: &Path, out: &Path, settings: EncodeSettings, cut: video::Cut, progress: &dyn Fn(f32)) -> Result<VideoFormat> {
+pub fn spec_video(source: &Path, out: &Path, settings: EncodeSettings, cut: video::Cut, progress: &dyn Fn(f32)) -> Result<SpecVideo> {
     let whole = cut.keeps_all_of(video::duration(source)?);
-    if whole && glassdeck_package::check(video::probe(source)?).is_ok() {
+    let encoded = if whole && glassdeck_package::check(video::probe(source)?).is_ok() {
         video::copy_picture(source, out).with_context(|| format!("copying {} to {}", source.display(), out.display()))?;
+        None
     } else {
-        video::transcode(source, out, settings, cut, progress)?;
-    }
-    video_format(out)
+        Some(video::transcode(source, out, settings, cut, progress)?)
+    };
+    Ok(SpecVideo { format: video_format(out)?, encoded })
 }
 
 /// A video as a background, as `spec_video` writes it.
-pub fn video(source: &Path, out: &Path, details: Details, settings: EncodeSettings) -> Result<Deck> {
+pub fn video(source: &Path, out: &Path, details: Details, settings: EncodeSettings) -> Result<Converted> {
     let converted = out.with_extension("converting.mp4");
     if let Some(parent) = converted.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
-    let background = spec_video(source, &converted, settings, video::Cut::WHOLE, &|_| {}).and_then(|format| {
-        println!("The background's video is {:?}, {}x{}", format.codec, format.width, format.height);
-        write_background(details, Content::Video { file: VIDEO_ENTRY.into(), format }, out, |w| Ok(w.add_file(VIDEO_ENTRY, &converted)?))
+    let background = spec_video(source, &converted, settings, video::Cut::WHOLE, &|_| {}).and_then(|video| {
+        let content = Content::Video { file: VIDEO_ENTRY.into(), format: video.format };
+        let deck = write_background(details, content, out, |w| Ok(w.add_file(VIDEO_ENTRY, &converted)?))?;
+        Ok(Converted { deck, video })
     });
     if converted.exists() {
         std::fs::remove_file(&converted).with_context(|| format!("removing {}", converted.display()))?;
@@ -88,7 +116,7 @@ mod tests {
             assert!(holds(&original, hidden), "the test video has {hidden}");
         }
         let details = Details { id: PackageId::parse("local.converted.film").unwrap(), title: "Film".into() };
-        let deck = video(Path::new(HIDDEN_DETAILS), &dir.join("film.deck"), details, EncodeSettings { bitrate: 1_000_000 }).unwrap();
+        let deck = video(Path::new(HIDDEN_DETAILS), &dir.join("film.deck"), details, EncodeSettings { bitrate: 1_000_000 }).unwrap().deck;
         let film = deck.bytes(VIDEO_ENTRY).unwrap();
         for hidden in ["SECRET", "+12.3456+065.4321/", "soun"] {
             assert!(!holds(&film, hidden), "the background still has {hidden}");

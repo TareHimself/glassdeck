@@ -5,7 +5,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
+use glassdeck_gpu::widgets::murrine_display::{MurrineDisplay, take_unfreed};
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_proto::compositor::BufferLayout;
@@ -68,7 +68,9 @@ impl WidgetPainter {
         }
         let unused = self.screen.take_unused();
         let murrine = self.murrine.take().context("drawing the widgets failed before")?;
-        let (murrine, done) = murrine.redraw(index, &self.screen.scenes(), &stale, &unused, self.turned).context("Murrine drawing the widgets")?;
+        let redrawn = murrine.redraw(index, &self.screen.scenes(), &stale, &unused, self.turned).context("Murrine drawing the widgets");
+        log_unfreed();
+        let (murrine, done) = redrawn?;
         self.murrine = Some(murrine);
         let drawn = started.elapsed();
         self.record(started.elapsed(), drawn, thread_cpu_time().saturating_sub(cpu_started));
@@ -81,7 +83,9 @@ impl WidgetPainter {
             return Ok(());
         };
         let started = Instant::now();
-        let finished = murrine.finish().context("Murrine's last redraw of the widgets")?;
+        let finished = murrine.finish().context("Murrine's last redraw of the widgets");
+        log_unfreed();
+        let finished = finished?;
         let took = started.elapsed();
         self.times.checking += took;
         self.times.worst_check = self.times.worst_check.max(took);
@@ -123,6 +127,12 @@ impl WidgetPainter {
             );
             *times = GpuTimes { since: Some(now), ..GpuTimes::default() };
         }
+    }
+}
+
+fn log_unfreed() {
+    for unfreed in take_unfreed() {
+        eprintln!("error: {unfreed}");
     }
 }
 

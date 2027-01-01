@@ -18,6 +18,7 @@ use super::host::RunningHost;
 use super::log::Log;
 use super::running_keys::RunningKeys;
 use crate::effect_preview::LAYOUT;
+use crate::script_log;
 
 /// Whether the layers' `host.luau` runs too.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,7 +41,7 @@ struct Running {
 impl Running {
     fn start(layer: ScriptedLayer, hosts: Hosts, studio: &Studio) -> Result<Self> {
         let print = studio.log.printer(layer.installed.package.id().as_str());
-        let keys = RunningKeys::of(LayerScript::start(layer.installed, LAYOUT, Some(print)), &studio.log);
+        let keys = RunningKeys::of(LayerScript::start(layer.installed, LAYOUT, print), &studio.log);
         let has_host = hosts == Hosts::Run && !keys.has_stopped() && layer.deck.host_script()?.is_some_and(|script| !is_blank_script(&script));
         Ok(Self { keys, host: has_host.then(|| RunningHost::start(&layer.deck, studio)) })
     }
@@ -112,6 +113,7 @@ impl LayerScripts {
     pub fn turn_off(&mut self, layer: &LayerId) {
         if let Some(running) = self.running.remove(layer) {
             if let Some(error) = running.keys.script.unload().error {
+                script_log::stopped(&layer.0, &error);
                 self.log.add(&layer.0, LogKind::Error, error.to_string());
             }
             self.now.remove(layer);
