@@ -13,8 +13,9 @@ import { chooseLabel, usePicker } from "../picking";
 import { editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 import { FactGrid, MediaStage, mediaClass } from "../components/MediaParts";
+import { t } from "../texts";
 
-const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
+const LIBRARY = { to: "/backgrounds", label: t("common.backgrounds") };
 
 /** An image background: the picture as the keyboard shows it, and a way to put another in its place. */
 export function ImagePage({ id }: { id: string }) {
@@ -56,23 +57,23 @@ export function ImagePage({ id }: { id: string }) {
       {replacing.problem && <Problem>{describeLibraryError(replacing.problem)}</Problem>}
 
       <div className={editorClass.topColumns}>
-        <section aria-label="Preview" className={pageStyles.main}>
+        <section aria-label={t("common.preview")} className={pageStyles.main}>
           <MediaStage>
             <img className={mediaClass.fill} alt={background.title} src={fileSrc(path, loaded.at)} />
-            {replacing.picking.state === "loading" && <Loading label="Fitting the new picture to the keyboard" />}
+            {replacing.picking.state === "loading" && <Loading label={t("media.fittingNewPicture")} />}
           </MediaStage>
         </section>
 
         <aside className={editorClass.aside}>
           <Card
-            title="Image"
+            title={t("media.image")}
             side={
               <Button size="sm" disabled={replacing.busy} onClick={() => void replacing.choose()}>
-                {chooseLabel(replacing.picking, "Replace file")}
+                {chooseLabel(replacing.picking, t("common.replaceFile"))}
               </Button>
             }
           >
-            <FactGrid facts={[["Size", `${width} × ${height}`]]} from={record.from} />
+            <FactGrid facts={[[t("common.size"), `${width} × ${height}`]]} from={record.from} />
           </Card>
         </aside>
       </div>

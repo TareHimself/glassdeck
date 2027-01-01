@@ -36,6 +36,11 @@ def delete_read_only(delete, path, _error):
     delete(path)
 
 
+def lines_named(output, place):
+    """The lines of the planted file that `place` finds in a check's output."""
+    return sorted({int(line) for line in re.findall(place, output)})
+
+
 class PlantedMistakes(unittest.TestCase):
     """Each mistake goes in a copy of the repo, so the real files are never touched."""
 
@@ -119,6 +124,38 @@ class PlantedMistakes(unittest.TestCase):
     def test_a_frontend_lint_problem_fails(self):
         self.plant("apps/desktop/src/planted.ts", 'import { useState } from "react";\nexport function usePlanted(on: boolean) {\n  return on ? useState(0) : null;\n}\n')
         self.assert_refused("lint", "app", "react-hooks/rules-of-hooks")
+
+    def test_a_text_without_a_value_it_needs_fails(self):
+        lines = ['import { t } from "./texts";', 'export const right = t("overview.remove", { title: "Clock" });']
+        wrong = ["", ", {}", ', { name: "Clock" }']
+        lines += ['export const wrong%d = t("overview.remove"%s);' % (n, values) for n, values in enumerate(wrong)]
+        self.plant("apps/desktop/src/planted.ts", "\n".join(lines) + "\n")
+        _, output = self.run_script("scripts/check.sh", "types", "app")
+        self.assertEqual(lines_named(output, r"src/planted\.ts\((\d+),"), [3, 4, 5], output[-3000:])
+
+    def test_a_text_that_does_not_exist_fails(self):
+        self.plant("apps/desktop/src/planted.ts", 'import { t } from "./texts";\nexport const planted = t("overview.planted");\n')
+        self.assert_refused("types", "app", '"overview.planted"')
+
+    def test_a_screen_with_a_text_of_its_own_fails(self):
+        texts = {
+            "between tags": "<p>Clock settings</p>",
+            "in an attribute": '<button aria-label="Clock" />',
+            "put together": "<p>{`Delete ${name}`}</p>",
+            "in one of two": '<p>{name ? "Save" : "Saved"}</p>',
+            "in an attribute, one of two": '<button aria-label={name ? "Pause" : "Play"} />',
+            "only sometimes": '<p>{name && "saved"}</p>',
+            "as a fallback": '<button title={name || "clock"} />',
+            "after a number": "<p>{`${name} files`}</p>",
+            "joined": '<p>{name + " files"}</p>',
+            "in a list": '<Rows rows={[{ name: "Always" }]} />',
+            "in a list, one of two": '<Rows rows={[{ name: name ? "Hide" : "Show" }]} />',
+        }
+        screens = ["export const Planted%d = ({ name }: { name: string }) => %s;" % (n, shown) for n, shown in enumerate(texts.values(), start=1)]
+        self.plant("apps/desktop/src/screens/Planted.tsx", "\n".join(screens) + "\n")
+        _, output = self.run_script("scripts/check.sh", "lint", "app")
+        refused = lines_named(output, r"(?m)^ +(\d+):\d+ .* to src/texts/en\.ts, and show it with t\(\)")
+        self.assertEqual([where for n, where in enumerate(texts, start=1) if n not in refused], [], output[-3000:])
 
     def test_unused_code_fails(self):
         self.plant("apps/desktop/src/planted.ts", "export const planted = 1;\n")

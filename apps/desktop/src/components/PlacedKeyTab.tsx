@@ -3,6 +3,7 @@ import { keyOf, optionsOf, setTitle, type Face } from "../keyLayers";
 import { Button, Inline, Stack, Text } from "../ui";
 import { KeyIcon } from "./LayerEditorParts";
 import { LayerOptionControls, type LayerOptions } from "./LayerOptions";
+import { t } from "../texts";
 
 type Props = { placed: Placed; sets: KeySetSummary[]; face: Face | null; options: LayerOptions; subLayer: string; onOption: (path: string, value: Value) => void; onRemove: () => void };
 
@@ -23,15 +24,15 @@ export function PlacedKeyTab({ placed, sets, face, options, subLayer, onOption, 
       </Inline>
       <Inline gap="md" wrap justify="between" className="text-sm">
         <Text as="span" inherit tone="muted">
-          Default action
+          {t("layerEditor.defaultAction")}
         </Text>
         <Text as="span" inherit weight="medium" className={key?.prevents_default ? "text-prevents" : undefined}>
-          {key?.prevents_default ? "Prevented" : "Sent"}
+          {key?.prevents_default ? t("layerEditor.prevented") : t("layerEditor.sent")}
         </Text>
       </Inline>
       <LayerOptionControls asked={options[placed.set]} of="key" chosen={optionsOf(placed)} onChange={onOption} />
       <Button variant="danger" size="compact" onClick={onRemove}>
-        Remove from {subLayer}
+        {t("layerEditor.removeFrom", { subLayer })}
       </Button>
     </Stack>
   );

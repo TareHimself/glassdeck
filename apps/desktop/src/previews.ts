@@ -5,13 +5,14 @@ import { CanvasRenderer } from "./canvasRenderer";
 import { BUILT_IN_BACKGROUND, commands, events, type CanvasChange, type Dims, type PreviewRun, type SourceFile, type Still, type Value, type Watching } from "./bindings";
 import { errorLine } from "./runStatus";
 import { describeLibraryError } from "./library";
+import { t } from "./texts";
 
 type Values = { [key: string]: Value };
 
 /** What's been heard about a package's still, which is newer than its summary. */
 type StillNews = { state: "ready"; still: Still } | { state: "converting" } | { state: "failed"; reason: string };
 
-export const CONVERSION_FAILED = "The video couldn't be converted. The app log has the details.";
+export const CONVERSION_FAILED = t("media.conversionFailed");
 
 const useStillNews = create<{ [id: string]: StillNews | undefined }>(() => ({}));
 const requested = new Set<string>();

@@ -7,6 +7,7 @@ import { Problem } from "../components/Problem";
 import { describeKeyboardError } from "../keyboard";
 import { NO_HISTORY, nextHistories, scaleOf, type KeyHistory } from "../keyTravel";
 import { KeyMap, TravelTrace } from "../components/KeyTravel";
+import { t } from "../texts";
 
 /** The pause between one read finishing and the next starting. */
 const READ_GAP_MS = 30;
@@ -68,7 +69,7 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
     const value = Number(typed);
     setTyped(null);
     if (!Number.isInteger(value) || value < LOWEST_ACTUATION || value > DEEPEST_ACTUATION) {
-      setProblem(`Use a whole number from ${LOWEST_ACTUATION} to ${DEEPEST_ACTUATION}.`);
+      setProblem(t("keyActuation.wholeNumberRange", { lowest: LOWEST_ACTUATION, deepest: DEEPEST_ACTUATION }));
       return;
     }
     if (value !== keyNow.actuation) void send(value);
@@ -77,7 +78,7 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
     <>
       <Inline gap="md" wrap className="py-md" style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
         <Text as="label" size="sm" weight="semibold" htmlFor="actuation">
-          Actuation point
+          {t("keyActuation.actuationPoint")}
         </Text>
         <Range
           id="actuation"
@@ -93,7 +94,7 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
         <Input
           type="number"
           variant="code"
-          aria-label="Actuation point"
+          aria-label={t("keyActuation.actuationPoint")}
           min={LOWEST_ACTUATION}
           max={DEEPEST_ACTUATION}
           value={typed ?? String(shown)}
@@ -105,10 +106,10 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
           }}
         />
         <Text size="xs" tone="muted">
-          Keymap {keyNow.keymap_actuation}
+          {t("keyActuation.keymap", { depth: keyNow.keymap_actuation })}
         </Text>
         <Button size="sm" disabled={!keyNow.overridden} onClick={() => void send(null)}>
-          Reset
+          {t("keyActuation.reset")}
         </Button>
       </Inline>
       {problem && <Problem>{problem}</Problem>}
@@ -117,21 +118,21 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
 }
 
 function releaseStat(key: Key): [string, string] {
-  return key.release.kind === "at" ? ["Release point", String(key.release.travel)] : ["Releases after rising", String(key.release.distance)];
+  return key.release.kind === "at" ? [t("keyActuation.releasePoint"), String(key.release.travel)] : [t("keyActuation.releasesAfterRising"), String(key.release.distance)];
 }
 
 function Selected({ index, label, keyNow, history, scale }: { index: number; label: string; keyNow: Key; history: KeyHistory; scale: number }) {
   const short = history.highest > 0 && history.highest < keyNow.actuation;
   const stats: [string, string, string?][] = [
-    ["Travel", String(keyNow.travel)],
-    ["Actuation point", String(keyNow.actuation), keyNow.overridden ? "var(--accent-soft)" : undefined],
+    [t("keyActuation.travel"), String(keyNow.travel)],
+    [t("keyActuation.actuationPoint"), String(keyNow.actuation), keyNow.overridden ? "var(--accent-soft)" : undefined],
     releaseStat(keyNow),
-    ["Last peak", history.lastPeak === null ? "-" : String(history.lastPeak)],
-    ["Highest", history.highest > 0 ? String(history.highest) : "-", short ? "var(--attention)" : undefined],
-    ["State", keyNow.pressed ? "Pressed" : "Up", keyNow.pressed ? "var(--accent-soft)" : "var(--muted)"],
+    [t("keyActuation.lastPeak"), history.lastPeak === null ? "-" : String(history.lastPeak)],
+    [t("keyActuation.highest"), history.highest > 0 ? String(history.highest) : "-", short ? "var(--attention)" : undefined],
+    [t("keyActuation.state"), keyNow.pressed ? t("keyActuation.pressed") : t("keyActuation.up"), keyNow.pressed ? "var(--accent-soft)" : "var(--muted)"],
   ];
   return (
-    <Card label="Selected key">
+    <Card label={t("keyActuation.selectedKey")}>
       <Inline gap="xl" wrap align="baseline">
         <Title level={2} className="text-xl font-bold" style={{ minWidth: 48 }}>
           {label}
@@ -170,17 +171,17 @@ export function KeyActuation() {
   return (
     <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 1040 }}>
       <PageHeader
-        title="Key actuation"
-        back={{ to: "/keyboard", label: "Keyboard" }}
+        title={t("keyActuation.keyActuation")}
+        back={{ to: "/keyboard", label: t("common.keyboard") }}
         actions={
           <Inline gap="md" wrap>
             {read?.state === "keys" && (
               <Text size="sm" tone="muted">
-                Actuation mode {read.actuation_mode}
+                {t("keyActuation.actuationMode", { mode: read.actuation_mode })}
               </Text>
             )}
             <Button size="sm" onClick={() => setPaused(!paused)}>
-              {paused ? "Resume" : "Pause"}
+              {paused ? t("keyActuation.resume") : t("common.pause")}
             </Button>
           </Inline>
         }
@@ -188,13 +189,13 @@ export function KeyActuation() {
       {problem && <Problem>{problem}</Problem>}
       {read?.state === "not_reported" && (
         <Text size="sm" tone="muted" className="pl-lg">
-          The key scanner's firmware ({read.firmware}) doesn't report key travel.
+          {t("keyActuation.firmwareWithoutTravel", { firmware: read.firmware })}
         </Text>
       )}
       {layout && read?.state === "keys" && (
         <>
           <KeyMap layout={layout} keys={keys} scale={scale} selected={selected} onPick={setPicked} />
-          {keyNow && <Selected index={selected} label={layout.labels[selected] || "Space"} keyNow={keyNow} history={histories[selected] ?? NO_HISTORY} scale={scale} />}
+          {keyNow && <Selected index={selected} label={layout.labels[selected] || t("common.space")} keyNow={keyNow} history={histories[selected] ?? NO_HISTORY} scale={scale} />}
         </>
       )}
     </Stack>

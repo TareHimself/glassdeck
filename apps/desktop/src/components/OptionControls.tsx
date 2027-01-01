@@ -3,6 +3,7 @@ import type { OptionView, PanelItem, SecretView, Value } from "../bindings";
 import { parseColor } from "../color";
 import { ColorField, Input, Range, Segments, Select } from "../ui";
 import styles from "./OptionControls.module.css";
+import { t } from "../texts";
 
 export type Chosen = { [path: string]: Value };
 
@@ -16,7 +17,7 @@ function Label({ option, changed }: { option: OptionView; changed: boolean }) {
   return (
     <span className={styles.label}>
       {option.label}
-      {changed && <span role="img" aria-label="Changed" className={styles.changed} />}
+      {changed && <span role="img" aria-label={t("options.changed")} className={styles.changed} />}
     </span>
   );
 }
@@ -63,7 +64,7 @@ function Control({ option, changed, segmented, onChange }: { option: OptionView;
           <span className={styles.label}>
             {option.label}
             {kind.unit ? ` (${kind.unit})` : ""}
-            {changed && <span role="img" aria-label="Changed" className={styles.changed} />}
+            {changed && <span role="img" aria-label={t("options.changed")} className={styles.changed} />}
           </span>
           <Input
             id={id}
@@ -154,9 +155,9 @@ function SecretField({ secret, onChoose }: { secret: SecretView; onChoose: (valu
       </label>
       {secret.set && !replacing ? (
         <span className={styles.secretSet}>
-          Set
-          <button type="button" className={styles.replace} aria-label={`Replace ${secret.label}`} onClick={() => setReplacing(true)}>
-            Replace
+          {t("options.set")}
+          <button type="button" className={styles.replace} aria-label={t("options.replaceSecret", { label: secret.label })} onClick={() => setReplacing(true)}>
+            {t("options.replace")}
           </button>
         </span>
       ) : (
@@ -167,7 +168,7 @@ function SecretField({ secret, onChoose }: { secret: SecretView; onChoose: (valu
           className={styles.field}
           autoComplete="off"
           autoFocus={replacing}
-          placeholder={replacing ? undefined : "Not set"}
+          placeholder={replacing ? undefined : t("options.notSet")}
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
           onKeyDown={(e) => {

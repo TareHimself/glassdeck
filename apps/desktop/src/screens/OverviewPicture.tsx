@@ -30,6 +30,7 @@ import type { Box } from "../placement";
 import { nextPreviewRun, pngUrl } from "../previews";
 import { usePlacedKeys } from "../previewWasm";
 import pageStyles from "../components/Page.module.css";
+import { t } from "../texts";
 
 export type View = "base" | "fn";
 
@@ -38,7 +39,7 @@ export function stackOf(theme: Theme, view: View): StackEntry[] {
 }
 
 /** What the background card says when the theme names a background that isn't in the library. */
-const MISSING_BACKGROUND = "Missing background";
+const MISSING_BACKGROUND = t("overview.missingBackground");
 
 /** The key effect layer's size, in its own pixels */
 const LAYER = { w: PANEL_SIZE.w * EFFECT_SCALE, h: PANEL_SIZE.h * EFFECT_SCALE };
@@ -242,7 +243,7 @@ function OverviewPicture({ picture, theme, looks, onPress, panelRef, boxOf = (wi
       ? {
           role: "button",
           tabIndex: 0,
-          "aria-label": `Select ${title}`,
+          "aria-label": t("overview.select", { title }),
           "aria-pressed": editing.selected === i,
           onPointerDown: (e: ReactPointerEvent) => editing.grab(e, i),
           onKeyDown: (e: React.KeyboardEvent) => {
@@ -287,7 +288,7 @@ export function OverviewColumns({ picture, theme, showKeys, tab }: { picture: Pi
   const { looks, fnKeys } = useKeyLooks(theme, picture.layout, tab.view, tab.layer);
   return (
     <div className={pageStyles.columns}>
-      <section aria-label="Keyboard preview" className={pageStyles.main}>
+      <section aria-label={t("common.keyboardPreview")} className={pageStyles.main}>
         <div className={overviewClass.stage}>
           <OverviewPicture
             picture={picture}
@@ -302,7 +303,7 @@ export function OverviewColumns({ picture, theme, showKeys, tab }: { picture: Pi
         </div>
         <div className={overviewClass.below}>
           {tab.under}
-          <span className={overviewClass.panelNote}>1920 × 1080 panel, ANSI</span>
+          <span className={overviewClass.panelNote}>{t("overview.panelSize")}</span>
         </div>
       </section>
       <aside className={pageStyles.aside}>{tab.aside}</aside>

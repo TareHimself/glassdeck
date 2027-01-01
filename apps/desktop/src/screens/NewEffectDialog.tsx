@@ -4,6 +4,7 @@ import { Dialog, Segments } from "../ui";
 import { EffectStrip } from "../components/EffectStrip";
 import { NewItemColumns, newItemClass, useNewItem, NewItemTitle, NewItemEnd } from "../components/NewItem";
 import { useStartingStill, useStripKeys } from "../effects";
+import { t } from "../texts";
 
 function ScriptIcon() {
   return (
@@ -27,7 +28,7 @@ const PROGRAMS: { value: Program; name: ReactNode }[] = [
     name: (
       <>
         <ScriptIcon />
-        Script
+        {t("common.script")}
       </>
     ),
   },
@@ -36,7 +37,7 @@ const PROGRAMS: { value: Program; name: ReactNode }[] = [
     name: (
       <>
         <ShaderIcon />
-        Shader
+        {t("common.shader")}
       </>
     ),
   },
@@ -52,7 +53,7 @@ export function NewEffectDialog({ onClose }: { onClose: () => void }) {
   const create = () => item.create((title, id) => commands.createEffect({ title, id, program }));
 
   return (
-    <Dialog title="New effect" width={880} onClose={onClose} header={<Segments compact label="Written as" options={PROGRAMS} value={program} onChange={setProgram} />}>
+    <Dialog title={t("effects.newEffect")} width={880} onClose={onClose} header={<Segments compact label={t("effects.writtenAs")} options={PROGRAMS} value={program} onChange={setProgram} />}>
       <NewItemColumns preview={<EffectStrip className={newItemClass.strip} keys={keys} picture={still.state === "ready" ? still.picture : null} />}>
           <NewItemTitle item={item} inputId="ne-title" />
       </NewItemColumns>

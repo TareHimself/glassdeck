@@ -9,6 +9,7 @@ import { describeLibraryError, type Answer } from "./library";
 import { useSavingOver } from "./savingOver";
 import { useSecrets } from "./secrets";
 import type { Chosen } from "./components/OptionControls";
+import { t } from "./texts";
 
 /** How long an edit has to stay before the preview or options run it. */
 export const EDIT_SETTLE_MS = 400;
@@ -201,13 +202,13 @@ export function sourceProps(editor: { files: Files; setFiles: (change: (files: F
 export function luauStatus(check: Check<WidgetCheck>): { tone: StatusTone; line: string; details: string[] } {
   switch (check.state) {
     case "checking":
-      return { tone: undefined, line: "luau-check: checking…", details: [] };
+      return { tone: undefined, line: t("checks.luauChecking"), details: [] };
     case "unavailable":
-      return { tone: "problem", line: `luau-check didn't run: ${check.reason}`, details: [] };
+      return { tone: "problem", line: t("checks.luauDidntRun", { reason: check.reason }), details: [] };
     case "done": {
       const { problems, checked } = check.result;
-      if (problems.length > 0) return { tone: "problem", line: `luau-check: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}`, details: problems };
-      return { tone: "ok", line: `luau-check: no problems in ${checked} ${checked === 1 ? "file" : "files"}`, details: [] };
+      if (problems.length > 0) return { tone: "problem", line: t("checks.luauProblems", { count: problems.length }), details: problems };
+      return { tone: "ok", line: t("checks.luauNoProblems", { count: checked }), details: [] };
     }
   }
 }

@@ -6,6 +6,7 @@ import { Problem } from "../components/Problem";
 import { itemsOf, keysLabel, useFaces, useKeySets, whatKeyDoes } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { matchesQuery } from "../search";
+import { t } from "../texts";
 
 /** Every key of one key set, with what it shows and what pressing it does. */
 export function KeySetPage() {
@@ -26,7 +27,7 @@ export function KeySetPage() {
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M9 2L4 7l5 5" />
         </svg>
-        Key sets
+        {t("common.keySets")}
       </QuietLink>
       <Inline gap="lg" wrap as="header">
         <Title>{set.title}</Title>
@@ -34,8 +35,8 @@ export function KeySetPage() {
           {keysLabel(set.keys.length)}
         </Text>
         <div className="flex-1" />
-        <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${set.keys.length} keys`} aria-label="Search keys" />
-        <ButtonLink to={`/key-sets/${set.id}`}>Edit code</ButtonLink>
+        <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("keySets.searchCount", { count: set.keys.length })} aria-label={t("keySets.searchKeys")} />
+        <ButtonLink to={`/key-sets/${set.id}`}>{t("keySets.editCode")}</ButtonLink>
       </Inline>
       {set.problem && <Problem>{set.problem}</Problem>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "var(--space-md)" }}>
@@ -53,7 +54,7 @@ export function KeySetPage() {
           </Inline>
         ))}
       </div>
-      {query.trim() && shown.length === 0 && <Text tone="faint">No keys match “{query}”</Text>}
+      {query.trim() && shown.length === 0 && <Text tone="faint">{t("keySets.noKeysMatch", { query })}</Text>}
     </Stack>
   );
 }

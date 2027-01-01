@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { commands, events, type BackupSummary, type Crash, type InstalledGlassdeck, type Keyboard, type KeyboardError, type Scanner, type SetupStep, type SetupUpdate } from "./bindings";
 import { useGlassdeckd, type BuildLook } from "./glassdeckd";
+import { t } from "./texts";
 
 export type RowState = "pending" | "running" | "waiting" | "done" | "failed";
 
@@ -8,10 +9,10 @@ export type RowState = "pending" | "running" | "waiting" | "done" | "failed";
 export type Row = { title: string; steps: SetupStep[]; running: string; done: string };
 
 export const BACKUP_ROWS: Row[] = [
-  { title: "Find the key scanner", steps: ["scanner_found"], running: "Asking the key scanner", done: "" },
-  { title: "Key scanner driver", steps: ["scanner_driver"], running: "Checking for the driver", done: "Ready" },
-  { title: "Back up the key scanner", steps: ["scanner_backup"], running: "Reading flash", done: "Firmware, settings and factory calibration" },
-  { title: "Back up the keyboard's computer", steps: ["bridge_found", "probe", "linux_backup"], running: "Copying", done: "Partitions and system files, checked" },
+  { title: t("keyboard.findTheKeyScanner"), steps: ["scanner_found"], running: t("keyboard.askingTheKeyScanner"), done: "" },
+  { title: t("keyboard.keyScannerDriver"), steps: ["scanner_driver"], running: t("keyboard.checkingForTheDriver"), done: t("keyboard.ready") },
+  { title: t("keyboard.backUpTheKeyScanner"), steps: ["scanner_backup"], running: t("keyboard.readingFlash"), done: t("keyboard.scannerBackupContents") },
+  { title: t("keyboard.backUpTheKeyboardsComputer"), steps: ["bridge_found", "probe", "linux_backup"], running: t("keyboard.copying"), done: t("keyboard.computerBackupContents") },
 ];
 
 /** What a backup run has done so far, built from its `SetupUpdate`s. */
@@ -30,7 +31,7 @@ export type RunEvent = SetupUpdate | { state: "refused"; reason: string };
 
 export const IDLE: Run = { state: "idle" };
 
-const BACKUP_FAILED = "The backup didn't finish. Try again.";
+const BACKUP_FAILED = t("keyboard.backupUnfinished");
 
 /** The run states each event may arrive in. Any other is out of order. */
 export const RUN_MOVES: Record<RunEvent["state"], readonly Run["state"][]> = {
@@ -138,19 +139,19 @@ export function describeKeyboardError(error: KeyboardError | string): string {
   if (typeof error === "string") return error;
   switch (error.kind) {
     case "busy":
-      return "The keyboard is already being backed up or updated";
+      return t("keyboard.busy");
     case "in_use":
-      return "Another Glassdeck command is using the keyboard";
+      return t("keyboard.usedByAnotherCommand");
     case "packages_missing":
-      return "The app's keyboard files are missing. Reinstall the app.";
+      return t("keyboard.filesMissing");
     case "install_not_ready":
-      return "Installing from the app isn't ready yet";
+      return t("keyboard.installNotReady");
     case "restore_not_ready":
-      return "The backup checked out, but restoring isn't ready yet";
+      return t("keyboard.restoreNotReady");
     case "cant_move_actuation":
-      return `The key scanner's firmware (${error.firmware}) can't move actuation points.`;
+      return t("keyboard.firmwareCantActuate", { firmware: error.firmware });
     case "failed":
-      return "Something went wrong. The app log has the details.";
+      return t("common.somethingWentWrong");
   }
 }
 
@@ -387,7 +388,7 @@ export function backedUp(store: Store): boolean {
 /** Adds a backup made elsewhere (a zip, or with `folder` a backup folder); why it was refused, or null. */
 export async function importBackup(folder: boolean): Promise<string | null> {
   const store = useKeyboard.getState();
-  if (!store.folder) return "Pick where backups go first";
+  if (!store.folder) return t("keyboard.pickWhereBackupsGoFirst");
   const picked = await commands.pickBackup(folder);
   if (picked.status === "error") return describeKeyboardError(picked.error);
   if (!picked.data) return null;
@@ -399,7 +400,7 @@ export async function importBackup(folder: boolean): Promise<string | null> {
 
 /** Why the keyboard's logs can't be downloaded, or null when they can. They come over its computer's bridge, from Glassdeck. */
 export function keyboardLogsBlocked(keyboard: Keyboard | null): string | null {
-  if (keyboard?.software === "flux") return "Set up Glassdeck on the keyboard to download them";
+  if (keyboard?.software === "flux") return t("keyboard.setUpToDownloadLogs");
   if (keyboard?.software === "glassdeck" && keyboard.computer !== null) return null;
-  return "Connect the keyboard to download them";
+  return t("keyboard.connectToDownloadLogs");
 }

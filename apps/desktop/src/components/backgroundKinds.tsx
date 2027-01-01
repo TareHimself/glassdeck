@@ -1,6 +1,7 @@
 import type { BackgroundKind } from "../bindings";
+import { t } from "../texts";
 
-export const KIND_NAMES: Record<BackgroundKind, string> = { canvas: "Canvas", video: "Video", image: "Image" };
+export const KIND_NAMES: Record<BackgroundKind, string> = { canvas: t("backgrounds.canvas"), video: t("backgrounds.video"), image: t("backgrounds.image") };
 
 export function CanvasIcon({ size = 20 }: { size?: number }) {
   return (

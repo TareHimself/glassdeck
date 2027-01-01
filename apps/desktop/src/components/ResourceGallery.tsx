@@ -10,19 +10,20 @@ import { Button, classes, Input, PlainButton, plainClass, Segments, Toast, useUn
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 import { matchesQuery } from "../search";
+import { t } from "../texts";
 
 type Files = Record<string, string>;
 
 const HALVES: { half: Half; name: string }[] = [
-  { half: "keyboard", name: "Keyboard" },
-  { half: "host", name: "Host" },
+  { half: "keyboard", name: t("common.keyboard") },
+  { half: "host", name: t("resources.host") },
 ];
 type Show = "all" | "icons" | "gifs" | "pictures";
 const SHOWS: { value: Show; name: string }[] = [
-  { value: "all", name: "All" },
-  { value: "icons", name: "Icons" },
-  { value: "gifs", name: "GIFs" },
-  { value: "pictures", name: "Pictures" },
+  { value: "all", name: t("common.all") },
+  { value: "icons", name: t("resources.icons") },
+  { value: "gifs", name: t("resources.gifs") },
+  { value: "pictures", name: t("resources.pictures") },
 ];
 const showOf = (path: string): Show => (/\.svg$/i.test(path) ? "icons" : /\.gif$/i.test(path) || path.endsWith(SHEET_SUFFIX) ? "gifs" : IMAGE.test(path) ? "pictures" : "all");
 const withoutExtension = (path: string) => path.replace(/\.[^./]+$/, "");
@@ -127,7 +128,7 @@ export function ResourcePreview({ id, file, thumb, size }: { id: string; file: R
     case "image":
       return thumb ? <img className={styles.image} style={{ maxWidth: size, maxHeight: size }} src={thumb.url} alt="" /> : null;
     case "font":
-      return <span className={styles.fontMark}>Aa</span>;
+      return <span className={styles.fontMark}>{t("resources.fontSample")}</span>;
     case "data":
       return <span className={styles.dataMark}>{"{ }"}</span>;
   }
@@ -218,7 +219,7 @@ export function ResourceGallery({
   const shownFolders = searching ? [] : foldersInHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
   const empty = !searching && show === "all" && inHalf.length === 0 && foldersInHalf.length === 0;
   const selected = (searching ? shownFiles : oneSided ? all : inHalf).find((f) => f.path === picked) ?? (oneSided ? null : shownFiles[0]) ?? null;
-  const crumbs = [oneSided ? "resources" : halfName(half), ...(folder ? folder.split("/") : [])];
+  const crumbs = [oneSided ? t("resources.root") : halfName(half), ...(folder ? folder.split("/") : [])];
 
   /** Runs a change, then takes its list as the gallery's and has the editor's types read again. */
   const change = async <T,>(call: Promise<Answer<T>>, listOf: (value: T) => ResourceList): Promise<T | null> => {
@@ -240,16 +241,16 @@ export function ResourceGallery({
     return rewritten.changed;
   };
 
-  const move = async (from: { half: Half; path: string }, to: { half: Half; path: string }, verb: "Moved" | "Renamed") => {
+  const move = async (from: { half: Half; path: string }, to: { half: Half; path: string }, how: "moved" | "renamed") => {
     const before = listRef.current?.files ?? [];
     const after = await change(commands.moveResource(id, from.half, from.path, to.half, to.path), same);
     if (!after) return;
     const moves = movesFor(before, after.files, from, to);
     const changed = applyMoves(moves);
     setPicked(to.path);
-    const where = verb === "Moved" ? ` to ${to.half === from.half ? parentOf(to.path) || halfName(to.half) : halfName(to.half)}` : ` to ${baseName(to.path)}`;
+    const landed = to.half === from.half ? parentOf(to.path) || halfName(to.half) : halfName(to.half);
     setToast({
-      text: `${verb} ${baseName(from.path)}${where}${changed.length > 0 ? `, and ${changedLine(changed)}` : ""}`,
+      text: withScripts(t(`resources.${how}To`, { name: baseName(from.path), to: how === "moved" ? landed : baseName(to.path) }), changed),
       undo: async () => {
         const undone = await change(commands.moveResource(id, to.half, to.path, from.half, from.path), same);
         if (undone) applyMoves(moves.map((m) => ({ from: m.to, to: m.from })));
@@ -271,7 +272,7 @@ export function ResourceGallery({
     const changed = applyMoves(moves);
     setPicked(renamed.path);
     setToast({
-      text: `Renamed ${baseName(path)} to ${baseName(renamed.path)}${changed.length > 0 ? `, and ${changedLine(changed)}` : ""}`,
+      text: withScripts(t("resources.renamedTo", { name: baseName(path), to: baseName(renamed.path) }), changed),
       undo: async () => {
         const undone = await change(commands.moveResource(id, half, renamed.path, half, path), same);
         if (undone) applyMoves(moves.map((m) => ({ from: m.to, to: m.from })));
@@ -291,7 +292,7 @@ export function ResourceGallery({
   const remove = async (path: string) => {
     const deleted = await change(commands.deleteResource(id, half, path), (d) => d.list);
     if (!deleted) return;
-    setToast({ text: `Deleted ${baseName(path)}`, undo: async () => void (await change(commands.restoreResource(id, deleted.token), same)) });
+    setToast({ text: t("resources.deleted", { name: baseName(path) }), undo: async () => void (await change(commands.restoreResource(id, deleted.token), same)) });
   };
 
   const addFrom = async (sources: string[]) => {
@@ -366,7 +367,7 @@ export function ResourceGallery({
       const to = { half: d.over.half, path: joined(d.over.folder, baseName(d.path)) };
       const stays = to.half === d.half && to.path === d.path;
       const inside = d.over.half === d.half && d.folder && (d.over.folder === d.path || d.over.folder.startsWith(`${d.path}/`));
-      if (!stays && !inside) void move({ half: d.half, path: d.path }, to, "Moved");
+      if (!stays && !inside) void move({ half: d.half, path: d.path }, to, "moved");
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp, { once: true });
@@ -395,14 +396,14 @@ export function ResourceGallery({
     <div className={styles.gallery} data-sides={sides} data-dragging={dragging ? "" : undefined}>
       <div className={styles.toolbar}>
         <label htmlFor="rg-search" className={styles.hidden}>
-          Search resources
+          {t("resources.searchResources")}
         </label>
-        <Input id="rg-search" type="search" placeholder="Search" className="h-control-sm rounded-md text-md" style={{ flex: "1 1 200px" }} value={query} onChange={(e) => setQuery(e.target.value)} />
-        {oneSided && <Segments compact label="Show" options={SHOWS} value={show} onChange={setShow} />}
+        <Input id="rg-search" type="search" placeholder={t("common.search")} className="h-control-sm rounded-md text-md" style={{ flex: "1 1 200px" }} value={query} onChange={(e) => setQuery(e.target.value)} />
+        {oneSided && <Segments compact label={t("resources.show")} options={SHOWS} value={show} onChange={setShow} />}
         {!oneSided && (
           <Segments
             compact
-            label="Show"
+            label={t("resources.show")}
             options={HALVES.map((h) => ({
               value: h.half,
               name: h.name,
@@ -417,11 +418,11 @@ export function ResourceGallery({
           />
         )}
         <Button size="sm" onClick={() => void pickFiles()}>
-          Add files
+          {t("resources.addFiles")}
         </Button>
       </div>
 
-      <nav aria-label="Folder" className={styles.crumbs}>
+      <nav aria-label={t("resources.folder")} className={styles.crumbs}>
         {crumbs.map((name, i) => {
           const path = crumbs.slice(1, i + 1).join("/");
           const current = i === crumbs.length - 1;
@@ -460,21 +461,21 @@ export function ResourceGallery({
               <circle cx="15" cy="16" r="3" />
               <path d="M8 29l9-8 6 5 4-3 7 6" />
             </svg>
-            <div className={styles.emptyTitle}>No resources yet</div>
-            <div className={styles.emptyNote}>Drop pictures, fonts or data files here</div>
+            <div className={styles.emptyTitle}>{t("resources.noResourcesYet")}</div>
+            <div className={styles.emptyNote}>{t("resources.dropHere")}</div>
             <Button size="sm" onClick={() => void pickFiles()}>
-              Add files
+              {t("resources.addFiles")}
             </Button>
           </div>
         )}
-        {searching && shownFiles.length === 0 && <div className={styles.noMatch}>Nothing matches “{query.trim()}”</div>}
+        {searching && shownFiles.length === 0 && <div className={styles.noMatch}>{t("resources.nothingMatches", { query: query.trim() })}</div>}
 
         {naming && (
           <div className={styles.tile} data-active="">
             <span className={styles.well}>
               <FolderIcon />
             </span>
-            <RenameField value={naming.name} label="Folder name" onChange={(name) => toMode({ kind: "naming", name })} onDone={(keep) => (keep ? void commitFolder() : toMode(BROWSING))} />
+            <RenameField value={naming.name} label={t("resources.folderName")} onChange={(name) => toMode({ kind: "naming", name })} onDone={(keep) => (keep ? void commitFolder() : toMode(BROWSING))} />
           </div>
         )}
 
@@ -485,7 +486,7 @@ export function ResourceGallery({
             renaming={renamingThis}
             className={styles.tile}
             key={f.path}
-            aria-label={`Folder ${baseName(f.path)}`}
+            aria-label={t("resources.folderNamed", { name: baseName(f.path) })}
             data-drop-half={half}
             data-drop-folder={f.path}
             data-over={isOver({ half, folder: f.path }) && dragging?.path !== f.path ? "" : undefined}
@@ -493,12 +494,12 @@ export function ResourceGallery({
             onPointerDown={(e: ReactPointerEvent) => startDrag(e, f.path, true)}
             onClick={openTile(() => setFolder(f.path))}
           >
-            {isOver({ half, folder: f.path }) && dragging?.path !== f.path && <span className={styles.moveHere}>Move here</span>}
+            {isOver({ half, folder: f.path }) && dragging?.path !== f.path && <span className={styles.moveHere}>{t("resources.moveHere")}</span>}
             <span className={styles.well}>
               <FolderIcon />
             </span>
             {renaming?.path === f.path ? (
-              <RenameField value={renaming.name} label="Name" onChange={(name) => toMode({ kind: "renaming", path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : toMode(BROWSING))} />
+              <RenameField value={renaming.name} label={t("common.name")} onChange={(name) => toMode({ kind: "renaming", path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : toMode(BROWSING))} />
             ) : (
               <span className={styles.folderName}>
                 <span className={styles.name}>{baseName(f.path)}</span>
@@ -527,7 +528,7 @@ export function ResourceGallery({
               <ResourcePreview id={id} file={f} thumb={thumbs.get(`${f.half}:${f.path}`)} size={64} />
             </span>
             {renaming?.path === f.path ? (
-              <RenameField value={renaming.name} label="Name" onChange={(name) => toMode({ kind: "renaming", path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : toMode(BROWSING))} />
+              <RenameField value={renaming.name} label={t("common.name")} onChange={(name) => toMode({ kind: "renaming", path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : toMode(BROWSING))} />
             ) : (
               <span className={styles.name}>{shownName(f.path)}</span>
             )}
@@ -536,11 +537,11 @@ export function ResourceGallery({
         })}
 
         {!empty && !searching && !naming && (
-          <PlainButton className={styles.newFolder} onClick={() => toMode({ kind: "naming", name: "new folder" })}>
+          <PlainButton className={styles.newFolder} onClick={() => toMode({ kind: "naming", name: t("resources.newFolderName") })}>
             <span aria-hidden="true" className={styles.plus}>
               +
             </span>
-            New folder
+            {t("resources.newFolder")}
           </PlainButton>
         )}
 
@@ -549,7 +550,7 @@ export function ResourceGallery({
             <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" style={{ color: "var(--accent)" }} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
               <path d="M20 6v20M12 18l8 8 8-8M8 32h24" />
             </svg>
-            <div className={styles.droppingTitle}>Add to {folder ? baseName(folder) : halfName(half)}</div>
+            <div className={styles.droppingTitle}>{t("resources.addTo", { folder: folder ? baseName(folder) : halfName(half) })}</div>
             <div className={styles.droppingPath}>{`assets/${half}/${prefix}`}</div>
             <div className={styles.chips}>
               {dropping.map((p) => (
@@ -578,7 +579,7 @@ export function ResourceGallery({
       )}
 
       {selected && !empty && (
-        <div className={styles.drawer} aria-label="Selected resource">
+        <div className={styles.drawer} aria-label={t("resources.selectedResource")}>
           <span className={styles.drawerThumb}>
             <ResourcePreview id={id} file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={oneSided ? 36 : 56} />
           </span>
@@ -593,22 +594,22 @@ export function ResourceGallery({
           <div className={styles.drawerActions}>
             {cuttable && (
               <Button variant="primary" size="sm" onClick={() => toMode({ kind: "cutting", file: selected })}>
-                Use as sprite
+                {t("resources.useAsSprite")}
               </Button>
             )}
             {selectedSprite && (
               <Button variant="primary" size="sm" onClick={() => toMode({ kind: "timing", file: selected })}>
-                Edit timing
+                {t("resources.editTiming")}
               </Button>
             )}
             <Button size="sm" onClick={() => void navigator.clipboard.writeText(snippet)}>
-              Copy
+              {t("resources.copy")}
             </Button>
             <Button size="sm" onClick={() => toMode({ kind: "renaming", path: selected.path, name: shownName(selected.path) })}>
-              Rename
+              {t("common.rename")}
             </Button>
             <Button variant="danger" size="sm" onClick={() => void remove(selected.path)}>
-              Delete
+              {t("common.delete")}
             </Button>
           </div>
         </div>
@@ -630,9 +631,10 @@ export function ResourceGallery({
   );
 }
 
-function countText(n: number) {
-  return n === 1 ? "1 file" : `${n} files`;
-}
+const countText = (count: number) => t("resources.files", { count });
+
+/** What a move did, and the script lines it changed, if any. */
+const withScripts = (done: string, changed: { script: string; lines: number }[]) => (changed.length === 0 ? done : t("resources.andScripts", { done, scripts: changedLine(changed) }));
 
 /** A name being typed in a tile: Enter keeps it, Escape or leaving drops it. */
 function RenameField({ value, label, onChange, onDone }: { value: string; label: string; onChange: (value: string) => void; onDone: (keep: boolean) => void }) {

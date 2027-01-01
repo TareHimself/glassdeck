@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import styles from "./MediaParts.module.css";
 import { IconButton, Inline, Progress, Text } from "../ui";
+import { t } from "../texts";
 
 /** The framed 16:9 area a video or picture plays in. */
 export function MediaStage({ tone = "stage", children }: { tone?: "stage" | "sunken"; children: ReactNode }) {
@@ -22,9 +23,9 @@ export function ConvertingOverlay({ fraction, percent }: { fraction: number; per
   return (
     <div className={styles.converting}>
       <Text weight="semibold" size="lg">
-        Converting
+        {t("common.converting")}
       </Text>
-      <TrackBar fraction={fraction} label="Converting" tone="ok" className={styles.bar} />
+      <TrackBar fraction={fraction} label={t("common.converting")} tone="ok" className={styles.bar} />
       {percent && (
         <Text mono size="sm" tone="muted">
           {percent}
@@ -36,7 +37,7 @@ export function ConvertingOverlay({ fraction, percent }: { fraction: number; per
 
 export function PlayButton({ playing, disabled, onClick }: { playing: boolean; disabled: boolean; onClick: () => void }) {
   return (
-    <IconButton look="secondary" size="md" aria-label={playing ? "Pause" : "Play"} disabled={disabled} onClick={onClick}>
+    <IconButton look="secondary" size="md" aria-label={playing ? t("common.pause") : t("common.play")} disabled={disabled} onClick={onClick}>
       {playing ? (
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
           <rect x="3" y="2" width="3.5" height="12" rx="1" />
@@ -76,7 +77,7 @@ export function FactGrid({ facts, from }: { facts: [string, ReactNode][]; from: 
         </Fragment>
       ))}
       <Text as="span" size="sm" tone="muted">
-        From
+        {t("media.from")}
       </Text>
       <FromPath from={from} />
     </div>

@@ -6,6 +6,7 @@ import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./gl
 import { itemsOf, layerKeySets, stackedLayers, useLayers } from "./keyLayers";
 import { describeLibraryError } from "./library";
 import { refreshWaitingSecrets, useSecrets } from "./secrets";
+import { t } from "./texts";
 
 /** What the library has of each package, once it's been looked for. */
 const useLibraryCopies = create<{ [id: string]: LibraryCopy | undefined }>(() => ({}));
@@ -126,7 +127,7 @@ export async function sendTheme(theme: Theme): Promise<string | null> {
     case "glassdeckd":
       return keyboard ?? describeError(error.error);
     case "secrets":
-      return "Your secrets couldn't be kept. The app log has the details.";
+      return t("apply.secretsNotKept");
     case "library":
       return describeLibraryError(error.error);
   }

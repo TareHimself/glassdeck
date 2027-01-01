@@ -17,11 +17,12 @@ import { itemsOf, keyOf, layerDraftOf, placedOf, useFaces, useKeySets, usePlaced
 import { useLayerSource } from "../layerSource";
 import { describeLibraryError } from "../library";
 import { usePanelLayout } from "../panelLayout";
-import { renamedEverywhere, scriptChange } from "../subLayerRefs";
+import { renamedEverywhere, renamedText } from "../subLayerRefs";
 import { inserted, moved, newSubLayer, removed, slotsOf, toggled, withKeys, withoutSet } from "../subLayers";
 import { Button, Card, Inline, Input, SettingLabel, Stack, Tabs, Text, Toast, useUndoToast, type UndoToast } from "../ui";
+import { t } from "../texts";
 
-const LIBRARY = { to: "/layers", label: "Layers" };
+const LIBRARY = { to: "/layers", label: t("common.layers") };
 
 /** A key being dragged from the palette, and the key under it that it would land on. */
 type Dragged = ChipData & { over: number | null };
@@ -30,7 +31,7 @@ type Asking = { state: "new" } | { state: "rename"; name: string };
 
 type Source = ReturnType<typeof useLayerSource>;
 
-const PLACED = announcements("placed on");
+const PLACED = announcements("drag.placedOn");
 
 const TAB_NOTE = "font-regular text-faint";
 
@@ -70,13 +71,13 @@ export function LayerEditor() {
         <LayerBack to={back.to} label={back.label} />
         <LayerName value={layer.title} onChange={(title) => change((l) => ({ ...l, title }))} />
         <Inline gap="sm">
-          <SettingLabel htmlFor="layer-version">Version</SettingLabel>
+          <SettingLabel htmlFor="layer-version">{t("common.version")}</SettingLabel>
           <Input id="layer-version" variant="code" style={{ width: 88 }} spellCheck={false} value={layer.version} onChange={(e) => change((l) => ({ ...l, version: e.target.value }))} />
         </Inline>
-        <Button onClick={() => void source.pack()}>Pack .deck</Button>
-        <Button onClick={() => void editScript()}>Edit script</Button>
+        <Button onClick={() => void source.pack()}>{t("common.packDeck")}</Button>
+        <Button onClick={() => void editScript()}>{t("layerEditor.editScript")}</Button>
         <Button variant={unsaved ? "primary" : "done"} onClick={() => void (unsaved && source.save())}>
-          {unsaved ? "Save" : "Saved"}
+          {unsaved ? t("common.save") : t("common.saved")}
         </Button>
       </Inline>
       {opened && <ChangedOnDisk title={opened.title} asked={source.asked} />}
@@ -118,7 +119,7 @@ function useSubLayers({ layer, change, handed, onToast }: LayerKeysProps, onPick
       change((l) => removed(l, name));
       setPicked(left[Math.min(at, left.length - 1)] ?? null);
       onToast({
-        text: `Deleted ${name}.`,
+        text: t("layerEditor.deleted", { name }),
         undo: () => {
           change((l) => inserted(l, gone, at));
           setPicked(name);
@@ -140,7 +141,7 @@ function useSubLayers({ layer, change, handed, onToast }: LayerKeysProps, onPick
     change(renaming.layer);
     setPicked(to);
     onToast({
-      text: `Renamed to ${to}.${scriptChange(renaming.scriptLines)}`,
+      text: renamedText(to, renaming.scriptLines),
       undo: () => {
         change(renaming.undo);
         setPicked(from);
@@ -226,23 +227,23 @@ function LayerKeys(props: LayerKeysProps) {
   return (
     <DndContext sensors={sensors} collisionDetection={underPointer} accessibility={{ announcements: PLACED }} onDragStart={follow} onDragOver={follow} onDragEnd={drop} onDragCancel={() => setDragged(null)}>
       <Inline gap="xl" align="stretch" className="flex-1 min-h-0">
-        <Stack as="section" gap="md" grow className="min-h-0" aria-label="Layer preview">
+        <Stack as="section" gap="md" grow className="min-h-0" aria-label={t("layerEditor.layerPreview")}>
           <div className={layerClass.fit}>
-            <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} takesDrop={(i) => isFixed && layout.slots[i] !== null} />
+            <KeyPreview layout={layout} label={t("layerEditor.layer")} looks={looks} onPress={press} takesDrop={(i) => isFixed && layout.slots[i] !== null} />
           </div>
           <Inline wrap justify="end" className="min-h-control-sm gap-x-md gap-y-sm">
             {isFixed && (
               <Text size="sm" tone="muted">
-                {count} {count === 1 ? "key placed" : "keys placed"}
+                {t("layerEditor.keysPlaced", { count })}
               </Text>
             )}
           </Inline>
         </Stack>
 
         <Stack as="aside" className="min-h-0 flex-none" style={{ width: 320 }}>
-          <Card list label="Layer" className="min-h-0">
+          <Card list label={t("layerEditor.layer")} className="min-h-0">
             <Tabs
-              label="Layer"
+              label={t("layerEditor.layer")}
               value={placed ? tab : "sub-layers"}
               onChange={setTab}
               tabs={[
@@ -250,7 +251,7 @@ function LayerKeys(props: LayerKeysProps) {
                   value: "sub-layers",
                   name: (
                     <>
-                      Sub-layers <span className={TAB_NOTE}>{layer.sub_layers.length}</span>
+                      {t("layerEditor.subLayers")} <span className={TAB_NOTE}>{layer.sub_layers.length}</span>
                     </>
                   ),
                   content: <SubLayerList subLayers={layer.sub_layers} picked={current.name} actions={actions} />,
@@ -259,7 +260,7 @@ function LayerKeys(props: LayerKeysProps) {
                   value: "key",
                   name: (
                     <>
-                      Key {placed && slot !== null && <span className={TAB_NOTE}>{layout.labels[slot] || "Space"}</span>}
+                      {t("layerEditor.key")} {placed && slot !== null && <span className={TAB_NOTE}>{layout.labels[slot] || t("common.space")}</span>}
                     </>
                   ),
                   disabled: !placed,

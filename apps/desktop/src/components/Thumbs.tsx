@@ -5,6 +5,7 @@ import { classes } from "../ui";
 import { CanvasIcon, ImageIcon, VideoIcon } from "./backgroundKinds";
 import { PreviewBadge, PreviewProblem } from "./PreviewBadge";
 import styles from "./Thumbs.module.css";
+import { t } from "../texts";
 
 type Values = { [key: string]: Value };
 
@@ -15,7 +16,7 @@ type Values = { [key: string]: Value };
 function LiveIndicator({ badge, status }: { badge: boolean; status: LiveStatus }) {
   if (badge) return <PreviewBadge status={status} />;
   if (status.state === "broken") return <PreviewProblem reason={status.reason} className={styles.problem} />;
-  return status.state === "playing" ? null : <span className={styles.spinner} role="status" aria-label="Loading the live preview" />;
+  return status.state === "playing" ? null : <span className={styles.spinner} role="status" aria-label={t("library.loadingTheLivePreview")} />;
 }
 
 const PLAYING: LiveStatus = { state: "playing" };
@@ -23,7 +24,7 @@ const STARTING: LiveStatus = { state: "starting" };
 
 export function Ring() {
   return (
-    <span className={styles.loading} role="status" aria-label="Loading the thumbnail">
+    <span className={styles.loading} role="status" aria-label={t("library.loadingTheThumbnail")}>
       <svg className={styles.ring} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--accent-soft)" strokeWidth="1.8">
         <circle cx="11" cy="11" r="9" opacity="0.18" />
         <path d="M11 2a9 9 0 0 1 9 9" strokeLinecap="round" />
@@ -45,7 +46,7 @@ export function KindIcon({ kind }: { kind: BackgroundSummary["kind"] }) {
 }
 
 export function ThumbnailProblem({ reason, badge }: { reason: string; badge: boolean }) {
-  return <PreviewProblem reason={reason} label="No thumbnail" className={badge ? undefined : styles.problem} />;
+  return <PreviewProblem reason={reason} label={t("library.noThumbnail")} className={badge ? undefined : styles.problem} />;
 }
 
 /** Whether a thumbnail that was still loading when this was mounted should fade in, which it does once. */
@@ -187,8 +188,8 @@ export function StreamLayer({ name, className }: { name: string; className?: str
   const snapshot = useStreamSnapshot(name, !playing);
   return (
     <>
-      {snapshot && !playing && <img className={className} alt={`${name} now`} src={snapshot} />}
-      <video ref={ref} className={classes(className, styles.live)} data-hidden={!playing || undefined} aria-label={`${name} live`} muted autoPlay playsInline />
+      {snapshot && !playing && <img className={className} alt={t("library.streamNow", { name })} src={snapshot} />}
+      <video ref={ref} className={classes(className, styles.live)} data-hidden={!playing || undefined} aria-label={t("library.streamLive", { name })} muted autoPlay playsInline />
     </>
   );
 }

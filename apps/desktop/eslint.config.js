@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import importX, { createNodeResolver } from "eslint-plugin-import-x";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
+import { noOwnText } from "./scripts/no-own-text.mjs";
 
 const APP = "apps/desktop";
 const LONGEST_FUNCTION = 100;
@@ -51,6 +52,12 @@ export default tseslint.config(
     extends: [tseslint.configs.recommendedTypeChecked, reactHooks.configs.flat.recommended],
     rules: { "react-hooks/exhaustive-deps": "error" },
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/mock/**", "src/ui/stories/**", "src/texts/**"],
+    plugins: { glassdeck: { rules: { "no-own-text": noOwnText } } },
+    rules: { "glassdeck/no-own-text": "error" },
   },
   { files: ["e2e/**/*.ts", "*.ts"], extends: [tseslint.configs.recommended] },
   { files: ["**/*.{ts,tsx}"], rules: { "@typescript-eslint/no-unused-vars": ["error", UNUSED_BY_NAME] } },

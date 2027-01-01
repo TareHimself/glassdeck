@@ -18,38 +18,39 @@ import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { EDIT_SETTLE_MS, listOf, openedAs, useSourceEditor, type Check, sourceProps } from "../sourceEditor";
 import { ResourceGallery } from "../components/ResourceGallery";
+import { t } from "../texts";
 
-const LIBRARY = { to: "/effects", label: "Effects" };
+const LIBRARY = { to: "/effects", label: t("common.effects") };
 const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
 const SHADER_ORDER = ["effect.slang", ...SCRIPT_ORDER];
-const RESOURCES_TAB = "Resources";
-const TIPS: Record<Program, Record<string, string>> = { script: { "keyboard.luau": "Draws each press" }, shader: { "effect.slang": "Draws each press" } };
+const RESOURCES_TAB = t("common.resources");
+const TIPS: Record<Program, Record<string, string>> = { script: { "keyboard.luau": t("effectEditor.drawsEachPress") }, shader: { "effect.slang": t("effectEditor.drawsEachPress") } };
 
 function orderOf(program: Program): string[] {
   return program === "shader" ? SHADER_ORDER : SCRIPT_ORDER;
 }
 const MAX_LINGER = 10;
 const DRAWS: { value: Draws; name: string }[] = [
-  { value: "around_key", name: "Around the key" },
-  { value: "whole_board", name: "Whole board" },
+  { value: "around_key", name: t("effectEditor.aroundTheKey") },
+  { value: "whole_board", name: t("effectEditor.wholeBoard") },
 ];
 
 /** What the check says: a shader effect's as a canvas's, Slang first. */
 function statusOf(check: Check<EffectCheck>, program: Program): { tone: StatusTone; line: string; details: string[] } {
   switch (check.state) {
     case "checking":
-      return { tone: undefined, line: program === "shader" ? "Checking…" : "luau-check: checking…", details: [] };
+      return { tone: undefined, line: program === "shader" ? t("common.checking") : t("checks.luauChecking"), details: [] };
     case "unavailable":
-      return { tone: "problem", line: `The checks didn't run: ${check.reason}`, details: [] };
+      return { tone: "problem", line: t("checks.didntRun", { reason: check.reason }), details: [] };
     case "done": {
       const { shader_error, problems, checked } = check.result;
-      if (shader_error) return { tone: "problem", line: "Slang didn't compile", details: [shader_error] };
-      const count = `${problems.length} ${problems.length === 1 ? "problem" : "problems"}`;
+      if (shader_error) return { tone: "problem", line: t("checks.slangFailed"), details: [shader_error] };
+      const count = problems.length;
       if (program === "shader") {
-        return problems.length > 0 ? { tone: "problem", line: `Slang compiled, luau-check: ${count}`, details: problems } : { tone: "ok", line: "Slang compiled, luau-check: no problems", details: [] };
+        return count > 0 ? { tone: "problem", line: t("checks.slangCompiledProblems", { count }), details: problems } : { tone: "ok", line: t("checks.slangCompiledNoProblems"), details: [] };
       }
-      if (problems.length > 0) return { tone: "problem", line: `luau-check: ${count}`, details: problems };
-      return { tone: "ok", line: `luau-check: no problems in ${checked} ${checked === 1 ? "file" : "files"}`, details: [] };
+      if (count > 0) return { tone: "problem", line: t("checks.luauProblems", { count }), details: problems };
+      return { tone: "ok", line: t("checks.luauNoProblems", { count: checked }), details: [] };
     }
   }
 }
@@ -99,7 +100,7 @@ export function EffectEditor() {
       runLog.saved(runStatus);
       forgetEffectStill(id);
     },
-    refuse: () => (linger === null ? { kind: "invalid_effect", reason: `Linger is a number of seconds from 0 to ${MAX_LINGER}` } : null),
+    refuse: () => (linger === null ? { kind: "invalid_effect", reason: t("effectEditor.lingerRange", { longest: MAX_LINGER }) } : null),
     edited: (effect) => draws !== effect.draws || linger !== (effect.linger ?? 0),
   });
   const { loaded, files, setFiles, check } = editor;
@@ -178,9 +179,9 @@ export function EffectEditor() {
         />
 
         <aside className={editorClass.aside}>
-          <Card label="Preview" title="Preview" side={
+          <Card label={t("common.preview")} title={t("common.preview")} side={
               <Text size="xs" tone="muted">
-                Click or type
+                {t("effectEditor.clickOrType")}
               </Text>
             }
           >
@@ -190,11 +191,11 @@ export function EffectEditor() {
             </div>
           </Card>
 
-          <Card label="Settings">
-            <Setting label="Draws">
-              <Segments compact label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
+          <Card label={t("common.settings")}>
+            <Setting label={t("effectEditor.draws")}>
+              <Segments compact label={t("effectEditor.draws")} options={DRAWS} value={draws} onChange={setDraws} />
             </Setting>
-            <Setting label="Linger" htmlFor="ee-linger">
+            <Setting label={t("effectEditor.linger")} htmlFor="ee-linger">
               <Inline gap="sm" wrap>
                 <Input
                   id="ee-linger"
@@ -209,13 +210,13 @@ export function EffectEditor() {
                   aria-invalid={linger === null || undefined}
                 />
                 <Text size="sm" tone="muted">
-                  seconds
+                  {t("effectEditor.seconds")}
                 </Text>
               </Inline>
             </Setting>
           </Card>
 
-          <Card label="Details">
+          <Card label={t("common.details")}>
             <PackageDetails idPrefix="ee" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
           </Card>
         </aside>

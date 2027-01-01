@@ -8,10 +8,11 @@ import { describeLibraryError } from "../library";
 import { CanvasEditor } from "./CanvasEditor";
 import { ImagePage } from "./ImagePage";
 import { VideoPage } from "./VideoPage";
+import { t } from "../texts";
 
 type Loaded = { state: "loading" } | { state: "ready"; background: BackgroundSummary } | { state: "failed"; error: LibraryError };
 
-const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
+const LIBRARY = { to: "/backgrounds", label: t("common.backgrounds") };
 
 /** Opens a background in the editor for its kind. */
 export function BackgroundEditor() {

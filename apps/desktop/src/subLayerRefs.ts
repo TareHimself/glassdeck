@@ -1,6 +1,7 @@
 import type { Layer } from "./bindings";
 import { editLines } from "./lineEdits";
 import { renamed } from "./subLayers";
+import { t } from "./texts";
 
 /** `sublayers.<name>`, `sublayers["<name>"]` and `sublayers['<name>']`, not inside a longer name. Its groups are what's around the name. */
 const naming = (name: string) => new RegExp(`(?<![A-Za-z0-9_.])(sublayers\\s*(?:\\.\\s*|\\[\\s*(["'])))${name}(?![A-Za-z0-9_])(\\2)`, "g");
@@ -19,5 +20,5 @@ export function renamedEverywhere(layer: Layer, from: string, to: string): Renam
   };
 }
 
-/** What a rename's message says about the script, or nothing when that stayed the same. */
-export const scriptChange = (lines: number): string => (lines === 0 ? "" : ` ${lines} ${lines === 1 ? "line" : "lines"} in the script changed.`);
+/** What the toast after a rename says, with the script only if that changed. */
+export const renamedText = (to: string, lines: number): string => (lines === 0 ? t("layerEditor.renamedTo", { to }) : t("layerEditor.renamedToInScript", { to, count: lines }));

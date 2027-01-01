@@ -17,6 +17,7 @@ import { useKeyLayersTab } from "./KeyLayersTab";
 import { useLayoutTab } from "./LayoutTab";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
 import { OverviewColumns, useOverviewPicture, type Picture } from "./OverviewPicture";
+import { t } from "../texts";
 
 /** The Overview's Apply to keyboard, which sends the draft. */
 function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "converting">; updating: boolean; onApply: () => void }) {
@@ -25,29 +26,29 @@ function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "
       return (
         <>
           <TextLink to="/keyboard" className="text-sm">
-            Set up the keyboard to apply
+            {t("common.setUpToApply")}
           </TextLink>
           <Button variant="primary" disabled>
-            Apply to keyboard
+            {t("common.applyToKeyboard")}
           </Button>
         </>
       );
     case "up to date":
       return (
         <Button variant="done" disabled>
-          Keyboard up to date
+          {t("common.keyboardUpToDate")}
         </Button>
       );
     case "applying":
       return (
         <Button variant="primary" disabled>
-          Applying…
+          {t("common.applying")}
         </Button>
       );
     case "ready":
       return (
         <Button variant="primary" disabled={updating} onClick={onApply}>
-          Apply to keyboard
+          {t("common.applyToKeyboard")}
         </Button>
       );
   }
@@ -57,14 +58,14 @@ function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "
 function waitingFor(connection: Connection, theme: ActiveTheme): string | null {
   switch (connection.state) {
     case "starting":
-      return "Starting glassdeckd";
+      return t("overview.startingGlassdeckd");
     case "connecting":
     case "syncing":
-      return "Connecting to glassdeckd";
+      return t("overview.connectingToGlassdeckd");
     case "lost":
       return null;
     case "connected":
-      return theme.state === "loading" ? "Loading the theme" : null;
+      return theme.state === "loading" ? t("overview.loadingTheTheme") : null;
   }
 }
 
@@ -89,7 +90,7 @@ export function Overview() {
         <OverviewHeader />
         {waiting !== null ? (
           <div className={pageStyles.columns}>
-            <section aria-label="Keyboard preview" className={pageStyles.main}>
+            <section aria-label={t("common.keyboardPreview")} className={pageStyles.main}>
               <div className={overviewClass.panel}>
                 <Loading label={waiting} />
               </div>
@@ -127,7 +128,7 @@ function OverviewOf({ draft, picture, themeProblem: unread }: { draft: Theme; pi
       <OverviewHeader
         actions={
           <>
-            {!onKeyLayers && <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>}
+            {!onKeyLayers && <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? t("overview.hideKeys") : t("overview.showKeys")}</Button>}
             <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed, applying })} updating={updating} onApply={() => void apply(draft)} />
           </>
         }
@@ -136,7 +137,7 @@ function OverviewOf({ draft, picture, themeProblem: unread }: { draft: Theme; pi
       {problem ? (
         <Problem>{problem}</Problem>
       ) : (
-        cantShow !== null && <Problem>{`The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
+        cantShow !== null && <Problem>{t("overview.themeCantShow", { problem: cantShow })}</Problem>
       )}
       {unread !== null && <Problem>{unread}</Problem>}
       {[...new Set([...picture.library.problems, ...unreadable.map(describeUnreadable), ...(tab.problems ?? [])])].map((text) => (

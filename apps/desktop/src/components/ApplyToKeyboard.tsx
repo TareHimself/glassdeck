@@ -8,6 +8,7 @@ import { useUpdating } from "../keyboardUpdate";
 import { Button, classes } from "../ui";
 import { Spinner } from "./Loading";
 import styles from "./ApplyToKeyboard.module.css";
+import { t } from "../texts";
 
 type Props = {
   place: ThemePlace;
@@ -48,30 +49,30 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
       return (
         <Button className={classes(styles.apply, styles.converting)} disabled aria-busy="true">
           <Spinner size="small" />
-          {["Converting…", converting && convertedPercent(converting)].filter(Boolean).join(" ")}
+          {[t("apply.converting"), converting && convertedPercent(converting)].filter(Boolean).join(" ")}
         </Button>
       );
     case "set up":
       return (
         <>
           <Link className={styles.setUp} to="/keyboard">
-            Set up the keyboard to apply
+            {t("common.setUpToApply")}
           </Link>
           <Button variant="primary" className={styles.apply} disabled>
-            Apply to keyboard
+            {t("common.applyToKeyboard")}
           </Button>
         </>
       );
     case "up to date":
       return (
         <Button variant="quiet" className={styles.upToDate} disabled>
-          Keyboard up to date
+          {t("common.keyboardUpToDate")}
         </Button>
       );
     case "applying":
       return (
         <Button variant="primary" className={styles.apply} disabled>
-          Applying…
+          {t("common.applying")}
         </Button>
       );
     case "ready":
@@ -82,7 +83,7 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
           disabled={updating}
           onClick={() => void send()}
         >
-          Apply to keyboard
+          {t("common.applyToKeyboard")}
         </Button>
       );
   }

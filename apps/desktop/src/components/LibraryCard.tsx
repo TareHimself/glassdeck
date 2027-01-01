@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { useGridHoverPlay } from "./hoverPlay";
 import { Input, Menu, MenuDivider, MenuItem, MenuLink, Tag } from "../ui";
 import styles from "./LibraryCard.module.css";
+import { t } from "../texts";
 
 export type CardActions = {
   duplicate: (id: string) => void;
@@ -45,7 +46,7 @@ function DotsIcon() {
 
 /** A menu clones its trigger, so this is the element itself, not a component around it. */
 const moreButton = (title: string) => (
-  <button type="button" className={styles.more} aria-label={`More actions for ${title}`}>
+  <button type="button" className={styles.more} aria-label={t("library.moreActionsFor", { title })}>
     <DotsIcon />
   </button>
 );
@@ -98,7 +99,7 @@ export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag
         <Menu
           trigger={moreButton(title)}
         >
-          <MenuItem onSelect={use.onCopy}>Duplicate</MenuItem>
+          <MenuItem onSelect={use.onCopy}>{t("common.duplicate")}</MenuItem>
         </Menu>
       )}
     </div>
@@ -115,7 +116,7 @@ function RenameField({ field, id, title, actions, onDone }: { field: RefObject<H
     <Input
       ref={field}
       variant="inline"
-      aria-label="Title"
+      aria-label={t("common.title")}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={finish}
@@ -141,24 +142,24 @@ function CardMenu({ id, title, href, actions, inUse, onRename, onRenameShown }: 
       }}
       trigger={moreButton(title)}
     >
-      <MenuLink to={href}>Edit</MenuLink>
-      <MenuItem onSelect={() => actions.duplicate(id)}>Duplicate</MenuItem>
+      <MenuLink to={href}>{t("common.edit")}</MenuLink>
+      <MenuItem onSelect={() => actions.duplicate(id)}>{t("common.duplicate")}</MenuItem>
       <MenuItem
         onSelect={() => {
           renaming.current = true;
           onRename();
         }}
       >
-        Rename
+        {t("common.rename")}
       </MenuItem>
-      <MenuItem onSelect={() => actions.export(id)}>Export .deck</MenuItem>
-      <MenuItem onSelect={() => actions.reveal(id)}>Show in folder</MenuItem>
+      <MenuItem onSelect={() => actions.export(id)}>{t("library.exportDeck")}</MenuItem>
+      <MenuItem onSelect={() => actions.reveal(id)}>{t("common.showInFolder")}</MenuItem>
       <MenuDivider />
       {inUse ? (
-        <MenuItem disabled>Delete (active)</MenuItem>
+        <MenuItem disabled>{t("library.deleteActive")}</MenuItem>
       ) : (
         <MenuItem danger onSelect={() => actions.remove(id)}>
-          Delete
+          {t("common.delete")}
         </MenuItem>
       )}
     </Menu>

@@ -5,6 +5,7 @@ import { AddIcon } from "../icons";
 import { Button, Text } from "../ui";
 import { KeyChip, layerClass, SetRow, SetSettings } from "./LayerEditorParts";
 import { hasSetOptions, LayerOptionControls, type LayerOptions } from "./LayerOptions";
+import { t } from "../texts";
 
 const ALL_KEYS = "all";
 
@@ -32,10 +33,10 @@ export function LayerKeySets({ used, sets, options, startWith, canPlace, onAdd, 
   const palette = usedIds.filter((setId) => filter === ALL_KEYS || filter === setId).flatMap((setId) => keysIn(setId).map((key) => ({ setId, key })));
 
   return (
-    <section aria-label="Key sets in this layer" className={layerClass.sets}>
+    <section aria-label={t("layerEditor.keySetsInThisLayer")} className={layerClass.sets}>
       <div className={layerClass.setList}>
         <div className={layerClass.setRows}>
-          <SetRow name="All keys" count={usedIds.reduce((n, setId) => n + keysIn(setId).length, 0)} on={filter === ALL_KEYS} onPick={() => setFilter(ALL_KEYS)} settings={null} onRemove={null} />
+          <SetRow name={t("layerEditor.allKeys")} count={usedIds.reduce((n, setId) => n + keysIn(setId).length, 0)} on={filter === ALL_KEYS} onPick={() => setFilter(ALL_KEYS)} settings={null} onRemove={null} />
           {usedIds.map((setId) => (
             <SetRow
               key={setId}
@@ -54,7 +55,7 @@ export function LayerKeySets({ used, sets, options, startWith, canPlace, onAdd, 
         <div className={layerClass.addSet}>
           <Button size="sm" onClick={onAdd}>
             <AddIcon />
-            Add key set
+            {t("layerEditor.addKeySet")}
           </Button>
         </div>
       </div>
@@ -69,7 +70,7 @@ export function LayerKeySets({ used, sets, options, startWith, canPlace, onAdd, 
           ))}
           {palette.length === 0 && (
             <Text size="sm" tone="faint" style={{ gridColumn: "1 / -1" }}>
-              Add a key set to pick its keys.
+              {t("layerEditor.addAKeySetToPick")}
             </Text>
           )}
         </div>

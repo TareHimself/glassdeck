@@ -1,4 +1,5 @@
 import type { ScriptError } from "./bindings";
+import { t } from "./texts";
 
 /** How an editor's preview run stands after the latest edit. */
 export type RunStatus = { state: "running" } | { state: "held"; error: ScriptError } | { state: "failed"; error: ScriptError };
@@ -11,9 +12,9 @@ export function runNote(status: RunStatus): string | null {
     case "running":
       return null;
     case "held":
-      return "Showing your last working version";
+      return t("editor.showingLastWorking");
     case "failed":
-      return status.error.line === null ? "Stopped" : `Stopped at line ${status.error.line}`;
+      return status.error.line === null ? t("editor.stopped") : t("editor.stoppedAtLine", { line: status.error.line });
   }
 }
 

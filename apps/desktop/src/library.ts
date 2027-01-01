@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing, type Unopenable, type UnreadablePackage } from "./bindings";
 import { useImportCount } from "./imports";
+import { t } from "./texts";
 
 /** A library command's result, as the bindings give it. */
 export type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 
 /** The built-in gradient, offered beside the library's backgrounds; it has no folder, so no summary of its own. */
-export const BUILT_IN: BackgroundSummary = { id: BUILT_IN_BACKGROUND, title: "Gradient", version: "", kind: "canvas", preview: null, older_api: null };
+export const BUILT_IN: BackgroundSummary = { id: BUILT_IN_BACKGROUND, title: t("library.gradient"), version: "", kind: "canvas", preview: null, older_api: null };
 
 /** Whether the PC can draw it for the keyboard: only the user's own canvases. */
 export const canRunOnHost = ({ id, kind }: BackgroundSummary) => kind === "canvas" && id !== BUILT_IN_BACKGROUND;
@@ -36,43 +37,43 @@ export function describeLibraryError(error: LibraryError): string {
     case "not_built":
       return error.reason;
     case "checker_unavailable":
-      return "Type checking isn't available. Reinstall the app.";
+      return t("library.checkerUnavailable");
     case "io":
-      return "Something went wrong. The app log has the details.";
+      return t("common.somethingWentWrong");
     case "already_exists":
-      return `A package with the id ${error.id} already exists`;
+      return t("library.idTaken", { id: error.id });
     case "not_found":
-      return `${error.id} isn't in your library.`;
+      return t("library.notInLibrary", { id: error.id });
     case "layer_missing":
-      return `The layer ${error.id} isn't in your library. Remove it in Key layers, then apply again.`;
+      return t("library.layerMissing", { id: error.id });
     case "bad_video":
-      return "That video can't be read.";
+      return t("library.thatVideoCantBeRead");
     case "still_converting":
-      return "Wait for the video to finish converting";
+      return t("library.stillConverting");
     case "not_a_package":
-      return "That file isn't a Glassdeck package.";
+      return t("library.notAPackage");
     case "not_a_widget":
     case "not_an_effect":
     case "not_a_background":
     case "not_a_layer":
-      return `That .deck can't be imported: ${error.reason}`;
+      return t("library.cantBeImported", { reason: error.reason });
     case "changed_on_disk":
-      return "It changed after you opened it here.";
+      return t("common.changedOnDisk");
     case "deleted_on_disk":
-      return "It was deleted after you opened it here.";
+      return t("common.deletedOnDisk");
     case "unreadable":
       return describeUnreadable({ id: error.id, why: error.why });
   }
 }
 
 const UNOPENABLE: Record<Extract<Unopenable, string>, string> = {
-  needs_newer_glassdeck: "It needs a newer Glassdeck.",
-  manifest_mistake: "Its manifest.json has a mistake.",
-  files_unreadable: "Its files can't be read.",
+  needs_newer_glassdeck: t("library.itNeedsANewerGlassdeck"),
+  manifest_mistake: t("library.itsManifestJsonHasAMistake"),
+  files_unreadable: t("library.itsFilesCantBeRead"),
 };
 
 export function describeUnreadable({ id, why }: UnreadablePackage): string {
-  return `${id} can't be opened. ${typeof why === "string" ? UNOPENABLE[why] : `It has a mistake: ${why.layer_mistake.reason}`}`;
+  return t("library.cantBeOpened", { id, why: typeof why === "string" ? UNOPENABLE[why] : t("library.layerMistake", { reason: why.layer_mistake.reason }) });
 }
 
 export function sizeLabel(sizing: Sizing): string {

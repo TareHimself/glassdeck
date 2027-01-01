@@ -4,12 +4,13 @@ import { IconButton, Input, PlainButton, Popover, Tag, Text } from "../ui";
 import { ResourcePreview, type Thumb } from "./ResourceGallery";
 import styles from "./KeySetParts.module.css";
 import { matchesQuery } from "../search";
+import { t } from "../texts";
 
 /** An icon takes half the key, as the keyboard draws a designed key's SVG */
 const ICON_SHARE = 0.5;
 
 export const lookName = (path: string) => path.replace(/\.sprite\.json$/, "");
-const lookKind = (file: ResourceFile) => (file.sprite ? "Sprite" : (file.path.split(".").pop() ?? "").toUpperCase());
+const lookKind = (file: ResourceFile) => (file.sprite ? t("keySetEditor.sprite") : (file.path.split(".").pop() ?? "").toUpperCase());
 
 /** Multiplies each pixel's colour by `tint` (`#rrggbbaa`), as the keyboard does. */
 function Tinted({ tint, size, children }: { tint: string | null; size: number; children: ReactNode }) {
@@ -55,12 +56,12 @@ export function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, childr
   const shown = looks.filter((f) => matchesQuery(query, f.path));
   return (
     <Popover
-      label="Looks"
+      label={t("keySetEditor.looks")}
       open={open}
       onOpenChange={setOpen}
       className={styles.lookMenu}
       trigger={
-        <PlainButton className={styles.lookButton} aria-label={`Change look, now ${chosen ? lookName(chosen) : "none"}`} title="Change look">
+        <PlainButton className={styles.lookButton} aria-label={t("keySetEditor.changeLookNow", { look: chosen ? lookName(chosen) : t("keySetEditor.noLookNow") })} title={t("keySetEditor.changeLook")}>
           {children}
           <span aria-hidden="true" className={styles.lookCaret}>
             ▾
@@ -68,8 +69,8 @@ export function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, childr
         </PlainButton>
       }
     >
-        <Input type="search" placeholder="Search resources" aria-label="Search resources" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <div role="listbox" aria-label="Resources" className={styles.lookList}>
+        <Input type="search" placeholder={t("keySetEditor.searchResources")} aria-label={t("keySetEditor.searchResources")} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div role="listbox" aria-label={t("common.resources")} className={styles.lookList}>
           {shown.map((file) => (
             <PlainButton
               className={styles.lookOption}
@@ -89,7 +90,7 @@ export function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, childr
               <Tag>{lookKind(file)}</Tag>
             </PlainButton>
           ))}
-          {shown.length === 0 && <Text size="xs" tone="muted" className="p-sm">{looks.length === 0 ? "No pictures in the keyboard's resources" : "No resources match"}</Text>}
+          {shown.length === 0 && <Text size="xs" tone="muted" className="p-sm">{looks.length === 0 ? t("keySetEditor.noPictures") : t("keySetEditor.noResourcesMatch")}</Text>}
         </div>
         <PlainButton
           className={styles.addLook}
@@ -98,7 +99,7 @@ export function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, childr
             onAdd();
           }}
         >
-          Add to resources…
+          {t("keySetEditor.addToResources")}
         </PlainButton>
     </Popover>
   );
@@ -110,7 +111,7 @@ export function PressStage({ label, down, onPress, children }: { label: string |
   return (
     <div className={styles.stage}>
       {label && (
-        <PlainButton className={styles.pressable} data-down={down || undefined} aria-label={`Press ${label}`} onClick={onPress}>
+        <PlainButton className={styles.pressable} data-down={down || undefined} aria-label={t("keySetEditor.press", { label })} onClick={onPress}>
           {children}
         </PlainButton>
       )}
@@ -134,7 +135,7 @@ export const keySetClass = { source: styles.source, resources: styles.resources 
 
 export function ClearTint({ onClick }: { onClick: () => void }) {
   return (
-    <IconButton look="boxed" size="xxs" className="text-muted" aria-label="Remove tint" title="Remove tint" onClick={onClick}>
+    <IconButton look="boxed" size="xxs" className="text-muted" aria-label={t("keySetEditor.removeTint")} title={t("keySetEditor.removeTint")} onClick={onClick}>
       ×
     </IconButton>
   );

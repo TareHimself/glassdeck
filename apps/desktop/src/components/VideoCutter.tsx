@@ -5,6 +5,7 @@ import { askLater } from "../askLater";
 import { commands, type VideoFacts } from "../bindings";
 import { PlayButton } from "./MediaParts";
 import styles from "./VideoCutter.module.css";
+import { t } from "../texts";
 
 /** The bindings type floats as nullable; a cut the editor makes always has all three. */
 export type Cut = { crop: number; start: number; end: number };
@@ -137,7 +138,7 @@ export function VideoCutter({ video, onCut }: { video: Chosen; onCut: (cut: Cut)
 
       {crops && (
         <label className={styles.cropRow}>
-          Crop
+          {t("media.crop")}
           <input type="range" min={0} max={1} step={0.01} value={cut.crop} onChange={(e) => onCut({ ...cut, crop: Number(e.target.value) })} />
         </label>
       )}
@@ -149,14 +150,14 @@ export function VideoCutter({ video, onCut }: { video: Chosen; onCut: (cut: Cut)
           <div className={styles.trimmed} style={{ right: 0, width: `${((length - cut.end) / length) * 100}%` }} />
           <div className={styles.loop} style={{ left: `${(cut.start / length) * 100}%`, right: `${((length - cut.end) / length) * 100}%` }} />
           <div className={styles.playhead} style={{ left: `${(time / length) * 100}%` }} />
-          <input type="range" aria-label="Loop start" min={0} max={length} step={TRIM_STEP} value={cut.start} onChange={(e) => setStart(Number(e.target.value))} />
-          <input type="range" aria-label="Loop end" min={0} max={length} step={TRIM_STEP} value={cut.end} onChange={(e) => setEnd(Number(e.target.value))} />
+          <input type="range" aria-label={t("media.loopStart")} min={0} max={length} step={TRIM_STEP} value={cut.start} onChange={(e) => setStart(Number(e.target.value))} />
+          <input type="range" aria-label={t("media.loopEnd")} min={0} max={length} step={TRIM_STEP} value={cut.end} onChange={(e) => setEnd(Number(e.target.value))} />
         </div>
       </div>
       <div className={styles.times}>
         <span>{clock(cut.start)}</span>
         <span>
-          {clock(time)} · Loop {clock(cut.end - cut.start)}
+          {t("media.loop", { time: clock(time), loop: clock(cut.end - cut.start) })}
         </span>
         <span>{clock(cut.end)}</span>
       </div>

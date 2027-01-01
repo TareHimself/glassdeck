@@ -4,6 +4,7 @@ import type { ApplyQuestion, ChangeRow, ChangeSection } from "../bindings";
 import { useUpdating } from "../keyboardUpdate";
 import { Button, ButtonRow, Dialog, Inline, Stack, Surface, Text, type TextTone } from "../ui";
 import { Problem } from "./Problem";
+import { t } from "../texts";
 
 /** Over every page while an AI asks to apply something. */
 export function ApplyRequestDialog({ toOverview }: { toOverview: () => void }) {
@@ -24,8 +25,8 @@ function QuestionDialog({ question, toOverview }: { question: ApplyQuestion; toO
     if (!applying) void refuse(question);
   };
   return (
-    <Dialog title="An AI wants to change your keyboard" width={480} onClose={close}>
-      {stage.state === "asking" && stage.changed && <Text tone="muted">Your library changed since the AI asked. This is what it would apply now.</Text>}
+    <Dialog title={t("applyRequest.title")} width={480} onClose={close}>
+      {stage.state === "asking" && stage.changed && <Text tone="muted">{t("applyRequest.libraryChanged")}</Text>}
       <Stack gap="lg" className="overflow-y-auto" style={{ maxHeight: "60vh" }}>
         {question.change.sections.map((section) => (
           <Section key={headingOf(section.part)} section={section} />
@@ -34,13 +35,13 @@ function QuestionDialog({ question, toOverview }: { question: ApplyQuestion; toO
       {stage.state === "failed" && <Problem>{stage.why}</Problem>}
       <ButtonRow>
         <Button ref={notNow} disabled={applying} onClick={close}>
-          Not now
+          {t("applyRequest.notNow")}
         </Button>
         <Button disabled={applying} onClick={() => void showInOverview(question, toOverview)}>
-          Show in Overview
+          {t("applyRequest.showInOverview")}
         </Button>
         <Button variant="primary" disabled={applying || updating} onClick={() => void accept(question)}>
-          {applying ? "Applying…" : "Apply to keyboard"}
+          {applying ? t("common.applying") : t("common.applyToKeyboard")}
         </Button>
       </ButtonRow>
     </Dialog>
@@ -76,7 +77,7 @@ function Row({ row, first }: { row: ChangeRow; first: boolean }) {
       </Text>
       {row.controlled && !row.differences.includes("now_controlled") && (
         <Text as="span" size="sm" tone="muted">
-          Controlled
+          {t("applyRequest.controlled")}
         </Text>
       )}
       <Text as="span" size="sm" tone={toneOf(row)} className="ml-auto shrink-0">

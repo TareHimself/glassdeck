@@ -4,6 +4,7 @@ import { describeError, keyboardLabel, useGlassdeckd, type BuildLook, type Conne
 import { buildLook, installedOf, useKeyboard } from "./keyboard";
 import { useUpdating } from "./keyboardUpdate";
 import styles from "./Layout.module.css";
+import { t } from "./texts";
 
 /** The line under the link state: the keyboard's address, hidden until asked for, or a reason. */
 type Detail = { kind: "address"; address: string } | { kind: "text"; text: string };
@@ -12,11 +13,11 @@ function linkSummary(connection: Connection, look: BuildLook): { on: boolean; la
   switch (connection.state) {
     case "connecting":
     case "syncing":
-      return { on: false, label: "Connecting", detail: { kind: "text", text: "glassdeckd" } };
+      return { on: false, label: t("sidebar.connecting"), detail: { kind: "text", text: "glassdeckd" } };
     case "starting":
-      return { on: false, label: "Connecting", detail: { kind: "text", text: "Starting glassdeckd" } };
+      return { on: false, label: t("sidebar.connecting"), detail: { kind: "text", text: t("sidebar.startingGlassdeckd") } };
     case "lost":
-      return { on: false, label: "No glassdeckd", detail: { kind: "text", text: describeError(connection.error) } };
+      return { on: false, label: t("sidebar.noGlassdeckd"), detail: { kind: "text", text: describeError(connection.error) } };
     case "connected": {
       const { link } = connection.status;
       return { on: link.connection.state === "connected", warn: link.connection.state === "incompatible", label: keyboardLabel(link.connection, look), detail: { kind: "address", address: link.keyboard } };
@@ -41,7 +42,7 @@ function Address({ address }: { address: string }) {
   return (
     <div className={styles.addressRow}>
       <span className={styles.detail}>{shown ? address : HIDDEN_ADDRESS}</span>
-      <button type="button" className={styles.eye} aria-label={shown ? "Hide address" : "Show address"} aria-pressed={shown} onClick={() => setShown(!shown)}>
+      <button type="button" className={styles.eye} aria-label={shown ? t("sidebar.hideAddress") : t("sidebar.showAddress")} aria-pressed={shown} onClick={() => setShown(!shown)}>
         <EyeIcon crossed={shown} />
       </button>
     </div>
@@ -121,49 +122,49 @@ export function Layout() {
   const canUpdate = useKeyboard((s) => installedOf(s.keyboard)?.offer.state === "update") && !updating;
   return (
     <div className={styles.shell}>
-      <nav aria-label="Main" className={styles.sidebar}>
+      <nav aria-label={t("sidebar.main")} className={styles.sidebar}>
         <NavLink className={({ isActive }) => (isActive || onKeyLayersTab ? `${styles.item} active` : styles.item)} to="/" end>
           {OVERVIEW_ICON}
-          Overview
+          {t("common.overview")}
         </NavLink>
         <NavLink className={styles.item} to="/widgets">
           {WIDGETS_ICON}
-          Widgets
+          {t("common.widgets")}
         </NavLink>
         <NavLink className={styles.item} to="/effects">
           {EFFECTS_ICON}
-          Effects
+          {t("common.effects")}
         </NavLink>
         <NavLink className={styles.item} to="/backgrounds">
           {BACKGROUNDS_ICON}
-          Backgrounds
+          {t("common.backgrounds")}
         </NavLink>
         <NavLink className={styles.item} to="/layers">
           {LAYERS_ICON}
-          Layers
+          {t("common.layers")}
         </NavLink>
         <NavLink className={styles.item} to="/key-sets">
           {KEY_SETS_ICON}
-          Key sets
+          {t("common.keySets")}
         </NavLink>
         <NavLink className={styles.item} to="/keyboard">
           {KEYBOARD_ICON}
-          <span className={styles.itemName}>Keyboard</span>
+          <span className={styles.itemName}>{t("common.keyboard")}</span>
           {(needsSetup || canUpdate) && (
-            <span role="img" aria-label={needsSetup ? "Needs setup" : "Update available"} className={styles.badge}>
+            <span role="img" aria-label={needsSetup ? t("sidebar.needsSetup") : t("sidebar.updateAvailable")} className={styles.badge}>
               !
             </span>
           )}
         </NavLink>
         <NavLink className={styles.item} to="/settings">
           {SETTINGS_ICON}
-          Settings
+          {t("common.settings")}
         </NavLink>
         <div className={styles.spacer} />
         <div className={styles.link}>
           <div className={styles.linkState}>
             <span className={styles.dot} data-on={(!needsSetup && link.on) || undefined} data-warn={needsSetup || link.warn || undefined} />
-            {needsSetup ? "Keyboard needs setup" : link.label}
+            {needsSetup ? t("sidebar.keyboardNeedsSetup") : link.label}
           </div>
           {link.detail.kind === "address" ? <Address address={link.detail.address} /> : <div className={styles.detail}>{link.detail.text}</div>}
         </div>

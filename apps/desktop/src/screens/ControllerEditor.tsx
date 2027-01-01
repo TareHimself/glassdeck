@@ -10,10 +10,11 @@ import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEdi
 import { ResourceGallery } from "../components/ResourceGallery";
 import { PackageDetails, editorClass, EditorUnopened, EditorActions } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
+import { t } from "../texts";
 
-const BACK = { to: "/key-layers", label: "Key layers" };
+const BACK = { to: "/key-layers", label: t("common.keyLayers") };
 const SCRIPT_ORDER = ["keyboard.luau", "host.luau", "bridge.luau"];
-const RESOURCES_TAB = "Resources";
+const RESOURCES_TAB = t("common.resources");
 
 /** A controller's code: it turns the theme's Controlled layers on and off. */
 export function ControllerEditor() {
@@ -57,7 +58,7 @@ export function ControllerEditor() {
           onTab={setTab}
           {...sourceProps(editor, log, id, definitions)}
           status={luauStatus(check)}
-          tips={{ "keyboard.luau": "Turns layers on and off" }}
+          tips={{ "keyboard.luau": t("keyLayers.controllerTip") }}
           extra={{
             name: RESOURCES_TAB,
             content: <ResourceGallery id={id} files={files} shown={tab === RESOURCES_TAB} onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />,
@@ -65,7 +66,7 @@ export function ControllerEditor() {
         />
 
         <aside className={editorClass.aside}>
-          <Card label="Details">
+          <Card label={t("common.details")}>
             <PackageDetails idPrefix="ke" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
           </Card>
         </aside>

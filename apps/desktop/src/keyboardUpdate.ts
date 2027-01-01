@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { commands, events, type GlassdeckBuild, type GlassdeckOffer, type KeyboardError, type UpdateChange, type UpdateProgress, type UpdateStage } from "./bindings";
 import { describeError, type Connection } from "./glassdeckd";
 import { describeKeyboardError, installedOf, keyboardTaken, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
+import { t } from "./texts";
 
 /** An update the user started, until it works. */
 export type UpdateRun =
@@ -12,13 +13,13 @@ export type UpdateRun =
   /** It may still be installed. */
   | { state: "unconfirmed"; stage: UpdateStage; reason: string | null };
 
-const REMINDER = "Keep the keyboard plugged in and the app open";
+const REMINDER = t("keyboardUpdate.keepPluggedIn");
 
 const STAGES: Record<UpdateStage, { title: string; detail: string | null; failed: string }> = {
-  checking: { title: "Checking…", detail: null, failed: "Couldn't check the keyboard" },
-  uploading: { title: "Uploading…", detail: null, failed: "Upload failed" },
-  starting: { title: "Installing…", detail: null, failed: "Couldn't confirm the install" },
-  staying_up: { title: "Verifying…", detail: "About a minute", failed: "Couldn't verify the update" },
+  checking: { title: t("common.checking"), detail: null, failed: t("keyboardUpdate.couldntCheckTheKeyboard") },
+  uploading: { title: t("keyboardUpdate.uploading"), detail: null, failed: t("keyboardUpdate.uploadFailed") },
+  starting: { title: t("keyboardUpdate.installing"), detail: null, failed: t("keyboardUpdate.couldntConfirmTheInstall") },
+  staying_up: { title: t("keyboardUpdate.verifying"), detail: t("keyboardUpdate.aboutAMinute"), failed: t("keyboardUpdate.couldntVerifyTheUpdate") },
 };
 
 function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun {
@@ -44,7 +45,7 @@ type SoftwareAction = { kind: "update"; change: UpdateChange } | { kind: "update
 export type SoftwareView = { name: string; status: string; problem: boolean; step: SoftwareStep | null; action: SoftwareAction | null };
 
 function plain(status: string, action: SoftwareAction | null = null): SoftwareView {
-  return { name: "Glassdeck", status, problem: false, step: null, action };
+  return { name: t("common.glassdeck"), status, problem: false, step: null, action };
 }
 
 /** A build's ID and the start of its commit. */
@@ -54,8 +55,8 @@ export function describeBuild({ id, commit }: GlassdeckBuild): string {
 
 function unconfirmed(stage: UpdateStage, reason: string | null, onAnotherBuild: boolean): SoftwareView {
   return {
-    name: "Glassdeck",
-    status: onAnotherBuild ? "Update not installed. The keyboard still has the version from before." : "Update not confirmed. Check the keyboard.",
+    name: t("common.glassdeck"),
+    status: onAnotherBuild ? t("keyboardUpdate.notInstalled") : t("keyboardUpdate.notConfirmed"),
     problem: true,
     step: { title: STAGES[stage].failed, detail: reason, state: "failed" },
     action: { kind: onAnotherBuild ? "send_again" : "check_again" },
@@ -65,30 +66,30 @@ function unconfirmed(stage: UpdateStage, reason: string | null, onAnotherBuild: 
 function offered(offer: GlassdeckOffer | null, glassdeckd: Connection): SoftwareView {
   switch (offer?.state) {
     case undefined:
-      return plain("The keyboard's computer isn't answering");
+      return plain(t("keyboardUpdate.computerNotAnswering"));
     case "unfinished":
       // Nothing says which step stopped, and with another build running it wasn't confirming the install.
       return offer.on_another_build ? { ...unconfirmed("starting", null, true), step: null } : unconfirmed("starting", null, false);
     case "up_to_date":
-      return plain("Up to date");
+      return plain(t("keyboardUpdate.upToDate"));
     case "replug":
-      return { ...plain("Updating…"), step: { title: "Restart the keyboard", detail: "Unplug the keyboard, then plug it back in", state: "waiting" } };
+      return { ...plain(t("keyboardUpdate.updating")), step: { title: t("keyboardUpdate.restartTheKeyboard"), detail: t("keyboardUpdate.unplug"), state: "waiting" } };
     case "starting":
-      return plain("Starting…");
+      return plain(t("keyboardUpdate.starting"));
     case "app_is_older":
-      return plain("Update the Glassdeck app to match the keyboard");
+      return plain(t("keyboardUpdate.appIsOlder"));
     case "glassdeckd_unknown":
-      return glassdeckd.state === "lost" ? { ...plain(`Can't check for updates. ${describeError(glassdeckd.error)}`), problem: true } : plain("Checking versions…");
+      return glassdeckd.state === "lost" ? { ...plain(t("keyboardUpdate.cantCheck", { error: describeError(glassdeckd.error) })), problem: true } : plain(t("keyboardUpdate.checkingVersions"));
     case "glassdeckd_first":
-      return plain("Update glassdeckd before the keyboard", { kind: "update_off" });
+      return plain(t("keyboardUpdate.glassdeckdFirst"), { kind: "update_off" });
     case "update":
-      return { ...plain(describeBuild({ id: offer.change.to, commit: offer.commit }), { kind: "update", change: offer.change }), name: "New update" };
+      return { ...plain(describeBuild({ id: offer.change.to, commit: offer.commit }), { kind: "update", change: offer.change }), name: t("keyboardUpdate.newUpdate") };
     case "package_missing":
-      return { ...plain("Can't check for updates. The app's keyboard files are missing. Reinstall the app."), problem: true };
+      return { ...plain(t("keyboardUpdate.filesMissing")), problem: true };
     case "package_from_other_version":
-      return { ...plain("Can't check for updates. The app's keyboard files are from another version. Reinstall the app."), problem: true };
+      return { ...plain(t("keyboardUpdate.filesFromAnotherVersion")), problem: true };
     case "cant_check":
-      return { ...plain("Can't reach the keyboard."), problem: true };
+      return { ...plain(t("keyboardUpdate.cantReachTheKeyboard")), problem: true };
   }
 }
 
@@ -96,12 +97,12 @@ export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun, glass
   switch (run.state) {
     case "running": {
       const { title, detail } = STAGES[run.stage];
-      return { ...plain(REMINDER), name: "Updating Glassdeck", step: { title, detail, state: "running", ...(run.stage === "uploading" ? transfer(run.sent) : null) } };
+      return { ...plain(REMINDER), name: t("keyboardUpdate.updatingGlassdeck"), step: { title, detail, state: "running", ...(run.stage === "uploading" ? transfer(run.sent) : null) } };
     }
     case "not_started":
       return {
-        name: "Glassdeck",
-        status: "The update didn't start. Nothing changed.",
+        name: t("common.glassdeck"),
+        status: t("keyboardUpdate.didntStart"),
         problem: true,
         step: { title: STAGES.checking.failed, detail: run.reason, state: "failed" },
         action: { kind: "try_again" },
@@ -116,9 +117,9 @@ export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun, glass
 
 /** What the user accepts by starting this update. */
 export function updateWarnings(change: UpdateChange): string[] {
-  const warnings = change.apply_again ? ["Apply your theme again after the update."] : [];
-  if (!change.can_go_back) return [...warnings, "You can't go back after this update, because the current version isn't saved on this PC."];
-  if (change.versions_change) return [...warnings, "If you go back later, the app may not work with the keyboard until you update it again."];
+  const warnings = change.apply_again ? [t("keyboardUpdate.applyAgain")] : [];
+  if (!change.can_go_back) return [...warnings, t("keyboardUpdate.noWayBack")];
+  if (change.versions_change) return [...warnings, t("keyboardUpdate.goingBack")];
   return warnings;
 }
 

@@ -22,13 +22,14 @@ import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "../components/backgroundKinds";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
+import { t } from "../texts";
 
 type Filter = "all" | BackgroundKind;
 /** The New background dialog; `opened` starts it afresh when another file is dropped while it's open. */
 type Creating = { state: "closed" } | { state: "open"; file: DroppedFile | undefined; opened: number };
 
 const FILTERS: { value: Filter; name: string }[] = [
-  { value: "all", name: "All" },
+  { value: "all", name: t("common.all") },
   { value: "canvas", name: KIND_NAMES.canvas },
   { value: "video", name: KIND_NAMES.video },
   { value: "image", name: KIND_NAMES.image },
@@ -64,8 +65,8 @@ function useShown(backgrounds: BackgroundSummary[]) {
   const [filter, setFilter] = useState<Filter>("all");
   const shown = backgrounds.filter((b) => (filter === "all" || b.kind === filter) && matchesQuery(query, b.title));
   const search = (
-    <SearchRow label="Search backgrounds" query={query} onQuery={setQuery}>
-      <Segments compact label="Filter by type" options={FILTERS} value={filter} onChange={setFilter} />
+    <SearchRow label={t("backgrounds.searchBackgrounds")} query={query} onQuery={setQuery}>
+      <Segments compact label={t("backgrounds.filterByType")} options={FILTERS} value={filter} onChange={setFilter} />
     </SearchRow>
   );
   return { shown, search };
@@ -89,12 +90,12 @@ export function Backgrounds() {
   return (
     <Stack gap="lg">
       <PageHeader
-        title="Backgrounds"
+        title={t("common.backgrounds")}
         actions={
           <>
-            <Button onClick={() => void importDeck()}>Import .deck</Button>
+            <Button onClick={() => void importDeck()}>{t("common.importDeck")}</Button>
             <Button variant="primary" onClick={openNew}>
-              New background
+              {t("backgrounds.newBackground")}
             </Button>
           </>
         }
@@ -106,9 +107,9 @@ export function Backgrounds() {
       <LibraryGrid minColWidth={280}>
         {shown.map((background) => {
           const edit: CardUse = { kind: "edit", href: `/backgrounds/${background.id}`, actions };
-          return <BackgroundCard key={background.id} background={background} inUse={theme?.background.package === background.id ? "Active" : null} use={edit} useWhileConverting={edit} />;
+          return <BackgroundCard key={background.id} background={background} inUse={theme?.background.package === background.id ? t("common.active") : null} use={edit} useWhileConverting={edit} />;
         })}
-        <NewTile label="New background" tall onClick={openNew} />
+        <NewTile label={t("backgrounds.newBackground")} tall onClick={openNew} />
       </LibraryGrid>
       {creating.state === "open" && <NewBackgroundDialog key={creating.opened} file={creating.file} onClose={() => setCreating({ state: "closed" })} />}
       <DropOverlay drag={drag} />
@@ -132,7 +133,7 @@ export function ChooseBackground() {
 
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a background" />
+      <PageHeader back={{ to: "/", label: t("common.overview") }} title={t("backgrounds.chooseABackground")} />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       <LibraryGrid minColWidth={280}>
@@ -140,7 +141,7 @@ export function ChooseBackground() {
           <BackgroundCard
             key={background.id}
             background={background}
-            inUse={background.id === current ? "Active" : null}
+            inUse={background.id === current ? t("common.active") : null}
             use={{ kind: "pick", onPick: () => pick(background) }}
             useWhileConverting={{ kind: "unavailable" }}
           />

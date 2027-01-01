@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { commands, events, type QuitState, type Task } from "./bindings";
+import { t } from "./texts";
 
 export const useQuit = create<QuitState>(() => ({ state: "open" }));
 
@@ -15,25 +16,29 @@ export async function followQuitting() {
 }
 
 const NAMES: Record<Task, string> = {
-  keyboard_update: "the keyboard update",
-  backup: "the backup",
-  video_conversion: "the video conversion",
-  apply: "Apply",
+  keyboard_update: t("quit.keyboardUpdate"),
+  backup: t("quit.backup"),
+  video_conversion: t("quit.videoConversion"),
+  apply: t("quit.apply"),
+};
+
+const DIDNT_COMPLETE: Record<Task, string> = {
+  keyboard_update: t("quit.keyboardUpdateFailed"),
+  backup: t("quit.backupFailed"),
+  video_conversion: t("quit.videoConversionFailed"),
+  apply: t("quit.applyFailed"),
 };
 
 function list(names: string[]): string {
   const last = names[names.length - 1] ?? "";
-  return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
+  return names.length < 2 ? last : t("common.and", { first: names.slice(0, -1).join(", "), last });
 }
 
 /** What the app is waiting for, such as "Waiting for the backup and 2 video conversions to complete". */
 export function waitingFor(tasks: Task[]): string {
   const videos = tasks.filter((task) => task === "video_conversion").length;
-  const names = [...new Set(tasks)].map((task) => (task === "video_conversion" && videos > 1 ? `${videos} video conversions` : NAMES[task]));
-  return `Waiting for ${list(names)} to complete`;
+  const names = [...new Set(tasks)].map((task) => (task === "video_conversion" && videos > 1 ? t("quit.videoConversions", { videos }) : NAMES[task]));
+  return t("quit.waitingFor", { tasks: list(names) });
 }
 
-export function didntComplete(task: Task): string {
-  const name = NAMES[task];
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} didn't complete`;
-}
+export const didntComplete = (task: Task): string => DIDNT_COMPLETE[task];

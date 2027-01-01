@@ -5,6 +5,7 @@ import { describeLibraryError, slug, type Answer } from "../library";
 import { Button, ButtonRow, classes, Field, Input, Stack, Text } from "../ui";
 import { Problem } from "./Problem";
 import styles from "./NewItem.module.css";
+import { t } from "../texts";
 
 /** A New dialog's preview on the left and its fields on the right, stacking when narrow. */
 export function NewItemColumns({ preview, children }: { preview: ReactNode; children: ReactNode }) {
@@ -68,7 +69,7 @@ export function useNewItem(kind: NewItemKind): NewItem {
 
 export function NewItemTitle({ item, inputId }: { item: NewItem; inputId: string }) {
   return (
-    <Field label="Title" htmlFor={inputId}>
+    <Field label={t("common.title")} htmlFor={inputId}>
       <Input id={inputId} type="text" value={item.title} autoFocus onChange={(e) => item.setTitle(e.target.value)} />
       <ItemId>
         {item.kind.kind}.{item.id}
@@ -78,14 +79,14 @@ export function NewItemTitle({ item, inputId }: { item: NewItem; inputId: string
 }
 
 /** A New dialog's last rows: why creating failed, anything else to say, then Cancel and Create. */
-export function NewItemEnd({ item, create = "Create", ready = true, onCreate, onClose, children }: { item: NewItem; create?: string; ready?: boolean; onCreate: () => void; onClose: () => void; children?: ReactNode }) {
+export function NewItemEnd({ item, create = t("library.create"), ready = true, onCreate, onClose, children }: { item: NewItem; create?: string; ready?: boolean; onCreate: () => void; onClose: () => void; children?: ReactNode }) {
   return (
     <>
       {item.problem && <Problem>{describeLibraryError(item.problem)}</Problem>}
       {children}
       <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
-          Cancel
+          {t("common.cancel")}
         </Button>
         <Button variant="primary" disabled={item.creating || !ready} onClick={onCreate}>
           {create}

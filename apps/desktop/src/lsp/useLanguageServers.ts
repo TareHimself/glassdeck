@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LspServer } from "../bindings";
 import { LanguageClient, serverFor } from "./client";
 import { registerLanguageProviders, serve } from "./monaco";
+import { t } from "../texts";
 
 /** What a source panel needs to run language servers: whose files, and when their types change. */
 export type LanguageSupport = {
@@ -53,7 +54,7 @@ export function useLanguageServers(support: LanguageSupport | undefined, tab: st
         if (running.current === own) own.served.set(tab, serve(model, c, tab));
       },
       (error: Error) => {
-        if (running.current === own) setUnavailable(`Language support unavailable: ${error.message}`);
+        if (running.current === own) setUnavailable(t("editor.languageSupportUnavailable", { message: error.message }));
       },
     );
   }, [packageId, definitions, tab, editorMounted]);

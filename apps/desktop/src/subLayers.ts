@@ -1,12 +1,13 @@
 import type { Layer, Placed, SubLayer, SubLayerKeys } from "./bindings";
 import { keysLabel } from "./keyLayers";
+import { t } from "./texts";
 
 export type SubLayerType = SubLayerKeys["type"];
 type Slots = Record<string, Placed>;
 
 export const slotsOf = ({ keys }: SubLayer): Slots => (keys.type === "fixed" ? keys.slots : {});
 
-export const keysOf = (subLayer: SubLayer): string => (subLayer.keys.type === "dynamic" ? "Dynamic" : keysLabel(Object.keys(slotsOf(subLayer)).length));
+export const keysOf = (subLayer: SubLayer): string => (subLayer.keys.type === "dynamic" ? t("common.dynamic") : keysLabel(Object.keys(slotsOf(subLayer)).length));
 
 /** A script turns on a dynamic one once it has filled it, so only a fixed one starts on. */
 export function newSubLayer(name: string, type: SubLayerType): SubLayer {

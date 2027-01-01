@@ -4,27 +4,28 @@ import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeKeyboardError, keyboardLogsBlocked, useKeyboard } from "../keyboard";
 import { Button, RadioRows, SectionTitle, Stack, Surface, Tooltip, classes } from "../ui";
+import { t } from "../texts";
 
 const ON_CLOSE: { value: OnClose; name: string; detail?: string }[] = [
-  { value: "tray", name: "Keep running in the tray" },
-  { value: "quit", name: "Quit Glassdeck", detail: "Changes you haven't saved or applied are lost" },
+  { value: "tray", name: t("settings.keepRunningInTheTray") },
+  { value: "quit", name: t("settings.quitGlassdeck"), detail: t("settings.quitLosesChanges") },
 ];
 
 function describeSettingsError(error: SettingsError): string {
   switch (error.kind) {
     case "unreadable":
-      return "Your settings couldn't be read. Choosing one saves them again.";
+      return t("settings.unreadable");
     case "not_saved":
-      return "That setting couldn't be saved.";
+      return t("settings.notSaved");
   }
 }
 
 function describeAppLogError(error: AppLogError): string {
   switch (error.kind) {
     case "not_written":
-      return "There's no app log yet.";
+      return t("settings.theresNoAppLogYet");
     case "failed":
-      return "The app log's folder couldn't be opened.";
+      return t("settings.logFolderFailed");
   }
 }
 
@@ -47,11 +48,11 @@ export function Settings() {
 
   return (
     <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 760 }}>
-      <PageHeader title="Settings" />
+      <PageHeader title={t("common.settings")} />
       {problem && <Problem>{problem}</Problem>}
       <Stack as="section" gap="sm">
         <SectionTitle className="pl-lg" id="on-close">
-          When you close the window
+          {t("settings.whenYouCloseTheWindow")}
         </SectionTitle>
         <RadioRows labelledBy="on-close" value={onClose} onChange={(value) => void choose(value)} options={ON_CLOSE} />
       </Stack>
@@ -81,21 +82,21 @@ function Logs() {
 
   const button = (
     <Button disabled={blocked !== null || downloading} onClick={() => void download()}>
-      Download from keyboard…
+      {t("settings.downloadFromKeyboard")}
     </Button>
   );
   return (
     <Stack as="section" gap="sm" aria-labelledby="logs">
       <SectionTitle className="pl-lg" id="logs">
-        Logs
+        {t("settings.logs")}
       </SectionTitle>
       {problem && <Problem>{problem}</Problem>}
       <Surface className={LOG_ROW}>
-        <span className="flex-1 font-semibold">App log</span>
-        <Button onClick={() => void reveal()}>Show in folder</Button>
+        <span className="flex-1 font-semibold">{t("settings.appLog")}</span>
+        <Button onClick={() => void reveal()}>{t("common.showInFolder")}</Button>
       </Surface>
       <Surface className={classes(LOG_ROW, blocked !== null && "bg-sunken text-muted")}>
-        <span className="flex-1 font-semibold">Keyboard logs</span>
+        <span className="flex-1 font-semibold">{t("settings.keyboardLogs")}</span>
         {blocked === null ? (
           button
         ) : (

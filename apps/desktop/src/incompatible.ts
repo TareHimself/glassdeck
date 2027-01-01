@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { events, type BlockedPackage, type OlderApi } from "./bindings";
 import { useGlassdeckd } from "./glassdeckd";
+import { t } from "./texts";
 
 /** What trying each package found, which is newer than its summary. */
 const useTried = create<{ [id: string]: OlderApi | null | undefined }>(() => ({}));
@@ -31,7 +32,7 @@ function shortVersion(version: string): string {
 }
 
 export function incompatibleLabel({ made_for, crashed_on }: BlockedPackage): string {
-  return `Made for API ${shortVersion(made_for)}, and crashed on ${shortVersion(crashed_on)}`;
+  return t("library.madeForAndCrashedOn", { madeFor: shortVersion(made_for), crashedOn: shortVersion(crashed_on) });
 }
 
 /** Luau's error as its file, line and message, without its traceback; any other error's first line. */

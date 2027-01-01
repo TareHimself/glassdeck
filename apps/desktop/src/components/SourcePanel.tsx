@@ -11,6 +11,7 @@ import { errorLine, type RunStatus } from "../runStatus";
 import { classes, Tooltip } from "../ui";
 import styles from "./SourcePanel.module.css";
 import tokens from "../tokens.json";
+import { t } from "../texts";
 
 const LOG_LIMIT = 500;
 
@@ -160,11 +161,11 @@ function useHighlightedLines(lines: LineRange[], editor: monaco.editor.IStandalo
 /** An editor's source: one tab per file, the code, the check's status, and the debug log. */
 /** What each file is for, shown when hovering its tab */
 const TAB_TIPS: Record<string, string> = {
-  "canvas.slang": "Shader",
-  "keyboard.luau": "Runs on the keyboard",
-  "config.luau": "Options",
-  "host.luau": "Runs on this device",
-  "bridge.luau": "Messages",
+  "canvas.slang": t("common.shader"),
+  "keyboard.luau": t("common.runsOnTheKeyboard"),
+  "config.luau": t("common.options"),
+  "host.luau": t("common.runsOnThisDevice"),
+  "bridge.luau": t("editor.messages"),
 };
 
 /** A script with nothing in it, which packing leaves out, so it doesn't run. */
@@ -174,7 +175,7 @@ function isInert(name: string, text: string | undefined): boolean {
 
 function EmptyRing() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" role="img" aria-label="Empty, so it doesn't run" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 2">
+    <svg width="12" height="12" viewBox="0 0 12 12" role="img" aria-label={t("editor.emptyFile")} fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 2">
       <circle cx="6" cy="6" r="4.5" />
     </svg>
   );
@@ -200,7 +201,7 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
   }, [log]);
 
   return (
-    <section aria-label="Source" className={classes(styles.source, className)}>
+    <section aria-label={t("editor.source")} className={classes(styles.source, className)}>
       <div role="tablist" className={styles.tabs}>
         {tabs.map((name) => {
           const inert = isInert(name, files[name]);
@@ -212,7 +213,7 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
           );
           const tip = tips?.[name] ?? TAB_TIPS[name];
           return tip ? (
-            <Tooltip key={name} label={inert ? `${tip}, empty so it doesn't run` : tip}>
+            <Tooltip key={name} label={inert ? t("editor.tipEmpty", { tip }) : tip}>
               {button}
             </Tooltip>
           ) : (
@@ -275,15 +276,15 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
           </div>
         ))}
       </div>
-      <div className={styles.log} aria-label="Debug log">
+      <div className={styles.log} aria-label={t("editor.debugLog")}>
         <div className={styles.logHead}>
-          <span>Debug log</span>
+          <span>{t("editor.debugLog")}</span>
           <button type="button" className={styles.logClear} disabled={log.length === 0} onClick={onClearLog}>
-            Clear
+            {t("editor.clear")}
           </button>
         </div>
         <div className={styles.logLines} role="log" ref={logLines}>
-          {log.length === 0 && <div className={styles.logEmpty}>No output</div>}
+          {log.length === 0 && <div className={styles.logEmpty}>{t("editor.noOutput")}</div>}
           {log.map((line) => (
             <div key={line.n} className={styles.logLine} data-level={line.level}>
               <span className={styles.logAt}>{line.at}</span>
