@@ -1,6 +1,7 @@
 import Editor from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { LogLevel, LogSource, MessageProblem, ScriptError } from "../bindings";
 import { useLanguageServers, type LanguageSupport } from "../lsp/useLanguageServers";
 import { isBlankScript } from "../messageTypes";
@@ -238,7 +239,8 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
           value={files[tab] ?? ""}
           language={languageOf(tab)}
           theme={THEME}
-          onChange={(text) => onEdit(tab, text ?? "")}
+          // At once: Editor writes any `value` that isn't its text back over it, so a late render would undo newer keys
+          onChange={(text) => flushSync(() => onEdit(tab, text ?? ""))}
           onMount={setEditor}
           options={{
             fontFamily: "'JetBrains Mono Variable', 'Cascadia Mono', monospace",

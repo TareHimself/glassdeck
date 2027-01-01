@@ -284,6 +284,7 @@ test("both tabs draw the same keyboard, with its note in the same place", async 
   const preview = page.getByRole("region", { name: "Keyboard preview" });
   await expect(preview.locator("[data-key] img").first()).toBeVisible();
   await expect(preview.getByRole("img", { name: "Clock" })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
   const layout = await previewParts(page);
   expect(layout.background).toHaveLength(1);
   expect(layout.keys.length).toBeGreaterThan(80);
