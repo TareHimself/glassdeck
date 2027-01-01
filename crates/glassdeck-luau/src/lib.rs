@@ -351,7 +351,7 @@ fn from_msgpack(lua: &Lua, data: &rmpv::Value) -> Result<Value> {
         rmpv::Value::Boolean(b) => Value::Boolean(*b),
         rmpv::Value::Integer(n) => match n.as_i64() {
             Some(i) => Value::Integer(i),
-            None => Value::Number(n.as_f64().context("an integer too large to read")?),
+            None => Value::Number(n.as_f64().context("an integer is too large")?),
         },
         rmpv::Value::F32(n) => Value::Number(f64::from(*n)),
         rmpv::Value::F64(n) => Value::Number(*n),

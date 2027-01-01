@@ -10,7 +10,7 @@ pub fn volume() -> Result<f64> {
 }
 
 pub fn check_volume(level: f64) -> Result<()> {
-    ensure!((0.0..=1.0).contains(&level), "the volume goes from 0 to 1, not {level}");
+    ensure!((0.0..=1.0).contains(&level), "the volume must be between 0 and 1, not {level}");
     Ok(())
 }
 
@@ -40,7 +40,7 @@ mod tests {
     #[test]
     fn a_volume_outside_0_to_1_is_refused_before_the_machine_is_asked() {
         for wrong in [-0.1, 1.5, f64::NAN] {
-            assert!(set_volume(wrong).unwrap_err().to_string().contains("from 0 to 1"), "{wrong}");
+            assert!(set_volume(wrong).unwrap_err().to_string().contains("between 0 and 1"), "{wrong}");
         }
     }
 }

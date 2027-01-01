@@ -34,7 +34,7 @@ impl fmt::Display for ApplyFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused { shown: why } | Self::CantApplyNow { why } => f.write_str(why),
-            Self::WindowReloaded => f.write_str("Glassdeck's window reloaded while this was being applied, so it may be on the keyboard already."),
+            Self::WindowReloaded => f.write_str("Glassdeck's window reloaded while applying this, so it may already be on the keyboard."),
         }
     }
 }
@@ -290,7 +290,7 @@ impl OpenQuestion {
             _ => return,
         };
         if let Err(e) = self.is_current_in(&mut state, open, proposal) {
-            eprintln!("error: showing what an AI asks once more: {e:#}");
+            eprintln!("error: showing an AI's request again: {e:#}");
         }
     }
 
@@ -316,7 +316,7 @@ impl OpenQuestion {
         let mut state = self.lock();
         state.question()?;
         if let Err(e) = state.take(Event::PageLoaded) {
-            eprintln!("error: showing what an AI asks in a new page: {e:#}");
+            eprintln!("error: showing an AI's request in a new page: {e:#}");
         }
         state.shown()
     }

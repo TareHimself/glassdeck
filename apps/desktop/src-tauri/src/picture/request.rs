@@ -34,7 +34,7 @@ impl Package {
         match Target::parse(target)? {
             Target::Package(id) => Self::open(find_in_library(&id, library)?),
             Target::Folder(folder) => {
-                ensure!(folder.is_dir(), "there is no folder {}", folder.display());
+                ensure!(folder.is_dir(), "folder {} not found", folder.display());
                 ensure!(folder.join(MANIFEST).is_file(), "{} has no {MANIFEST}, so it isn't one package's folder", folder.display());
                 Self::open(folder)
             }
@@ -88,7 +88,7 @@ impl Package {
 }
 
 fn unbuildable(what: &str, why: &impl std::fmt::Display) -> anyhow::Error {
-    anyhow!("couldn't build {what}: {why:#}\nRun `check` on it to find every mistake")
+    anyhow!("couldn't build {what}: {why:#}\nRun `check` on it to find every error")
 }
 
 pub fn run_for(seconds: f64) -> Result<Duration> {
@@ -113,11 +113,11 @@ pub fn widget_size(id: &QualifiedId, own: WidgetSize, width: Option<u32>, height
 pub fn presses(asked: &[PressedKey], run_for: Duration, key_of: impl Fn(&str) -> Result<usize>) -> Result<Vec<Press>> {
     let mut presses: Vec<Press> = Vec::with_capacity(asked.len());
     for PressedKey { key, down_at, up_at } in asked {
-        let time = |seconds: f64| Duration::try_from_secs_f64(seconds).map_err(|_| anyhow!("{seconds} isn't a time for {key}: times are seconds from the start"));
+        let time = |seconds: f64| Duration::try_from_secs_f64(seconds).map_err(|_| anyhow!("{seconds} isn't a valid time for {key}. Use seconds from the start"));
         let press = Press { key: key_of(key)?, down_at: time(*down_at)?, up_at: up_at.map(time).transpose()? };
-        ensure!(press.down_at <= run_for, "{key} goes down at {down_at} seconds, but the run ends at {}", run_for.as_secs_f64());
-        ensure!(press.up_at.is_none_or(|up| up > press.down_at), "{key} has to come up after it goes down at {down_at} seconds");
-        ensure!(!presses.iter().any(|other| other.overlaps(&press)), "{key} goes down while it's already down. Give its first press an earlier up_at");
+        ensure!(press.down_at <= run_for, "{key} is pressed at {down_at} seconds, but the run ends at {}", run_for.as_secs_f64());
+        ensure!(press.up_at.is_none_or(|up| up > press.down_at), "{key} must be released after it is pressed at {down_at} seconds");
+        ensure!(!presses.iter().any(|other| other.overlaps(&press)), "{key} is pressed while it's already down. Give its first press an earlier up_at");
         presses.push(press);
     }
     Ok(presses)
@@ -132,11 +132,11 @@ pub fn keyboard_key(id: &str) -> Result<usize> {
 /// Fails unless one of `panels` has each option, and every one that does takes its value.
 pub fn check_options(asked: &OptionValues, panels: &[&Panel]) -> Result<()> {
     for (path, value) in asked {
-        ensure!(!panels.iter().any(|panel| panel.is_secret(path)), "{path} is a secret, and a script gets none here");
+        ensure!(!panels.iter().any(|panel| panel.is_secret(path)), "{path} is a secret, and scripts get no secrets here");
         let options: Vec<&OptionItem> = panels.iter().flat_map(|panel| panel.options()).filter(|option| option.path.as_str() == path).collect();
-        ensure!(!options.is_empty(), "there is no option {path}: {}", known(panels));
+        ensure!(!options.is_empty(), "unknown option {path}: {}", known(panels));
         if let Some(refusing) = options.iter().find(|option| !takes(&option.kind, value)) {
-            bail!("the option {path} takes {}, not {value}", described(&refusing.kind));
+            bail!("the option {path} must be {}, not {value}", described(&refusing.kind));
         }
     }
     Ok(())

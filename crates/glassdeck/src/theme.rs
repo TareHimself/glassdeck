@@ -76,7 +76,7 @@ pub fn set_background(choice: &str) -> Result<()> {
         Some(ShowState::WaitingForKeyboard) => " (waiting for the keyboard)",
         Some(ShowState::AfterUpload) => " (after the upload)",
         Some(ShowState::Starting) => " (starting)",
-        Some(ShowState::Unavailable) => " (not there now; it shows when it is)",
+        Some(ShowState::Unavailable) => " (not available now; it shows when it is)",
     };
     println!("Background: {}", theme.background.package);
     println!("Stream: {}{state}", theme.stream.as_deref().unwrap_or(NO_STREAM));
@@ -197,7 +197,7 @@ pub fn show_options(widget: Option<usize>) -> Result<()> {
     println!("Options for {}", owner.label);
     print_items(&panel.items, &resolved.values, &secret_states(&owner), 1);
     for dropped in &resolved.dropped {
-        println!("  (dropped a stored value: {dropped})");
+        println!("  (ignored a stored value: {dropped})");
     }
     Ok(())
 }
@@ -207,7 +207,7 @@ pub fn set_option(widget: Option<usize>, path: &str, typed: Option<&str>) -> Res
     let mut theme: Theme = client::get("/theme")?;
     let owner = owner(&theme, widget)?;
     if owner.first.is_secret(path) {
-        bail!("{path} is a secret, so it's set in the app");
+        bail!("{path} is a secret. Set it in the app");
     }
     let option = owner.first.options().into_iter().find(|o| o.path.as_str() == path).with_context(|| format!("{} has no option {path}", owner.label))?;
     let value = typed.map(|text| parse_typed(&option.kind, text)).transpose().with_context(|| path.to_owned())?;
@@ -243,7 +243,7 @@ fn parse_typed(kind: &Kind, text: &str) -> Result<OptionValue> {
         Kind::Toggle { .. } => match text {
             "true" | "on" | "yes" => json!(true),
             "false" | "off" | "no" => json!(false),
-            _ => bail!("{text:?} isn't true or false"),
+            _ => bail!("{text:?} must be true or false"),
         },
         Kind::Color { .. } | Kind::Text { .. } | Kind::Choice { .. } => json!(text),
     };
@@ -301,7 +301,7 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
         let path = library.join(Deck::file_name(&id));
         if path.is_file() {
             let holds = boards.build(&path)?;
-            anyhow::ensure!(holds == id, "{} holds {holds}, not {id}", path.display());
+            anyhow::ensure!(holds == id, "{} contains {holds}, not {id}", path.display());
         }
     }
     let applied: ThemeApplied = client::put("/theme", &ThemePush { theme, packages: boards.packages.clone() })?;

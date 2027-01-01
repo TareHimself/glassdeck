@@ -45,7 +45,7 @@ pub fn install_events(lua: &Lua, script: &Table, events: &[&Event]) -> Result<()
         let register = event.register(lua).lua_context(&format!("creating script.{name}"))?;
         script.raw_set(name.as_str(), register).lua_context(&format!("installing script.{name}"))?;
     }
-    strict_prefix(lua, script, ON_PREFIX, names, |name, known| format!("{name} isn't an event this script has (it has: {known})"))
+    strict_prefix(lua, script, ON_PREFIX, names, |name, known| format!("unknown event {name}; this script has {known}"))
 }
 
 /// Gives the keyboard half's `script.on_options` its `{ options, changed }` from the host side
@@ -92,7 +92,7 @@ mod tests {
 
         let error = |source: &str| format!("{:#}", vm.load::<()>(source, "test").unwrap_err());
         assert!(error("script.on_draw(function() end)").contains("script.on_draw was already called"));
-        assert!(error("script.on_drew(function() end)").contains("on_drew isn't an event this script has (it has: on_draw, on_resize)"));
+        assert!(error("script.on_drew(function() end)").contains("unknown event on_drew; this script has on_draw, on_resize"));
         assert!(vm.load::<()>("script.on_resize(3)", "test").is_err());
     }
 

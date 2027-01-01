@@ -102,7 +102,7 @@ pub fn save(folder: &Path, contents: &Contents, store: &Path) -> Result<PathBuf>
             Ok(false) => fs::remove_file(&partial).with_context(|| format!("removing {}", partial.display()))?,
             Err(e) => {
                 if let Err(left) = fs::remove_file(&partial) {
-                    return Err(e.context(format!("{} is left behind: {left}", partial.display())));
+                    return Err(e.context(format!("couldn't delete {}: {left}", partial.display())));
                 }
                 return Err(e);
             }
@@ -151,9 +151,9 @@ fn add_file(zip: &mut ZipWriter<File>, path: &Path, name: &str, options: &impl F
 pub fn read_contents(zip: &Path) -> Result<Contents> {
     let mut archive = ZipArchive::new(File::open(zip).with_context(|| format!("opening {}", zip.display()))?)?;
     let mut text = String::new();
-    archive.by_name(CONTENTS).context("it has no backup.json")?.read_to_string(&mut text)?;
+    archive.by_name(CONTENTS).context("backup.json is missing")?.read_to_string(&mut text)?;
     let contents: Contents = serde_json::from_str(&text).context("reading backup.json")?;
-    ensure!(contents.format == FORMAT, "backup format {} isn't the {FORMAT} this version reads", contents.format);
+    ensure!(contents.format == FORMAT, "the backup has format {}, but this version reads format {FORMAT}", contents.format);
     Ok(contents)
 }
 
@@ -172,7 +172,7 @@ pub fn unpack(zip: &Path, into: &Path) -> Result<(PathBuf, Contents)> {
     extract(zip, into, |_| true)?;
     let found = verify(into, said.created)?;
     if found.serial != said.serial || found.scanner_firmware != said.scanner_firmware {
-        bail!("backup.json says keyboard {} ({}), but the backup inside is {} ({})", said.serial, said.scanner_firmware, found.serial, found.scanner_firmware);
+        bail!("backup.json is for keyboard {} ({}), but the files are from {} ({})", said.serial, said.scanner_firmware, found.serial, found.scanner_firmware);
     }
     Ok((into.to_owned(), said))
 }
@@ -192,7 +192,7 @@ pub(crate) fn extract(zip: &Path, into: &Path, wanted: impl Fn(&str) -> bool) ->
             continue;
         }
         let mut entry = archive.by_name(&entry_name)?;
-        let name = entry.enclosed_name().with_context(|| format!("{entry_name:?} is an unsafe path"))?;
+        let name = entry.enclosed_name().with_context(|| format!("the path {entry_name:?} leaves the backup's folder"))?;
         let path = into.join(name);
         if entry.is_dir() {
             fs::create_dir_all(&path)?;
@@ -241,8 +241,8 @@ pub fn setup_folder(picked: &Path) -> Result<PathBuf> {
         .collect();
     match inside.as_slice() {
         [one] => Ok(one.clone()),
-        [] => bail!("{} isn't a keyboard backup: it has no scanner and linux folders", picked.display()),
-        _ => bail!("{} holds backups of {} keyboards; pick one of them", picked.display(), inside.len()),
+        [] => bail!("{} isn't a keyboard backup: its scanner and linux folders are missing", picked.display()),
+        _ => bail!("{} has backups of {} keyboards; pick one of them", picked.display(), inside.len()),
     }
 }
 

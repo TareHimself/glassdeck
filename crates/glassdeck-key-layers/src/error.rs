@@ -126,9 +126,9 @@ impl fmt::Display for LayerError {
             Self::Malformed { message } => f.write_str(message),
             Self::NoSubLayers => write!(f, "a layer needs at least one sub-layer"),
             Self::SubLayerName { name, problem: SubLayerNameProblem::Characters } => {
-                write!(f, "{name:?} can't name a sub-layer. Use a to z, 0 to 9 and _, and don't start with a digit, for example combat_2")
+                write!(f, "{name:?} isn't a valid sub-layer name. Use a to z, 0 to 9 and _, and don't start with a digit, for example combat_2")
             }
-            Self::SubLayerName { name, problem: SubLayerNameProblem::LuauWord } => write!(f, "{name:?} can't name a sub-layer, because it is a reserved word in Luau"),
+            Self::SubLayerName { name, problem: SubLayerNameProblem::LuauWord } => write!(f, "{name:?} can't be a sub-layer name, because it is a reserved word in Luau"),
             Self::SubLayerNameTaken { name } => write!(f, "the layer already has a sub-layer called {name:?}"),
             Self::DynamicWithSlots { sub_layer } => write!(f, "{sub_layer} is dynamic, so the layer's script fills it: leave out its slots"),
             Self::OldPlacedKey { set } => write!(f, "a key from {set} has \"key\". Write \"id\" instead, and {TYPES}"),
@@ -136,14 +136,14 @@ impl fmt::Display for LayerError {
             Self::PlacedKeyWithoutType { id } => write!(f, "{id} is missing its type. Write {TYPES}"),
             Self::VisualWithOptions { id } => write!(f, "{id} is a visual, which has no options: leave them out"),
             Self::NotAKey { key, problem } => problem.describe(key, f),
-            Self::NotDeclared { set, id, key_type, declared } if declared.is_empty() => write!(f, "{set} has no {key_type} {id}; it has nothing"),
+            Self::NotDeclared { set, id, key_type, declared } if declared.is_empty() => write!(f, "{set} has no {key_type} {id}, because the key set is empty"),
             Self::NotDeclared { set, id, key_type, declared } => write!(f, "{set} has no {key_type} {id}; it has {}", declared.join(", ")),
             Self::WrongType { set, id, declared: KeyType::Action } => write!(f, "{id} in {set} is an action: write \"type\": \"action\""),
             Self::WrongType { set, id, declared: KeyType::Visual } => write!(f, "{id} in {set} is a visual: write \"type\": \"visual\" and leave out options"),
             Self::SetNotListed { set } => write!(f, "a key is from {set}, but the layer's sets don't list that key set"),
             Self::SetNotInstalled { layer, set } => write!(f, "{layer} uses the key set {set}, which isn't installed"),
-            Self::LayerNotSent { layer } => write!(f, "a stack lists {layer}, which isn't sent with it"),
-            Self::OnKey { layer, sub_layer, key, problem } => write!(f, "{layer} has a mistake in {sub_layer} on {key}: {problem}"),
+            Self::LayerNotSent { layer } => write!(f, "a stack lists {layer}, but the layer wasn't sent"),
+            Self::OnKey { layer, sub_layer, key, problem } => write!(f, "{layer} has an error in {sub_layer} on {key}: {problem}"),
         }
     }
 }

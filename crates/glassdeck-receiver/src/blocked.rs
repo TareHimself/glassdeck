@@ -23,7 +23,7 @@ impl BlockedPackages {
     pub fn open(state: &Path, upstream: Arc<Upstream>) -> Self {
         let file = state.join(BLOCKED_FILE);
         let list = BlockList::open(&file).unwrap_or_else(|e| {
-            eprintln!("error: forgetting which packages are blocked: {e:#}");
+            eprintln!("error: couldn't read the list of blocked packages, so none are blocked: {e:#}");
             BlockList::empty(file)
         });
         Self { list: Mutex::new(list), upstream }
@@ -36,14 +36,14 @@ impl BlockedPackages {
 
     /// Blocks a package that crashed, and tells the host. Returns whether it wasn't blocked already.
     pub fn crashed(&self, package: &Unpromised, error: &str) -> bool {
-        println!("Blocked: {} was made for API {}, and crashed: {error}", package.package, package.made_for);
+        println!("Blocked: {}, made for API {}, crashed: {error}", package.package, package.made_for);
         self.block(package.crashed(error))
     }
 
     /// Blocks a package that was on while starts kept not finishing, and tells the host. Returns whether it
     /// wasn't blocked already.
     pub fn stopped_starts(&self, board: &Board) -> bool {
-        println!("Blocked: {} was on while the keyboard kept stopping as it started", board.id());
+        println!("Blocked: {}, because the keyboard kept stopping at startup with it on", board.id());
         self.block(board.blocked_for(STOPPED_STARTS))
     }
 
@@ -51,7 +51,7 @@ impl BlockedPackages {
         let added = self.add([blocked]);
         // With no host connected, it's told on the next connect.
         if added && let Err(e) = self.upstream.send(&self.message()) {
-            eprintln!("Blocked: the host isn't told yet: {e:#}");
+            eprintln!("Blocked: couldn't tell the PC yet: {e:#}");
         }
         added
     }
@@ -59,7 +59,7 @@ impl BlockedPackages {
     /// Adds what the host has blocked, and returns whether any are new.
     pub fn heard(&self, packages: &[BlockedPackage]) -> bool {
         let known = packages.iter().filter_map(|wire| {
-            Blocked::from_wire(wire).inspect_err(|e| eprintln!("error: a package the host blocked, {}: {e:#}", wire.package)).ok()
+            Blocked::from_wire(wire).inspect_err(|e| eprintln!("error: {}, blocked by the PC: {e:#}", wire.package)).ok()
         });
         self.add(known.collect::<Vec<_>>())
     }
@@ -75,7 +75,7 @@ impl BlockedPackages {
             added |= list.add(blocked);
         }
         if added && let Err(e) = list.save() {
-            eprintln!("error: saving which packages are blocked, so they'd be tried again after a restart: {e:#}");
+            eprintln!("error: saving which packages are blocked: {e:#}; they run again after a restart");
         }
         added
     }

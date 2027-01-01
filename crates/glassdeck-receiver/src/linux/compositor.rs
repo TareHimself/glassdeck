@@ -93,7 +93,7 @@ impl Mapped {
         // SAFETY: a fresh shared mapping of the buffer, which nothing else maps; it's unmapped in Drop.
         let map = unsafe { mmap(std::ptr::null_mut(), bytes, prot, MapFlags::SHARED, card.as_fd(), info.offset) }
             .context("mapping the key layer")?;
-        let words = NonNull::new(map.cast::<u32>()).context("the key layer mapped at null")?;
+        let words = NonNull::new(map.cast::<u32>()).context("the key layer was mapped at address 0")?;
         Ok(Self { words, len: bytes / 4 })
     }
 
@@ -153,7 +153,7 @@ impl Mirror {
     /// Replaces what's `at` on `keys` with `pixels`, as premultiplied ARGB.
     fn write(&mut self, keys: &KeyLayer, at: Rect, mut pixels: Vec<u32>) -> Result<()> {
         let size = keys.size;
-        ensure!(Rect::of_size(size).contains(at) && pixels.len() as u64 == at.pixels(), "{} pixels at {at:?} don't fit the {size:?} key layer", pixels.len());
+        ensure!(Rect::of_size(size).contains(at) && pixels.len() as u64 == at.pixels(), "{} pixels at {at:?} don't fit on the {size:?} key layer", pixels.len());
         let region = if keys.turned {
             // A half turn puts the pixels in reverse, at the mirrored position.
             pixels.reverse();
@@ -278,9 +278,9 @@ impl Compositor {
                 .with_context(|| format!("opening {CARD}"))?,
         );
         card.set_client_capability(ClientCapability::UniversalPlanes, true)
-            .context("the display driver lacks universal planes")?;
+            .context("the display driver doesn't support universal planes")?;
         card.set_client_capability(ClientCapability::Atomic, true)
-            .context("the display driver lacks atomic modesetting")?;
+            .context("the display driver doesn't support atomic modesetting")?;
         let resources = card.resource_handles()?;
 
         let mut connected = None;
@@ -301,13 +301,13 @@ impl Compositor {
         let encoder = card.get_encoder(encoder_handle)?;
         let crtc = match encoder.crtc() {
             Some(crtc) => crtc,
-            None => *resources.filter_crtcs(encoder.possible_crtcs()).first().context("no CRTC can drive the display")?,
+            None => *resources.filter_crtcs(encoder.possible_crtcs()).first().context("no CRTC works with the display")?,
         };
         let size = (mode.size().0 as u32, mode.size().1 as u32);
 
         let Planes { labels: label_plane, background, effects } = pick_planes(&card, &resources, crtc)?;
         for (plane, zpos) in [(background, BACKGROUND_ZPOS), (effects, EFFECTS_ZPOS), (label_plane, LABELS_ZPOS)] {
-            card.set_property(plane, property_handle(&card, plane, "zpos")?, zpos).with_context(|| format!("putting plane {plane:?} in its place"))?;
+            card.set_property(plane, property_handle(&card, plane, "zpos")?, zpos).with_context(|| format!("setting the position of plane {plane:?}"))?;
         }
 
         let turned = rotation == PanelRotation::Turned180;
@@ -384,7 +384,7 @@ impl Compositor {
 
     /// Hands over a key effect picture without waiting, as `submit` does a background's.
     pub fn submit_effect(&mut self, picture: Picture, token: u64) -> Result<()> {
-        ensure!(matches!(picture, Picture::Shared(_)), "a key effect picture comes from a renderer");
+        ensure!(matches!(picture, Picture::Shared(_)), "a key effect picture must come from a renderer");
         self.pictures.insert(token, picture);
         self.apply(Event::EffectsSubmitted(token), None)
     }
@@ -408,7 +408,7 @@ impl Compositor {
         }
         match &tested {
             Ok(()) => println!("Video: the display shows {:?}", picture.layout),
-            Err(e) => eprintln!("error: the display won't show {:?}, so its pictures are dropped: {e}", picture.layout),
+            Err(e) => eprintln!("error: the display doesn't support {:?}, so its pictures aren't shown: {e}", picture.layout),
         }
         self.showable.insert(picture.layout, tested.is_ok());
         Ok(tested.is_ok())
@@ -465,13 +465,13 @@ impl Compositor {
                 (Widgets::Gpu(painter), LayerChange::Put { layer, at, look }) => {
                     // One bad widget isn't drawn, and the rest still are.
                     if let Err(e) = painter.put(layer, at, look) {
-                        eprintln!("error: a widget or label can't be drawn: {e:#}");
+                        eprintln!("error: couldn't draw a widget or label: {e:#}");
                         painter.remove(layer);
                     }
                 }
                 (Widgets::Gpu(painter), LayerChange::Remove { layer }) => painter.remove(layer),
                 (Widgets::Cpu { flat, mirror }, LayerChange::Put { layer, at, look }) => {
-                    let Drawn::Pixels(pixels) = look else { bail!("a scene can't go on the key layer, only pixels") };
+                    let Drawn::Pixels(pixels) = look else { bail!("the key layer can only show pixels, not a scene") };
                     let before = flat.put(layer, at, pixels)?;
                     show_flat(mirror, &self.keys, flat, before.into_iter().chain([at]))?;
                 }
@@ -538,7 +538,7 @@ impl Compositor {
             match effect {
                 Effect::Commit(update) => self.commit(update)?,
                 Effect::Presented(token) => {
-                    let flipped = flipped.context("a picture reached the screen without a flip")?;
+                    let flipped = flipped.context("a picture was shown without a page flip")?;
                     if let Some(Picture::Shared(picture)) = self.pictures.get(&token) {
                         picture.shown(flipped, self.vblank_every);
                     }
@@ -689,7 +689,7 @@ impl Compositor {
         match request::take(Path::new(screenshot::REQUEST)) {
             Ok(false) => return,
             Ok(true) => {}
-            Err(e) => return eprintln!("error: not taking a screenshot: {e:#}"),
+            Err(e) => return eprintln!("error: couldn't take a screenshot: {e:#}"),
         }
         let turned = self.rotation == PanelRotation::Turned180;
         let pixels = match writeback::capture(&self.card, self.crtc, self.size, turned) {

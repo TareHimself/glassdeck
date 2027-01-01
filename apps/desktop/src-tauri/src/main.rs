@@ -312,7 +312,7 @@ fn main() {
         .setup(move |app| {
             bindings.mount_events(app);
             if let Err(e) = projects::recover(&data) {
-                eprintln!("error: putting the library back after an import that stopped halfway: {e:#}");
+                eprintln!("error: restoring the library after an unfinished import: {e:#}");
             }
             tray::install(app.handle())?;
             commands::keyboard::keep_key_actuations(app.handle().clone());

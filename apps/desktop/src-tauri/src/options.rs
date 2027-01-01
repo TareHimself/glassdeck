@@ -109,7 +109,7 @@ pub fn key_set_options(source: &str, set_chosen: &Chosen, key: Option<&str>, key
         let set_values = fitting(&first.panel, set_chosen);
         let mut keys = ActionValues::new();
         if let Some(key) = key {
-            let panel = &first.action(key).ok_or_else(|| anyhow::anyhow!("the set declares no action {key}"))?.panel;
+            let panel = &first.action(key).ok_or_else(|| anyhow::anyhow!("the set has no action {key}"))?.panel;
             keys.insert(key.to_owned(), fitting(panel, key_chosen));
         }
         let config = script.run(&first, &set_values, &keys)?;

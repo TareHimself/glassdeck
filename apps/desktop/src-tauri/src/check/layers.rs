@@ -88,5 +88,5 @@ fn missing_on_a_board(key: KeyId) -> Option<String> {
         (None, Some(_)) => ("ISO", "ANSI"),
         _ => return None,
     };
-    Some(format!("only {has} keyboards have {key}, so nothing shows on an {lacks} one"))
+    Some(format!("only {has} keyboards have {key}, so an {lacks} keyboard shows nothing for it"))
 }

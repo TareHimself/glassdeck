@@ -41,7 +41,7 @@ impl fmt::Display for SecretProblem {
         match self {
             Self::Empty => f.write_str("the secret is empty"),
             Self::TooLong { bytes, longest } => write!(f, "the secret is {bytes} bytes, and the longest allowed is {longest}"),
-            Self::Name { option } => write!(f, "{option:?} can't be a secret's option path. Use only lowercase letters, digits, '.', '_' and '-'"),
+            Self::Name { option } => write!(f, "{option:?} isn't a valid name for a secret. Use only lowercase letters, digits, '.', '_' and '-'"),
             Self::NotSaved { option } => write!(f, "couldn't save the secret {option}"),
         }
     }

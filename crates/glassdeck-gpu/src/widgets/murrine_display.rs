@@ -80,7 +80,7 @@ impl MurrineDisplay {
 pub(crate) fn import(gpu: &'static Kbase, (dma_buf, layout): (BorrowedFd, BufferLayout), at: Rect) -> Result<Buffer> {
     let BufferLayout { width, height, fourcc, stride, offset, modifier } = layout;
     let linear = modifier == u64::from(DrmModifier::Linear);
-    ensure!(fourcc == DrmFourcc::Argb8888 as u32 && linear, "we can only draw into linear ARGB8888 buffers, not {layout:?}");
+    ensure!(fourcc == DrmFourcc::Argb8888 as u32 && linear, "the display buffer must be linear ARGB8888, not {layout:?}");
     ensure!(at.pixels() > 0 && Rect::of_size((width, height)).contains(at), "{at:?} isn't in a {width}x{height} buffer");
     let memory = gpu.import(dma_buf)?;
     let address = memory.gpu_address(offset as usize, stride as usize * height as usize)?;

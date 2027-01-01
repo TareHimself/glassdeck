@@ -81,22 +81,22 @@ pub fn begin(state: &Path) -> LastStarts {
     let last = match this_boot().and_then(|boot| mark(state, &boot)) {
         Ok(last) => last,
         Err(e) => {
-            eprintln!("error: can't mark this start, so a start that stops won't be noticed: {e:#}");
+            eprintln!("error: recording this start: {e:#}; if it doesn't finish, the next start can't detect that");
             LastStarts::Finished
         }
     };
     if last.start() == Start::Bare {
-        println!("The last start never finished, so this one leaves out the remembered background, key effect, widgets and key layers");
+        println!("The last start didn't finish, so this one skips the saved background, key effect, widgets and key layers");
     }
     let state = state.to_owned();
     let watch = thread::Builder::new().name("start watch".into()).spawn(move || {
         thread::sleep(UP_AFTER);
         if let Err(e) = finish(&state) {
-            eprintln!("error: can't mark this start finished, so the next one leaves out what's remembered: {e:#}");
+            eprintln!("error: recording that this start finished: {e:#}; the next one skips the saved setup");
         }
     });
     if let Err(e) = watch {
-        eprintln!("error: can't watch this start, so the next one leaves out what's remembered: {e}");
+        eprintln!("error: watching this start: {e}; the next one skips the saved setup");
     }
     last
 }

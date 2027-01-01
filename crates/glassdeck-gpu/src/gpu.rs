@@ -190,7 +190,7 @@ impl Gpu {
         egl.bind_api(egl::OPENGL_ES_API)?;
         let config = egl
             .choose_first_config(display, &[egl::RENDERABLE_TYPE, egl::OPENGL_ES3_BIT, egl::NONE])?
-            .context("EGL offers no GLES 3 config")?;
+            .context("EGL has no GLES 3 config")?;
         let context = egl
             .create_context(display, config, None, &[egl::CONTEXT_MAJOR_VERSION, 3, egl::CONTEXT_MINOR_VERSION, 0, egl::NONE])
             .context("creating a GLES 3.0 context")?;
@@ -200,7 +200,7 @@ impl Gpu {
         // SAFETY: the context is current on this thread for the life of the process.
         let gl = unsafe { glow::Context::from_loader_function(load) };
         let target = load("glEGLImageTargetRenderbufferStorageOES");
-        ensure!(!target.is_null(), "GLES lacks glEGLImageTargetRenderbufferStorageOES");
+        ensure!(!target.is_null(), "GLES has no glEGLImageTargetRenderbufferStorageOES");
         // SAFETY: the pointer is that GL_OES_EGL_image entry point.
         let image_target_renderbuffer = unsafe { std::mem::transmute::<*const c_void, ImageTargetRenderbuffer>(target) };
         let dup = load("eglDupNativeFenceFDANDROID");
@@ -218,7 +218,7 @@ impl Gpu {
             let sync = self.egl.create_sync(self.display, EGL_SYNC_NATIVE_FENCE_ANDROID, &[egl::ATTRIB_NONE]).context("making a GPU fence")?;
             self.gl.flush();
             let fd = dup(self.display.as_ptr(), sync.as_ptr());
-            self.egl.destroy_sync(self.display, sync).context("letting go of a GPU fence")?;
+            self.egl.destroy_sync(self.display, sync).context("deleting a GPU fence")?;
             ensure!(fd >= 0, "exporting a GPU fence");
             Ok(Some(OwnedFd::from_raw_fd(fd)))
         }
@@ -271,7 +271,7 @@ impl Gpu {
         let count = u32::try_from(modifiers.len()).context("too many layouts")?;
         // SAFETY: `device` is live and `modifiers` holds `count` layouts; GBM returns null on failure.
         let bo = unsafe { create(self.device, width, height, format.fourcc(), modifiers.as_ptr(), count) };
-        ensure!(!bo.is_null(), "libgbm won't allocate a {width}x{height} buffer in any of these layouts");
+        ensure!(!bo.is_null(), "libgbm can't allocate a {width}x{height} buffer in any of these layouts");
         self.wrap(bo, width, height)
     }
 
@@ -283,13 +283,13 @@ impl Gpu {
         let (display, fourcc) = (self.display.as_ptr(), format.fourcc() as i32);
         let mut count = 0;
         // SAFETY: with no room given, it only counts.
-        ensure!(unsafe { query(display, fourcc, 0, std::ptr::null_mut(), std::ptr::null_mut(), &mut count) } != 0, "EGL won't list its layouts");
-        let room = usize::try_from(count).context("EGL counted a negative number of layouts")?;
+        ensure!(unsafe { query(display, fourcc, 0, std::ptr::null_mut(), std::ptr::null_mut(), &mut count) } != 0, "EGL couldn't list its layouts");
+        let room = usize::try_from(count).context("EGL returned a negative number of layouts")?;
         let (mut modifiers, mut external_only) = (vec![0u64; room], vec![0u32; room]);
         // SAFETY: both lists have room for `count`.
         ensure!(
             unsafe { query(display, fourcc, count, modifiers.as_mut_ptr(), external_only.as_mut_ptr(), &mut count) } != 0,
-            "EGL won't list its layouts"
+            "EGL couldn't list its layouts"
         );
         Ok(modifiers.into_iter().zip(external_only).take(usize::try_from(count).unwrap_or(0)).map(|(modifier, only)| (modifier, only != 0)).collect())
     }
@@ -302,7 +302,7 @@ impl Gpu {
         let buffer = Wrapped { layout: target.layout, handle };
         let fb = self._card.add_planar_framebuffer(&buffer, drm::control::FbCmd2Flags::MODIFIERS);
         let closed = self._card.close_buffer(handle);
-        let fb = fb.context("the display driver won't take it as a framebuffer")?;
+        let fb = fb.context("the display driver rejected it as a framebuffer")?;
         self._card.destroy_framebuffer(fb).context("removing the test framebuffer")?;
         closed.context("closing the buffer's display handle")
     }

@@ -128,7 +128,7 @@ impl fmt::Display for ResourceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Name { name } => ResourceProblem::Name { name: name.clone() }.fmt(f),
-            Self::EmptyName { name } => write!(f, "{name:?} has no character that a resource name can have"),
+            Self::EmptyName { name } => write!(f, "{name:?} isn't a valid resource name. Use a to z, 0 to 9, '.', '_' and '-'"),
             Self::TooBigToShow { file } => write!(f, "{file} is too big to show"),
             Self::NotFound { file } => write!(f, "{file} isn't in the resources"),
             Self::NotAFile { file } => write!(f, "{file} isn't a file"),
@@ -137,16 +137,16 @@ impl fmt::Display for ResourceError {
             Self::SpriteEnding { file } => write!(f, "{file} is a sprite, so its name must end in .sprite.json"),
             Self::NothingToRestore => f.write_str("the deleted resource isn't there any more"),
             Self::GifTooBig { file, megabytes } => write!(f, "{file} is over {megabytes} MB"),
-            Self::GifUnreadable { file } => write!(f, "{file} isn't a GIF that Glassdeck reads"),
+            Self::GifUnreadable { file } => write!(f, "{file} isn't a valid GIF"),
             Self::GifWithoutFrames { file } => write!(f, "{file} has no frames"),
-            Self::FrameSize { width, height, longest } => write!(f, "the frame is {width}x{height}, but each side must be 1 to {longest}"),
+            Self::FrameSize { width, height, longest } => write!(f, "the frame is {width}x{height}, but each side must be from 1 to {longest}"),
             Self::Sprite { file, problem } => write!(f, "{file}: {problem}"),
-            Self::SpriteUnreadable { file } => write!(f, "couldn't read the files of {file}"),
+            Self::SpriteUnreadable { file } => write!(f, "couldn't read the sprite {file}"),
             Self::DelayCount { file, frames, delays } => write!(f, "{file} has {frames} frames, but {delays} delays were given"),
             Self::NoDelay => f.write_str("the delay of a frame must be at least 1 ms"),
-            Self::PartOfASprite { file } => write!(f, "{file} isn't a PNG of its own"),
+            Self::PartOfASprite { file } => write!(f, "{file} is already part of a sprite"),
             Self::NotAPng { file } => write!(f, "{file} isn't a PNG"),
-            Self::UnevenSplit { file, width, height, across, down } => write!(f, "{file} is {width}x{height}, which doesn't split into {across} across and {down} down"),
+            Self::UnevenSplit { file, width, height, across, down } => write!(f, "{file} is {width}x{height}, which can't be split evenly into {across} across and {down} down"),
             Self::FrameCount { frames, cells } => write!(f, "{frames} frames don't fit in {cells} cells"),
         }
     }

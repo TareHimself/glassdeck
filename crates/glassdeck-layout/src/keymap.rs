@@ -69,11 +69,11 @@ struct RawAction {
 impl RawAction {
     fn parse(self) -> Result<KeyAction> {
         Ok(match self.kind {
-            0 => KeyAction::Key { code: self.key_code.context("a key action has no keyCode")?, modifiers: self.modifiers.unwrap_or(0) },
-            1 => KeyAction::Macro(self.macro_id.context("a macro action has no macroId")?),
+            0 => KeyAction::Key { code: self.key_code.context("a key action is missing its keyCode")?, modifiers: self.modifiers.unwrap_or(0) },
+            1 => KeyAction::Macro(self.macro_id.context("a macro action is missing its macroId")?),
             2 => KeyAction::Layer {
-                control: self.layer_control_type.context("a layer action has no layerControlType")?,
-                target: self.target_layer.context("a layer action has no targetLayer")?,
+                control: self.layer_control_type.context("a layer action is missing its layerControlType")?,
+                target: self.target_layer.context("a layer action is missing its targetLayer")?,
             },
             other => bail!("unknown key action type {other}"),
         })

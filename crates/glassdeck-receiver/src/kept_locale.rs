@@ -28,7 +28,7 @@ impl KeptLocale {
     /// What the PC said: scripts follow it now, and after a restart.
     pub fn keep(&self, locale: Locale) {
         if let Err(e) = fs::write(&self.file, locale.encode()) {
-            eprintln!("error: keeping the locale in {}: {e}", self.file.display());
+            eprintln!("error: saving the locale in {}: {e}", self.file.display());
         }
         set_locale(locale);
     }

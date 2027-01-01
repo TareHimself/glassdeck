@@ -143,10 +143,10 @@ fn convert(name: &str, kind: InputKind, value: &Value) -> Result<InputValue> {
             let all = [v.x(), v.y(), v.z(), v.w()];
             InputValue::Float(all[..usize::from(components)].to_vec())
         }
-        (InputKind::Float { components }, other) => bail!("input {name} takes a vector ({components} wide), not a {}", other.type_name()),
+        (InputKind::Float { components }, other) => bail!("input {name} must be a vector ({components} wide), not a {}", other.type_name()),
         (InputKind::Uint, _) => {
             let n = number(name, value)?;
-            ensure!(n >= 0.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX), "input {name} takes a whole number from 0, not {n}");
+            ensure!(n >= 0.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX), "input {name} must be a whole number from 0, not {n}");
             InputValue::Uint(n as u32)
         }
         (InputKind::FloatArray { len }, Value::Table(t)) => {
@@ -155,10 +155,10 @@ fn convert(name: &str, kind: InputKind, value: &Value) -> Result<InputValue> {
                 .map(|v| v.map(|v| v as f32))
                 .collect::<mlua::Result<_>>()
                 .lua_context(&format!("input {name}"))?;
-            ensure!(values.len() == len as usize, "input {name} takes {len} numbers, not {}", values.len());
+            ensure!(values.len() == len as usize, "input {name} needs {len} numbers, not {}", values.len());
             InputValue::Array(values)
         }
-        (InputKind::FloatArray { len }, other) => bail!("input {name} takes a table of {len} numbers, not a {}", other.type_name()),
+        (InputKind::FloatArray { len }, other) => bail!("input {name} must be a table of {len} numbers, not a {}", other.type_name()),
     })
 }
 
@@ -166,7 +166,7 @@ fn number(name: &str, value: &Value) -> Result<f64> {
     match value {
         Value::Number(n) => Ok(*n),
         Value::Integer(n) => Ok(*n as f64),
-        other => bail!("input {name} takes a number, not a {}", other.type_name()),
+        other => bail!("input {name} must be a number, not a {}", other.type_name()),
     }
 }
 
@@ -222,9 +222,9 @@ mod tests {
         let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), no_print(), Variant::Ansi).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("the shader has no input nite"));
         let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), no_print(), Variant::Ansi).unwrap();
-        assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("input night takes a vector"));
+        assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("input night must be a vector"));
         let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), no_print(), Variant::Ansi).unwrap();
-        assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("takes 2 numbers, not 1"));
+        assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("needs 2 numbers, not 1"));
     }
 
     #[test]

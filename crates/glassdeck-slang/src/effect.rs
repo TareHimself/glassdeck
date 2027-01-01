@@ -49,7 +49,7 @@ impl EffectShape {
                 && has(attributes, "Effect")
             {
                 if let Some(other) = attributes.iter().find(|a| a.name != "Effect") {
-                    bail!("[{}] doesn't go on an [Effect] function ({name})", other.name);
+                    bail!("[{}] can't be used on an [Effect] function ({name})", other.name);
                 }
                 marked.push((name, returns, params));
             }
@@ -158,7 +158,7 @@ mod tests {
         let refused = |declarations: &[Declaration]| format!("{:#}", EffectShape::read(declarations).unwrap_err());
         assert!(refused(&[]).contains("no function is marked [Effect]"));
         assert!(refused(&[effect(press_and_local(), vec![attribute("Effect"), attribute("Canvas")])]).contains("which is for canvases"));
-        assert!(refused(&[effect(press_and_local(), vec![attribute("Effect"), attribute("Scale")])]).contains("[Scale] doesn't go on an [Effect]"));
+        assert!(refused(&[effect(press_and_local(), vec![attribute("Effect"), attribute("Scale")])]).contains("[Scale] can't be used on an [Effect]"));
         assert!(refused(&[effect(vec![field("p", "Pixel")], vec![attribute("Effect")])]).contains("must take (Press, float2)"));
         let two = [effect(press_and_local(), vec![attribute("Effect")]), effect(press_and_local(), vec![attribute("Effect")])];
         assert!(refused(&two).contains("several functions are marked [Effect]"));

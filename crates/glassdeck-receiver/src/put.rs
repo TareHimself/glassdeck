@@ -91,7 +91,7 @@ impl Digests {
                     digest
                 }
             };
-            let name = path.file_name().and_then(|n| n.to_str()).context("package file names are UTF-8")?.to_owned();
+            let name = path.file_name().and_then(|n| n.to_str()).context("package file names must be UTF-8")?.to_owned();
             held.push(HeldPackage { name, digest });
         }
         held.sort_by(|a, b| a.name.cmp(&b.name));
@@ -224,11 +224,11 @@ fn step<F>(phase: Phase<F>, event: Event<'_, F>) -> (Phase<F>, Vec<Effect<F>>) {
                 }
                 (Phase::Receiving(upload), Ok(())) if upload.continues_with(put) => Phase::Receiving(Upload { written: upload.written + len, ..upload }),
                 (Phase::Receiving(upload), Ok(())) => {
-                    let reason = format!("pieces of package {} arrived out of order", upload.package.name);
+                    let reason = format!("parts of package {} arrived out of order", upload.package.name);
                     effects.push(Effect::Discard(upload));
                     Phase::Refusing { reason }
                 }
-                (Phase::Idle, _) => Phase::Refusing { reason: format!("a piece at byte {} arrived with no start", put.offset) },
+                (Phase::Idle, _) => Phase::Refusing { reason: format!("a part at byte {} arrived before the first part", put.offset) },
                 (refusing @ Phase::Refusing { .. }, _) => refusing,
             };
             finish(phase, put, effects)
@@ -357,7 +357,7 @@ fn create(path: &Path, data: &[u8]) -> Result<File> {
 /// A complete upload opens as the package its file name says, before it replaces anything.
 fn check_package(path: &Path, package: &PackageFile) -> Result<()> {
     let opened = Board::open(path)?;
-    anyhow::ensure!(*opened.id() == package.id, "{} holds the package {}", package.name, opened.id());
+    anyhow::ensure!(*opened.id() == package.id, "{} contains a different package: {}", package.name, opened.id());
     Ok(())
 }
 
@@ -408,8 +408,8 @@ mod tests {
     #[test]
     fn walks_the_whole_transition_table() {
         type Row<'a> = (Phase<&'static str>, Event<'a, &'static str>, Phase<&'static str>, Vec<Effect<&'static str>>);
-        let out_of_order = "pieces of package widget.a.b.c.board arrived out of order";
-        let no_start = "a piece at byte 4 arrived with no start";
+        let out_of_order = "parts of package widget.a.b.c.board arrived out of order";
+        let no_start = "a part at byte 4 arrived before the first part";
         let pieces = [
             piece(A, 0, 4, 10),
             piece(A, 0, 10, 10),

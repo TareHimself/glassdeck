@@ -224,7 +224,7 @@ pub struct VersionError {
 
 impl fmt::Display for VersionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} isn't a version. Use three numbers, for example 1.0.0", self.version)
+        write!(f, "{:?} isn't a valid version. Use three numbers separated by dots, for example 1.0.0", self.version)
     }
 }
 

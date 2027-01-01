@@ -9,7 +9,7 @@ use crate::projects::RunningApp;
 
 pub fn applied_log(app: &dyn RunningApp) -> Result<AppliedLog> {
     let ScriptLog { lines, earlier } = app.script_log()?;
-    let notes = (earlier > 0).then(|| format!("the log is cut: {earlier} earlier lines aren't here")).into_iter().collect();
+    let notes = (earlier > 0).then(|| format!("the log is cut: {earlier} earlier lines are left out")).into_iter().collect();
     Ok(AppliedLog { lines: lines.into_iter().map(as_read).collect::<Result<_>>()?, notes })
 }
 
@@ -22,6 +22,6 @@ fn as_read(ScriptLogLine { at_ms, from, script, kind, text }: ScriptLogLine) -> 
         ScriptOutput::Print => LogKind::Print,
         ScriptOutput::Error => LogKind::Error,
     };
-    let at = i64::try_from(at_ms).ok().and_then(DateTime::<Utc>::from_timestamp_millis).with_context(|| format!("glassdeckd gave a time that isn't one: {at_ms}"))?;
+    let at = i64::try_from(at_ms).ok().and_then(DateTime::<Utc>::from_timestamp_millis).with_context(|| format!("glassdeckd gave an invalid time: {at_ms}"))?;
     Ok(AppliedLogLine { at: at.with_timezone(&Local).format("%H:%M:%S").to_string(), from, script, kind, text })
 }

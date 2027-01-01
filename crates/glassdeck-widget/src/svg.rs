@@ -28,7 +28,7 @@ pub struct Svg {
 impl Svg {
     pub fn read(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= MAX_BYTES, "an SVG can be up to {MAX_BYTES} bytes, not {}", bytes.len());
-        let text = std::str::from_utf8(bytes).context("an SVG is UTF-8 text")?;
+        let text = std::str::from_utf8(bytes).context("an SVG must be UTF-8 text")?;
         let xml = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: MAX_NODES, ..Default::default() };
         let document = roxmltree::Document::parse_with_options(text, xml)?;
         for element in document.descendants().filter(roxmltree::Node::is_element) {

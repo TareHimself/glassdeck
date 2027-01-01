@@ -74,7 +74,7 @@ impl Outbox {
 /// The programs that build decks and boards: this app, and the native libraries it loads.
 pub fn builder(native: &Path) -> Result<Vec<FileStamp>> {
     let app = std::env::current_exe().context("finding the app")?;
-    let (len, modified) = stamp(&app)?.context("the app isn't there")?;
+    let (len, modified) = stamp(&app)?.context("Glassdeck's own .exe file is missing")?;
     let mut programs = vec![(app.display().to_string(), len, modified)];
     programs.extend(source_files(native)?);
     Ok(programs)

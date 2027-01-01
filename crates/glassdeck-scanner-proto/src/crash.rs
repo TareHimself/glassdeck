@@ -155,12 +155,12 @@ impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ParseError::TooShort(len) => {
-                write!(f, "a crash record is {RECORD_LEN} bytes, got {len}")
+                write!(f, "a crash record must be {RECORD_LEN} bytes, not {len}")
             }
             ParseError::Checksum => f.write_str("the crash record's checksum doesn't match"),
-            ParseError::Format(format) => write!(f, "crash record format {format} isn't known"),
-            ParseError::Kind(kind) => write!(f, "crash kind {kind} isn't known"),
-            ParseError::Stage(stage) => write!(f, "loop stage {stage} isn't known"),
+            ParseError::Format(format) => write!(f, "unknown crash record format {format}"),
+            ParseError::Kind(kind) => write!(f, "unknown crash kind {kind}"),
+            ParseError::Stage(stage) => write!(f, "unknown loop stage {stage}"),
             ParseError::Text => f.write_str("the crash record's text isn't UTF-8"),
         }
     }

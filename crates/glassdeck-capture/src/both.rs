@@ -9,7 +9,7 @@ pub fn both(done: Result<()>, closed: Result<()>) -> Result<()> {
 }
 
 fn also(done: Error, closed: &Error) -> Error {
-    done.context(format!("two things failed, the second one: {closed:#}"))
+    done.context(format!("there was also a second error: {closed:#}"))
 }
 
 #[cfg(test)]

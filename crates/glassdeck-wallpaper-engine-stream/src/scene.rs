@@ -86,7 +86,7 @@ impl Engine<'_> {
             .args(args)
             .status()
             .with_context(|| format!("running {}", self.exe.display()))?;
-        ensure!(status.success(), "Wallpaper Engine refused -control {} ({status})", args.join(" "));
+        ensure!(status.success(), "Wallpaper Engine rejected -control {} ({status})", args.join(" "));
         Ok(())
     }
 
@@ -143,7 +143,7 @@ fn hide(window: Window, size: (u32, u32)) -> Result<()> {
             size.1 as i32,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
-        .context("moving the scene window out of sight")?;
+        .context("hiding the scene window")?;
     }
     Ok(())
 }

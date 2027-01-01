@@ -133,7 +133,7 @@ impl ActiveTheme {
     /// layout the keyboard will accept, an effect that's a key effect, and stacks whose layers check out.
     pub fn check(theme: &Theme, packages: &HashMap<QualifiedId, Installed>) -> Result<Self> {
         if theme.format != THEME_FORMAT_VERSION {
-            return Err(bad_request(format!("theme format {} is not the {THEME_FORMAT_VERSION} this build reads", theme.format)));
+            return Err(bad_request(format!("the theme has format {}, but this build reads format {THEME_FORMAT_VERSION}", theme.format)));
         }
         let background = held_entry(&theme.background.package, PackageType::Background, packages)?;
         let runs_on = match theme.background.runs_on {
@@ -142,7 +142,7 @@ impl ActiveTheme {
         };
         let canvas = packages.get(&background).is_some_and(|i| matches!(i.package.manifest().kind, Kind::Background(Content::Canvas(_))));
         if runs_on == RunsOn::Host && !canvas {
-            return Err(broken_package(background.as_str(), format!("{background} isn't a canvas, so only the keyboard can play it")));
+            return Err(broken_package(background.as_str(), format!("{background} must run on the keyboard, because it isn't a canvas")));
         }
         let stream = theme.stream.as_deref().map(StreamName::parse).transpose().map_err(|e| bad_request(format!("{e:#}")))?;
         let mut widgets = Vec::with_capacity(theme.widgets.len());
@@ -260,7 +260,7 @@ fn with_usable_layers(theme: &Theme, packages: &HashMap<QualifiedId, Installed>)
     for (id, entry) in named {
         let alone = ThemeStacks { base: vec![entry.clone()], fn_: Vec::new(), controller: None };
         if let Err(e) = key_layers(&alone, packages) {
-            eprintln!("error: {id} is left out until it's applied again: {e:#}");
+            eprintln!("error: {id} isn't used until it's applied again: {e:#}");
             left_out.insert(id);
         }
     }
@@ -297,7 +297,7 @@ fn held_entry(text: &str, wanted: PackageType, packages: &HashMap<QualifiedId, I
         return Err(broken_package(text, format!("{package} is {}, not {}", a_kind_of(package.package_type()), a_kind_of(wanted))));
     }
     if !is_built_in(&package) && !packages.contains_key(&package) {
-        return Err(broken_package(text, format!("{package} isn't held; push its .deck with the theme")));
+        return Err(broken_package(text, format!("glassdeckd doesn't have {package}; push its .deck with the theme")));
     }
     Ok(package)
 }
@@ -423,7 +423,7 @@ mod tests {
         let on_top = StackEntry { priority: glassdeck_api::LayerPriority::High, controlled: true, ..entry(music) };
         theme.stacks = ThemeStacks { base: vec![on_top.clone()], fn_: vec![on_top], controller: None };
         let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new()).unwrap_err());
-        assert!(refused.contains("layer.local.user.music isn't held"), "{refused}");
+        assert!(refused.contains("glassdeckd doesn't have layer.local.user.music"), "{refused}");
 
         let packages = HashMap::from([layer(&scratch, "music", "{}", "{}"), layer(&scratch, "unused", "{}", "{}")]);
         let active = ActiveTheme::check(&theme, &packages).unwrap();
@@ -446,7 +446,7 @@ mod tests {
         theme.stacks.base = vec![entry("layer.local.user.keys")];
 
         let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::from([placing("play")])).unwrap_err());
-        assert!(refused.contains(&format!("{set} isn't held")), "{refused}");
+        assert!(refused.contains(&format!("glassdeckd doesn't have {set}")), "{refused}");
 
         let held = || packed(&scratch, "key_set", "test", r#"{ "format": 1 }"#, &[("config.luau", r#"action("play", "Play", { prevents_default = true })"#)]);
         let active = ActiveTheme::check(&theme, &HashMap::from([placing("play"), held()])).unwrap();
@@ -465,7 +465,7 @@ mod tests {
         theme.stacks.controller = Some(id.into());
 
         let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new()).unwrap_err());
-        assert!(refused.contains("isn't held"), "{refused}");
+        assert!(refused.contains("glassdeckd doesn't have"), "{refused}");
         theme.stacks.controller = Some("widget.local.user.keys".into());
         let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new()).unwrap_err());
         assert!(refused.contains("is a widget, not a controller"), "{refused}");
@@ -484,7 +484,7 @@ mod tests {
         let active = ActiveTheme::check(&theme, &packages).unwrap();
         assert_eq!(active.effect_name().as_deref(), Some(BUILT_IN_EFFECT));
         assert!(active.package_ids().is_empty(), "the ring is built in");
-        for (package, why) in [("effect.local.user.sparkle", "isn't held"), ("widget.local.user.clock", "is a widget, not a key effect")] {
+        for (package, why) in [("effect.local.user.sparkle", "glassdeckd doesn't have"), ("widget.local.user.clock", "is a widget, not a key effect")] {
             theme.effect = Some(ThemeEffect { package: package.into(), options: Map::new() });
             assert!(format!("{:?}", ActiveTheme::check(&theme, &packages).expect_err("refused")).contains(why), "{package}");
         }
@@ -502,7 +502,7 @@ mod tests {
 
         let background = |package: &str, runs_on| ThemeBackground { package: package.into(), options: Map::new(), runs_on };
         let missing = Theme { background: background("background.local.converted.nope", glassdeck_api::RunsOn::Keyboard), ..starting.clone() };
-        assert!(format!("{:#}", ActiveTheme::check(&missing, &packages).unwrap_err()).contains("isn't held"));
+        assert!(format!("{:#}", ActiveTheme::check(&missing, &packages).unwrap_err()).contains("glassdeckd doesn't have"));
         let widget = ThemeWidget { package: "widget.local.user.clock".into(), x: 0, y: 0, w: 8, h: 8, options: Map::new() };
         let unknown_widget = Theme { widgets: vec![widget], ..starting.clone() };
         assert!(format!("{:#}", ActiveTheme::check(&unknown_widget, &packages).unwrap_err()).contains("no widget"));
@@ -594,7 +594,7 @@ mod tests {
         assert!(restored(&held).active().is_some());
         fs::remove_file(held.folder().join("packages.json")).unwrap();
         let unrecorded = restored(&ActivePackages::open(held.folder().to_owned()).unwrap());
-        assert!(unrecorded.problem().unwrap().contains("holds no board"), "{:?}", unrecorded.problem());
+        assert!(unrecorded.problem().unwrap().contains("has no board"), "{:?}", unrecorded.problem());
     }
 
     #[test]

@@ -159,8 +159,8 @@ fn what_cant_be_applied_is_refused_and_the_user_isnt_asked() {
             (json!({ "layers": [{ "id": "layer.local.user.music", "controlled": false }, { "id": "layer.local.user.music", "controlled": true }] }), "twice"),
             (json!({ "controller": CLOCK }), "isn't the id of a controller"),
             (json!({ "effect": { "package": "effect.local.user.ripple", "options": { "wings": 2 } } }), "wings"),
-            (json!({ "background": { "package": "background.local.user.other", "runs_on": "pc" } }), "only a canvas"),
-            (json!({ "background": { "package": glassdeck_proto::BUILT_IN_BACKGROUND, "runs_on": "pc" } }), "only a canvas"),
+            (json!({ "background": { "package": "background.local.user.other", "runs_on": "pc" } }), "Only a canvas"),
+            (json!({ "background": { "package": glassdeck_proto::BUILT_IN_BACKGROUND, "runs_on": "pc" } }), "Only a canvas"),
         ];
         for (asked, why) in refused {
             let told = ai.call("ask_to_apply", asked.clone()).await.unwrap_err();
@@ -276,11 +276,11 @@ fn an_ai_is_told_what_the_user_answered() {
     let room = asking_room("asking-answers");
     let failed = || Pressed::ApplyFailed { why: ApplyFailure::Refused { shown: "The keyboard isn't connected".into() } };
     let answers = [
-        (vec![Pressed::Apply, Pressed::Applied], "applied", "it's applied"),
+        (vec![Pressed::Apply, Pressed::Applied], "applied", "it's on the keyboard"),
         (vec![Pressed::Close], "no", "Nothing changed"),
         (vec![Pressed::ShowInOverview], "shown_in_overview", "It isn't applied yet"),
         (vec![Pressed::Apply, failed(), Pressed::Close], "failed", "The keyboard isn't connected"),
-        (vec![Pressed::Apply, failed(), Pressed::Apply, Pressed::Applied], "applied", "it's applied"),
+        (vec![Pressed::Apply, failed(), Pressed::Apply, Pressed::Applied], "applied", "it's on the keyboard"),
     ];
     with_ai(&room, async |ai| {
         for (presses, answer, explanation) in answers {
@@ -346,7 +346,7 @@ fn an_ai_asks_where_the_background_runs_and_the_user_sees_that_it_moves() {
 fn an_ai_is_told_that_its_only_saved_while_the_keyboard_cant_get_it() {
     let room = asking_room("asking-saved");
     let older = KeyboardLink::Incompatible { keyboard: None, host: "0.1.0".into(), behind: glassdeck_api::Behind::Keyboard };
-    let links = [(Some(KeyboardLink::Connected), "applied", "it's applied"), (Some(KeyboardLink::Unreachable), "saved", "once that connects"), (Some(older), "saved", "another version"), (None, "saved", "glassdeckd isn't running")];
+    let links = [(Some(KeyboardLink::Connected), "applied", "it's on the keyboard"), (Some(KeyboardLink::Unreachable), "saved", "when one connects"), (Some(older), "saved", "different versions"), (None, "saved", "glassdeckd isn't running")];
     with_ai(&room, async |ai| {
         let mut same = ai.call("keyboard", json!({})).await.unwrap();
         same.as_object_mut().unwrap().remove("notes");
@@ -360,7 +360,7 @@ fn an_ai_is_told_that_its_only_saved_while_the_keyboard_cant_get_it() {
 
             let again = ai.call("ask_to_apply", same.clone()).await.unwrap();
             assert_eq!(again["answer"], "nothing_to_change");
-            let on_keyboard = again["explanation"].as_str().unwrap().contains("The keyboard has all of this");
+            let on_keyboard = again["explanation"].as_str().unwrap().contains("All of this is already on the keyboard");
             assert_eq!(on_keyboard, answer == "applied", "{again:#}");
         }
     });

@@ -26,7 +26,7 @@ pub fn xy_or_both(value: &Value) -> Result<(f32, f32), String> {
 }
 
 fn finite((x, y): (f32, f32)) -> Result<(f32, f32), String> {
-    if x.is_finite() && y.is_finite() { Ok((x, y)) } else { Err(format!("({x}, {y}) isn't a point it can use")) }
+    if x.is_finite() && y.is_finite() { Ok((x, y)) } else { Err(format!("({x}, {y}) isn't a valid point: both numbers must be finite")) }
 }
 
 /// Where a box of `size` goes so that its `pivot` (0 its top-left, 1 its bottom-right) sits at `offset`.

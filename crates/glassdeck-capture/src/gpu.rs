@@ -369,7 +369,7 @@ impl HardwareEncoder {
     unsafe fn feed(&mut self, frame: GpuFrame) -> Result<()> {
         unsafe {
             if take_keyframe_request() {
-                self.codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &variant_u32(1)).context("encoder refused a keyframe request")?;
+                self.codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &variant_u32(1)).context("the encoder rejected a keyframe request")?;
             }
             let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &frame.texture, 0, false)?;
             let length = buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?;
@@ -415,7 +415,7 @@ impl HardwareEncoder {
                 other => other.context("ProcessOutput")?,
             }
 
-            let sample = sample.context("encoder produced no sample")?;
+            let sample = sample.context("the encoder gave no sample")?;
             let time = sample.GetSampleTime()?;
             let keyframe = sample.GetUINT32(&MFSampleExtension_CleanPoint).is_ok_and(|v| v != 0);
 
@@ -426,7 +426,7 @@ impl HardwareEncoder {
             let data = std::slice::from_raw_parts(ptr, len as usize).to_vec();
             buffer.Unlock()?;
 
-            let first = self.first_capture_us.context("output before any input")?;
+            let first = self.first_capture_us.context("the encoder gave output before any input")?;
             let capture_us = first + time as u64 / HUNDRED_NS_PER_US;
             let seq = self.seq;
             self.seq += 1;
@@ -490,19 +490,19 @@ unsafe fn configure_codec(codec: &ICodecAPI, config: EncoderSettings) -> Result<
     unsafe {
         codec
             .SetValue(&CODECAPI_AVLowLatencyMode, &variant_bool(true))
-            .context("encoder refused low-latency mode")?;
+            .context("the encoder rejected low-latency mode")?;
         codec
             .SetValue(&CODECAPI_AVEncMPVGOPSize, &variant_u32(config.keyframe_every))
-            .context("encoder refused the keyframe interval")?;
+            .context("the encoder rejected the keyframe interval")?;
         if let Some(frames) = config.vbv_frames {
             codec
                 .SetValue(&CODECAPI_AVEncCommonBufferSize, &variant_u32(vbv_bits(config, frames)))
-                .context("encoder refused the rate-control buffer size")?;
+                .context("the encoder rejected the rate-control buffer size")?;
         }
         codec
             .SetValue(&CODECAPI_AVEncCommonRateControlMode, &variant_u32(eAVEncCommonRateControlMode_CBR.0 as u32))
-            .context("encoder refused constant bitrate")?;
-        codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &variant_u32(config.bitrate)).context("encoder refused the bitrate")?;
+            .context("the encoder rejected constant bitrate")?;
+        codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &variant_u32(config.bitrate)).context("the encoder rejected the bitrate")?;
     }
     Ok(())
 }

@@ -103,5 +103,5 @@ impl std::fmt::Display for Problem {
 /// Whether the packed values of the message `name` are few enough bytes.
 pub fn check_size(name: &str, payload: &[u8], limit: usize) -> Result<(), String> {
     let len = payload.len();
-    if len > limit { Err(format!("{name}: {len} bytes is more than the {limit} one message may be")) } else { Ok(()) }
+    if len > limit { Err(format!("{name}: the message is {len} bytes, but it can be up to {limit}")) } else { Ok(()) }
 }

@@ -53,7 +53,7 @@ pub fn find(query: &str) -> Result<Item> {
         return Ok(Item { id, dir });
     }
     if query.is_empty() || !query.bytes().all(|b| b.is_ascii_digit()) {
-        bail!("{query:?} is neither a workshop ID nor a folder with a project.json");
+        bail!("{query:?} must be a workshop ID or a folder with a project.json");
     }
     for workshop in workshop_dirs()? {
         let dir = workshop.join(query);

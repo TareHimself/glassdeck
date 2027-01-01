@@ -56,13 +56,13 @@ fn applied_packages(applied: &AppliedSetup) -> BTreeMap<String, Option<String>> 
 fn library_note(id: &str, applied: Option<&str>, library: &Path) -> Option<String> {
     let Ok(folder) = package_id(id).and_then(|id| find_in_library(&id, library)) else {
         let still = if applied.is_some() { ". The keyboard still has it" } else { "" };
-        return Some(format!("{id} isn't in the library any more, so `read` can't give it{still}"));
+        return Some(format!("{id} isn't in the library any more, so `read` can't read it{still}"));
     };
     match content_hash(&folder) {
         Ok(now) => applied.filter(|applied| *applied != now).map(|_| changed_since_applied(id)),
         Err(e) => {
-            let still = if applied.is_some() { ". The keyboard still shows it as it was applied" } else { "" };
-            Some(format!("{id} can't be read in the library any more: {e:#}{still}"))
+            let still = if applied.is_some() { ". The keyboard still shows the applied version" } else { "" };
+            Some(format!("couldn't read {id} in the library: {e:#}{still}"))
         }
     }
 }

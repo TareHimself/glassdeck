@@ -81,7 +81,7 @@ impl CanvasShape {
                 "Canvas" => {}
                 "Scale" => scale = number(attribute, name)? as f32,
                 "FrameRate" => frame_rate = number(attribute, name)? as u32,
-                other => bail!("[{other}] doesn't go on a [Canvas] function ({name})"),
+                other => bail!("[{other}] can't be used on a [Canvas] function ({name})"),
             }
         }
         ensure!(scale > 0.0 && scale <= 1.0, "[Scale({scale})] on {name} must be above 0 and at most 1");
@@ -141,7 +141,7 @@ impl CanvasShape {
 pub(crate) fn check_without_script(inputs: Option<&Inputs>) -> Result<()> {
     let Some(inputs) = inputs else { return Ok(()) };
     let unset: Vec<&str> = inputs.fields.iter().filter(|s| !s.has_initializer).map(|s| s.field.name.as_str()).collect();
-    ensure!(unset.is_empty(), "there's no keyboard.luau to write the inputs, and these have no initializer: {}", unset.join(", "));
+    ensure!(unset.is_empty(), "without a keyboard.luau, every input needs an initializer. These have none: {}", unset.join(", "));
     Ok(())
 }
 
@@ -210,7 +210,7 @@ fn read_targets(declarations: &[Declaration]) -> Result<Vec<RenderTarget>> {
         let Declaration::Variable { name, r#type, attributes } = declaration else { continue };
         if !has(attributes, "Target") {
             for option in FORMATS.map(|(format, _)| format).into_iter().chain(["Feedback"]) {
-                ensure!(!has(attributes, option), "[{option}] goes on a [Target], and {name} isn't one");
+                ensure!(!has(attributes, option), "[{option}] can only be used on a [Target], and {name} isn't one");
             }
             continue;
         }
@@ -224,7 +224,7 @@ fn read_targets(declarations: &[Declaration]) -> Result<Vec<RenderTarget>> {
                 "Feedback" => target.feedback = true,
                 "Scale" => target.scale = number(attribute, name)? as f32,
                 format if FORMATS.iter().any(|(known, _)| *known == format) => {}
-                other => bail!("[{other}] doesn't go on a [Target] ({name})"),
+                other => bail!("[{other}] can't be used on a [Target] ({name})"),
             }
         }
         targets.push(target);
@@ -238,7 +238,7 @@ fn read_passes(declarations: &[Declaration], inputs: Option<&Inputs>) -> Result<
     for declaration in declarations {
         let Declaration::Function { name, returns, params, attributes } = declaration else { continue };
         if !has(attributes, "Pass") {
-            ensure!(!has(attributes, "Writes"), "[Writes] goes on a [Pass], and {name} isn't one");
+            ensure!(!has(attributes, "Writes"), "[Writes] can only be used on a [Pass], and {name} isn't one");
             continue;
         }
         check_entry("Pass", name, returns, params, inputs)?;
@@ -249,10 +249,10 @@ fn read_passes(declarations: &[Declaration], inputs: Option<&Inputs>) -> Result<
                 "Writes" => {
                     writes = match attribute.args.as_slice() {
                         [serde_json::Value::String(target)] => Some(target.clone()),
-                        _ => bail!("[Writes] on {name} takes the name of a [Target]"),
+                        _ => bail!("[Writes] on {name} needs the name of a [Target]"),
                     }
                 }
-                other => bail!("[{other}] doesn't go on a [Pass] ({name})"),
+                other => bail!("[{other}] can't be used on a [Pass] ({name})"),
             }
         }
         let order = order.expect("marked [Pass]");
@@ -360,7 +360,7 @@ pub(crate) fn has(attributes: &[Attribute], name: &str) -> bool {
 fn number(attribute: &Attribute, function: &str) -> Result<f64> {
     match attribute.args.as_slice() {
         [value] => value.as_f64().with_context(|| format!("[{}] on {function} needs a number", attribute.name)),
-        _ => bail!("[{}] on {function} takes one number", attribute.name),
+        _ => bail!("[{}] on {function} needs exactly one number", attribute.name),
     }
 }
 
@@ -475,8 +475,8 @@ mod tests {
         assert!(error(&trail(target(), vec![attribute("Pass", vec![json!(0)])])).contains("needs [Writes(\"target\")]"));
         assert!(error(&trail(target(), vec![attribute("Pass", vec![json!(0)]), attribute("Writes", vec![json!("smoke")])])).contains("smoke, which isn't a target"));
         assert!(error(&trail(target(), vec![])).contains("0 passes write the target trail"));
-        assert!(error(&trail(vec![attribute("Feedback", vec![])], vec![])).contains("[Feedback] goes on a [Target]"));
-        assert!(error(&trail(vec![attribute("FormatRGBA16F", vec![])], vec![])).contains("[FormatRGBA16F] goes on a [Target]"));
+        assert!(error(&trail(vec![attribute("Feedback", vec![])], vec![])).contains("[Feedback] can only be used on a [Target]"));
+        assert!(error(&trail(vec![attribute("FormatRGBA16F", vec![])], vec![])).contains("[FormatRGBA16F] can only be used on a [Target]"));
         assert!(error(&trail(vec![attribute("Target", vec![])], vec![])).contains("trail needs a format: [FormatRGBA8] or [FormatRGBA16F]"));
         let both = vec![attribute("Target", vec![]), attribute("FormatRGBA8", vec![]), attribute("FormatRGBA16F", vec![])];
         assert!(error(&trail(both, vec![])).contains("trail has more than one format"));
@@ -508,7 +508,7 @@ mod tests {
         assert!(error(&gradient(vec![])).contains("no function is marked [Canvas]"));
         assert!(
             error(&gradient(vec![attribute("Canvas", vec![]), attribute("Reach", vec![json!(2)])]))
-                .contains("[Reach] doesn't go on a [Canvas]")
+                .contains("[Reach] can't be used on a [Canvas]")
         );
         assert!(error(&gradient(vec![attribute("Canvas", vec![]), attribute("Scale", vec![json!(2)])])).contains("at most 1"));
         let mut bad = gradient(vec![attribute("Canvas", vec![])]);

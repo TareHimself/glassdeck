@@ -125,9 +125,9 @@ impl fmt::Display for Dims {
 impl fmt::Display for SizeProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoArea { size } => write!(f, "the size {size} has no area"),
+            Self::NoArea { size } => write!(f, "the size {size} must be at least 1x1"),
             Self::BiggerThanPanel { size, panel } => write!(f, "the size {size} is bigger than the panel, which is {panel}"),
-            Self::OutsideMinAndMax { size, min, max } => write!(f, "the default size {size} isn't between the smallest, {min}, and the largest, {max}"),
+            Self::OutsideMinAndMax { size, min, max } => write!(f, "the default size {size} must be between the min {min} and the max {max}"),
         }
     }
 }
@@ -274,7 +274,7 @@ pub(crate) fn list_packages<T>(
 pub fn create_widget(root: &Path, new: NewWidget) -> Result<WidgetSummary, LibraryError> {
     let new = parse_new(new)?;
     let folder = create_package(root, &new.package, |folder| write_files(folder, starting_files(&new)))?;
-    summarize(&folder)?.ok_or_else(|| unreadable_files(&folder)(anyhow!("the new widget didn't read back")))
+    summarize(&folder)?.ok_or_else(|| unreadable_files(&folder)(anyhow!("couldn't read the new widget after creating it")))
 }
 
 /// A new package's title and id, checked.

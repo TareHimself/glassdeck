@@ -43,8 +43,8 @@ impl DesktopSource {
     pub fn new(monitor: FoundMonitor, encoder: EncoderKind, settings: EncoderSettings, duration: Option<Duration>) -> Result<Self> {
         let format = VideoFormat {
             codec: settings.codec,
-            width: u16::try_from(settings.width).context("monitor too wide")?,
-            height: u16::try_from(settings.height).context("monitor too tall")?,
+            width: u16::try_from(settings.width).context("the monitor is too wide")?,
+            height: u16::try_from(settings.height).context("the monitor is too tall")?,
         };
         Ok(Self { monitor, format, encoder, settings, duration })
     }

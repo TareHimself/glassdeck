@@ -156,7 +156,7 @@ impl UserData for ScriptSubLayer {
         });
         methods.add_method("set_keys", |_, this, keys: Table| {
             let name = &this.name;
-            let filling = this.filling.as_ref().ok_or_else(|| mlua::Error::runtime(format!("{name} is a fixed sub-layer, so a script can't fill it: only a dynamic one has set_keys")))?;
+            let filling = this.filling.as_ref().ok_or_else(|| mlua::Error::runtime(format!("{name} is a fixed sub-layer. Only a dynamic sub-layer has set_keys")))?;
             let keys = filling.read(&keys).map_err(|why| mlua::Error::runtime(format!("sublayers.{name}:set_keys: {why}")))?;
             this.now.borrow_mut().filled.insert(name.clone(), keys);
             Ok(())
@@ -178,7 +178,7 @@ impl Filling {
         let mut read = OwnKeys::new();
         for pair in keys.pairs::<Value, Value>() {
             let (key, own) = pair.map_err(|e| e.to_string())?;
-            let Value::String(name) = &key else { return Err(format!("its keys go by their id, such as F7, not by a {}", type_name(&key))) };
+            let Value::String(name) = &key else { return Err(format!("its keys must be key ids, such as F7, not a {}", type_name(&key))) };
             let name = name.to_str().map_err(|e| e.to_string())?.to_owned();
             let own = self.read_own(&name, own)?;
             match self.key_here(&name)? {
@@ -354,10 +354,10 @@ mod tests {
     fn a_mistake_stops_the_script_and_says_what_it_is() {
         for (script, says) in [
             ("sublayers.fight:set_active(true)", "this layer has no sub-layer called \"fight\"; it has combat, binds, flight"),
-            ("sublayers.combat:set_keys({})", "combat is a fixed sub-layer, so a script can't fill it"),
+            ("sublayers.combat:set_keys({})", "combat is a fixed sub-layer. Only a dynamic sub-layer has set_keys"),
             ("sublayers.binds:set_keys({ KC_F7 = { id = 'label' } })", "sublayers.binds:set_keys: KC_F7 isn't a key id: write F7"),
             ("sublayers.binds:set_keys({ LeftFn = { id = 'label' } })", "nothing can be put on LeftFn"),
-            ("sublayers.binds:set_keys({ { id = 'label' } })", "its keys go by their id, such as F7"),
+            ("sublayers.binds:set_keys({ { id = 'label' } })", "its keys must be key ids, such as F7"),
             ("sublayers.binds:set_keys({ F7 = 'label' })", "F7 is a string: write { id ="),
             ("sublayers.binds:set_keys({ F7 = { options = {} } })", "F7 has no id"),
             ("sublayers.binds:set_keys({ F7 = { id = 'label', text = 'Gear' } })", "F7 can't have text as a string"),

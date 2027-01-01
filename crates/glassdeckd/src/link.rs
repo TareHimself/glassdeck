@@ -700,7 +700,7 @@ impl Uplink {
         if let Message::ScriptMessage { to, kind, message, payload } = message {
             return match kind {
                 ScriptKind::HostEvent => (self.on_heard)(Heard::ScriptMessage(to, Sent { message, kind, payload })),
-                ScriptKind::KeyboardState | ScriptKind::KeyboardEvent => eprintln!("Link: the keyboard sent {kind:?} {message}, which only travels to it"),
+                ScriptKind::KeyboardState | ScriptKind::KeyboardEvent => eprintln!("Link: the keyboard sent {kind:?} {message}, which only glassdeckd can send"),
             };
         }
         let waiter = self.lock().awaiting.pop_front();
@@ -713,7 +713,7 @@ impl Uplink {
                 (target, Err(refusal))
             }
             other => {
-                eprintln!("Link: the keyboard sent {other:?}, which nothing asked for");
+                eprintln!("Link: the keyboard sent {other:?} without a request for it");
                 return;
             }
         };
@@ -723,7 +723,7 @@ impl Uplink {
                 eprintln!("Link: the keyboard answered for {target} while {} was waiting", waiter.target);
                 waiter.finish(Err(anyhow!("the keyboard answered for {target} instead")));
             }
-            None => eprintln!("Link: the keyboard answered for {target}, which nothing was waiting on"),
+            None => eprintln!("Link: the keyboard answered for {target}, but nothing was waiting for it"),
         }
     }
 
@@ -917,7 +917,7 @@ impl Session {
     fn send_next(&mut self, uplink: &Uplink) -> Result<()> {
         self.link.wait_for_room()?;
         if !self.streaming && self.checked.elapsed() >= self.check_every {
-            self.link.check(self.check_answer).context("checking on the keyboard")?;
+            self.link.check(self.check_answer).context("checking the connection to the keyboard")?;
             self.checked = Instant::now();
         }
         match uplink.wait_for_outgoing(&self.ended, Instant::now() + self.check_every) {
@@ -930,7 +930,7 @@ impl Session {
                 send(&self.link, uplink, outgoing)
             }
             Next::Quiet => Ok(()),
-            Next::Ended => bail!("its session has ended"),
+            Next::Ended => bail!("the keyboard's session has ended"),
         }
     }
 }
@@ -955,7 +955,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
     let plugs = match to {
         KeyboardAddress::Network(_) => None,
         KeyboardAddress::Usb => usb_link::watch_for_keyboard()
-            .inspect_err(|e| eprintln!("error: {e:#}, so it can take up to {} s to notice it's plugged in", MAX_BACKOFF.as_secs()))
+            .inspect_err(|e| eprintln!("error: {e:#}; it can take up to {} s to find the keyboard after it's plugged in", MAX_BACKOFF.as_secs()))
             .ok(),
     };
     let mut state = LinkState::Disconnected { retry_at: Instant::now(), backoff: FIRST_BACKOFF };
@@ -979,7 +979,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                     let failure = format!("{e:#}");
                     let reported = uplink.report_not_connected(why);
                     if reported || last_failure.as_ref() != Some(&failure) {
-                        eprintln!("{} Link: can't use the keyboard ({failure}); retrying until it answers", time_of_day());
+                        eprintln!("{} Link: couldn't connect to the keyboard ({failure}); retrying", time_of_day());
                     }
                     last_failure = Some(failure);
                     LinkEvent::ConnectFailed

@@ -140,7 +140,7 @@ fn store(root: &Path, id: &str, folder: Option<&Path>, ext: &str, bytes: &[u8]) 
             fs::remove_file(entry.path()).with_context(|| format!("removing the old still {other}"))?;
         }
     }
-    still_at(&path).context("the still wasn't written")
+    still_at(&path).context("couldn't write the still")
 }
 
 /// An image background's still: its picture, scaled down.
@@ -231,7 +231,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Request>) {
 
 fn try_package(app: &AppHandle, id: &str, saved: bool, native: Option<&Path>, slang: &mut Option<Slang>) {
     let result = library::root().and_then(|root| Ok((root, library::parse_id(id)?))).map_err(anyhow::Error::from).and_then(|(root, qualified)| {
-        let checks = || trial::passes_checks(&root, &qualified, native.context("the native libraries' folder isn't known")?);
+        let checks = || trial::passes_checks(&root, &qualified, native.context("couldn't find the folder with the native libraries")?);
         let tried = trial::try_package(&root, &qualified, saved, || loaded(slang, native), checks)?;
         Ok((tried, trial::older_api(&library::package_folder(&root, &qualified)?.path)))
     });
@@ -273,7 +273,7 @@ fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<
             }
             Some(BackgroundKind::Video) => draw_video(&folder),
             Some(BackgroundKind::Image) => draw_image(&folder),
-            None => bail!("{id} is neither a canvas nor a video"),
+            None => bail!("{id} must be a canvas, a video or a picture"),
         },
     }
 }
@@ -281,7 +281,7 @@ fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<
 /// Slang, loaded the first time a canvas still needs it and kept.
 fn loaded<'a>(slang: &'a mut Option<Slang>, native: Option<&Path>) -> Result<&'a Slang> {
     if slang.is_none() {
-        let native = native.context("the native libraries' folder isn't known")?;
+        let native = native.context("couldn't find the folder with the native libraries")?;
         *slang = Some(Slang::load(native).context("loading Slang")?);
     }
     Ok(slang.as_ref().expect("loaded above"))

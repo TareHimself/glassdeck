@@ -62,7 +62,7 @@ impl Decoder {
             // Low-latency mode skips B-frame reordering, which paced files need.
             if matches!(info.mode, Mode::Live { .. }) {
                 match transform.cast::<ICodecAPI>() {
-                    Ok(settings) => settings.SetValue(&CODECAPI_AVLowLatencyMode, &variant_u32(1)).context("decoder refused low-latency mode")?,
+                    Ok(settings) => settings.SetValue(&CODECAPI_AVLowLatencyMode, &variant_u32(1)).context("the decoder rejected low-latency mode")?,
                     // HEVC Video Extensions' decoder takes no settings at all.
                     Err(_) => println!("{name} has no low-latency mode, so live pictures may show a little late"),
                 }
@@ -72,7 +72,7 @@ impl Decoder {
             input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             input.SetGUID(&MF_MT_SUBTYPE, &subtype(codec))?;
             input.SetUINT64(&MF_MT_FRAME_SIZE, (width as u64) << 32 | height as u64)?;
-            transform.SetInputType(0, &input, 0).context("decoder refused the input type")?;
+            transform.SetInputType(0, &input, 0).context("the decoder rejected the input type")?;
             let output = select_nv12_output(&transform)?;
 
             let stream = transform.GetOutputStreamInfo(0)?;
@@ -100,7 +100,7 @@ impl Decoder {
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(time_us as i64 * HUNDRED_NS_PER_US)?;
-            self.transform.ProcessInput(0, &sample, 0).context("decoder refused input")?;
+            self.transform.ProcessInput(0, &sample, 0).context("the decoder rejected the input")?;
         }
 
         let mut pictures = Vec::new();
@@ -183,7 +183,7 @@ unsafe fn select_nv12_output(transform: &IMFTransform) -> Result<OutputFormat> {
             if candidate.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_NV12 {
                 continue;
             }
-            transform.SetOutputType(0, &candidate, 0).context("decoder refused NV12 output")?;
+            transform.SetOutputType(0, &candidate, 0).context("the decoder rejected NV12 output")?;
             let size = candidate.GetUINT64(&MF_MT_FRAME_SIZE)?;
             let matrix = match candidate.GetUINT32(&MF_MT_YUV_MATRIX) {
                 Ok(m) if m == MFVideoTransferMatrix_BT601.0 as u32 => Matrix::Bt601,
@@ -202,7 +202,7 @@ unsafe fn select_nv12_output(transform: &IMFTransform) -> Result<OutputFormat> {
                 sample_size: transform.GetOutputStreamInfo(0)?.cbSize.max(1),
             });
         }
-        bail!("decoder offers no NV12 output")
+        bail!("the decoder has no NV12 output")
     }
 }
 
@@ -222,8 +222,8 @@ unsafe fn find_decoder(codec: Codec) -> Result<(IMFActivate, String)> {
         let activates: Vec<Option<IMFActivate>> = (0..count as usize).map(|i| std::ptr::read(list.add(i))).collect();
         CoTaskMemFree(Some(list as *const _));
         let activate = activates.into_iter().flatten().next().ok_or_else(|| match codec {
-            Codec::H264 => anyhow!("Windows has no H.264 decoder installed"),
-            Codec::Hevc => anyhow!("Windows has no HEVC decoder; install HEVC Video Extensions from the Microsoft Store"),
+            Codec::H264 => anyhow!("no H.264 decoder is installed in Windows"),
+            Codec::Hevc => anyhow!("no HEVC decoder is installed in Windows; install HEVC Video Extensions from the Microsoft Store"),
         })?;
 
         let mut name = PWSTR::null();

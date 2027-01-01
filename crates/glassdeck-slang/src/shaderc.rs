@@ -54,7 +54,7 @@ impl Shaderc {
             bail!("{status}: {}", end_of(&String::from_utf8_lossy(&messages)));
         }
 
-        let read = |name: &str| fs::read(file(name)).with_context(|| format!("glassdeck-shaderc wrote no {name}"));
+        let read = |name: &str| fs::read(file(name)).with_context(|| format!("glassdeck-shaderc didn't write {name}"));
         let json = String::from_utf8(read("out.json")?).context("its JSON isn't UTF-8")?;
         let (vertex, fragment) = (read("out.vert.bin")?, read("out.frag.bin")?);
         let pilot = match fs::read(file("out.pilot.bin")) {

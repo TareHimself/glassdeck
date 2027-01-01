@@ -32,7 +32,7 @@ fn an_ai_reads_what_the_applied_scripts_printed_on_the_pc_and_the_keyboard() {
                 said("14:03:23", "keyboard.luau", "print", "got rain"),
                 said("14:03:24", "host.luau", "error", "[string \"host.luau\"]:4: gone"),
             ],
-            "notes": ["the log is cut: 12 earlier lines aren't here"]
+            "notes": ["the log is cut: 12 earlier lines are left out"]
         }));
     });
 }
@@ -53,6 +53,6 @@ fn an_ai_reads_why_a_background_without_a_script_failed() {
 fn an_ai_hears_that_the_log_isnt_known_while_glassdeckd_isnt_running() {
     let room = Room::new("script-log-stopped");
     with_ai(&room, async |ai| {
-        assert_eq!(ai.call("script_log", json!({})).await.unwrap_err(), "glassdeckd isn't running, so what the applied scripts printed isn't known");
+        assert_eq!(ai.call("script_log", json!({})).await.unwrap_err(), "glassdeckd isn't running, so Glassdeck can't tell what the applied scripts printed");
     });
 }

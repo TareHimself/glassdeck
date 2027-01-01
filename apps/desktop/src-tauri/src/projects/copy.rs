@@ -17,7 +17,7 @@ pub fn copy(folder: &str, ids: &[String], library: &std::path::Path, app: &dyn R
     let project = ProjectFolder::parse_for_adding(folder, &data)?;
     let ids: BTreeSet<QualifiedId> = ids.iter().map(|id| package_id(id)).collect::<Result<_>>()?;
     let ids: Vec<QualifiedId> = ids.into_iter().collect();
-    ensure!(!ids.is_empty(), "`ids` names nothing to copy");
+    ensure!(!ids.is_empty(), "`ids` is empty, so there is nothing to copy");
     let _alone = alone();
     project.check_free(&ids)?;
     for id in &ids {

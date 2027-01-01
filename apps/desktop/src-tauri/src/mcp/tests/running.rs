@@ -231,9 +231,9 @@ fn a_message_that_the_controller_does_not_take_is_refused() {
         let track = |title: Value| json!({ "message": "track", "value": { "title": title, "at": [0, 0] } });
         for (asked, said) in [
             (json!({ "messages": [{ "message": "app", "value": "Code" }] }), "bridge.luau has no message app. It has focus, track"),
-            (json!({ "messages": [{ "message": "focus", "value": 3 }] }), "focus takes text, not 3"),
-            (json!({ "messages": [track(json!(true))] }), "track.title takes text, not true"),
-            (json!({ "messages": [{ "message": "focus", "value": null, "at": 1 }, { "message": "focus", "value": null, "at": 0.5 }] }), "before the message in front of it"),
+            (json!({ "messages": [{ "message": "focus", "value": 3 }] }), "focus must be text, not 3"),
+            (json!({ "messages": [track(json!(true))] }), "track.title must be text, not true"),
+            (json!({ "messages": [{ "message": "focus", "value": null, "at": 1 }, { "message": "focus", "value": null, "at": 0.5 }] }), "but the message before it is at 1"),
             (json!({ "messages": [{ "message": "focus", "value": null, "at": 1 }], "seconds": 0.5 }), "the run ends at 0.5"),
             (json!({ "seconds": 11 }), "0 to 10 seconds"),
             (json!({ "internet": true }), "ask for `host` too"),

@@ -21,9 +21,9 @@ pub enum Warning {
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::SavedCodeUnusable(e) => write!(f, "compiling again, as the saved code can't be used: {e:#}"),
+            Self::SavedCodeUnusable(e) => write!(f, "couldn't use the saved code, so it's compiled again: {e:#}"),
             Self::CodeNotSaved(e) => write!(f, "couldn't save the compiled code: {e:#}"),
-            Self::HostOnly(e) => write!(f, "only the PC can draw this canvas: {e:#}"),
+            Self::HostOnly(e) => write!(f, "this canvas can only run on the PC: {e:#}"),
             Self::OlderApi { made_for, problems } => write!(f, "{problems}\nIt's made for API {made_for}, so it's used anyway"),
             Self::FolderNotDeleted(e) => write!(f, "{e:#}"),
         }

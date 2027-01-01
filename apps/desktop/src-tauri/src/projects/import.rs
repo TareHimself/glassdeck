@@ -61,7 +61,7 @@ pub fn import(folder: &str, replace: &BTreeMap<String, String>, folders: &Folder
     recover(&data)?;
     let imported = import_staged(&project, replace, folders, &data, app);
     if let Err(e) = recover(&data) {
-        eprintln!("error: clearing up after an import, which is tried again when Glassdeck starts: {e:#}");
+        eprintln!("error: cleaning up after an import: {e:#}; Glassdeck tries again when it starts");
     }
     imported
 }
@@ -71,7 +71,7 @@ fn import_staged(project: &ProjectFolder, replace: &BTreeMap<String, String>, fo
     let staged = stage(&project.0, &staging)?;
     let problems = check_staged(&staged, &staging, &project.0, folders)?;
     if problems.iter().any(|problem| problem.severity == Severity::Error) {
-        return Ok(Imported::Mistakes { message: "Nothing was imported, because of these mistakes", problems });
+        return Ok(Imported::Mistakes { message: "Nothing was imported, because of these errors", problems });
     }
     let items = staged_items(&staged)?;
     check_named(replace, &items)?;
@@ -82,7 +82,7 @@ fn import_staged(project: &ProjectFolder, replace: &BTreeMap<String, String>, fo
     let kept = library_items(&compared, &record);
     if !kept.is_empty() {
         return Ok(Imported::LibraryDiffers {
-            message: "Nothing was imported, because the user's library has versions of these that would be lost. Put what they changed in your files, then import again with each one's revision in `replace`",
+            message: "Nothing was imported, because these packages in the library were changed, deleted, or never copied to this folder. Update your files from the differences, then import again with each package's revision in `replace`",
             items: kept,
         });
     }

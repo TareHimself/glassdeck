@@ -48,10 +48,10 @@ impl Compositor {
                 Received::Message(message @ (FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Key(_) | FromCompositor::SendEverything)) => {
                     self.pending.borrow_mut().push_back(message);
                 }
-                Received::Message(FromCompositor::Refused { reason }) => bail!("the receiver refused our buffer: {reason}"),
+                Received::Message(FromCompositor::Refused { reason }) => bail!("the receiver rejected the buffer: {reason}"),
                 Received::Message(FromCompositor::Released(id)) => bail!("the receiver released buffer {id} before any was shown"),
                 Received::Message(FromCompositor::Shown { .. }) => bail!("the receiver showed a buffer before any was presented"),
-                Received::Nothing | Received::Closed => bail!("the receiver closed the socket while we registered"),
+                Received::Nothing | Received::Closed => bail!("the receiver closed the connection during registration"),
             }
         }
     }

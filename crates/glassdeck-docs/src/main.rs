@@ -69,7 +69,7 @@ fn clear(out: &Path) -> Result<()> {
 
 fn write(out: &Path, pages: &[site::Page], pictures: &Path) -> Result<()> {
     if out.exists() {
-        ensure!(out.join(MADE_HERE).exists(), "{} wasn't made by glassdeck-docs, so it's left alone", out.display());
+        ensure!(out.join(MADE_HERE).exists(), "{} wasn't made by glassdeck-docs, so it isn't changed", out.display());
         clear(out)?;
     }
     fs::create_dir_all(out)?;

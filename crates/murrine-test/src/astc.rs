@@ -34,7 +34,7 @@ struct Astc {
 
 impl Astc {
     fn parse(file: &[u8]) -> Result<Self> {
-        ensure!(file.len() >= 16 && file[..4] == [0x13, 0xab, 0xa1, 0x5c], "not an .astc file");
+        ensure!(file.len() >= 16 && file[..4] == [0x13, 0xab, 0xa1, 0x5c], "this isn't an .astc file");
         let three = |at: usize| u32::from_le_bytes([file[at], file[at + 1], file[at + 2], 0]);
         Ok(Self { block: [file[4] as u32, file[5] as u32], width: three(7), height: three(10), blocks: file[16..].to_vec() })
     }

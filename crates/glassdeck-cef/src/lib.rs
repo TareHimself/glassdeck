@@ -311,11 +311,11 @@ struct PageFiles {
 
 impl PageFiles {
     fn problem(&self, problem: String) {
-        self.problems.lock().expect("page problems poisoned").push(problem);
+        self.problems.lock().expect("the lock of the page's problems is poisoned").push(problem);
     }
 
     fn take_problems(&self) -> Vec<String> {
-        std::mem::take(&mut *self.problems.lock().expect("page problems poisoned"))
+        std::mem::take(&mut *self.problems.lock().expect("the lock of the page's problems is poisoned"))
     }
 }
 

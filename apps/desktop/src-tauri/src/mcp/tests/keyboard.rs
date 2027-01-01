@@ -83,7 +83,7 @@ fn an_ai_reads_the_applied_setup_without_a_picture() {
             "notes": [
                 "the live stream monitor covers the background while it's running",
                 "the keyboard doesn't show controller.local.user.my-keys, because glassdeckd can't use the copy that was applied any more. The user has to apply one that works first",
-                "controller.local.user.my-keys isn't in the library any more, so `read` can't give it"
+                "controller.local.user.my-keys isn't in the library any more, so `read` can't read it"
             ]
         }));
     });
@@ -111,10 +111,10 @@ fn an_ai_puts_the_applied_parts_in_a_picture_as_they_are() {
         let seconds = room.library().join("widget.local.user.clock/config.luau");
         fs::write(seconds, "").unwrap();
         let seen = key_area(ai, asked.clone()).await.unwrap();
-        assert_eq!(seen.about["notes"], json!(["widget.local.user.clock doesn't take the applied value of seconds any more, so seconds has its default"]));
+        assert_eq!(seen.about["notes"], json!(["the applied value of seconds no longer fits widget.local.user.clock, so seconds has its default"]));
         asked["widgets"][1]["options"]["seconds"] = json!(false);
         let refused = key_area(ai, asked).await.err().unwrap();
-        assert!(refused.contains("there is no option seconds"), "it's neither the package's nor what was applied: {refused}");
+        assert!(refused.contains("unknown option seconds"), "it's neither the package's nor what was applied: {refused}");
     });
 }
 
@@ -148,7 +148,7 @@ fn an_ai_is_told_what_the_keyboard_does_not_show() {
     fs::write(room.library().join("layer.local.user.music/manifest.json"), "{").unwrap();
     with_ai(&room, async |ai| {
         let note = keyboard(ai).await["notes"][1].as_str().unwrap().to_owned();
-        assert!(note.starts_with("layer.local.user.music can't be read in the library any more") && !note.contains("still"), "{note}");
+        assert!(note.starts_with("couldn't read layer.local.user.music in the library") && !note.contains("still"), "{note}");
     });
 }
 
@@ -199,9 +199,9 @@ fn an_ai_is_told_what_changed_or_was_deleted_since_it_was_applied() {
         assert_eq!(applied["layers"][2]["id"], "layer.local.user.music", "it's still on the keyboard");
         let notes: Vec<&str> = applied["notes"].as_array().unwrap().iter().map(|note| note.as_str().unwrap()).collect();
         let starts = [
-            "effect.local.user.hue-clock can't be read in the library any more: ",
-            "key_set.local.user.media isn't in the library any more, so `read` can't give it",
-            "layer.local.user.music isn't in the library any more, so `read` can't give it",
+            "couldn't read effect.local.user.hue-clock in the library: ",
+            "key_set.local.user.media isn't in the library any more, so `read` can't read it",
+            "layer.local.user.music isn't in the library any more, so `read` can't read it",
             "layer.local.user.typing changed since it was applied, so the keyboard still shows it as it was",
             "widget.local.user.clock changed since it was applied",
         ];
@@ -214,7 +214,7 @@ fn an_ai_is_told_when_glassdeckd_is_not_running() {
     let room = Room::new("keyboard-no-glassdeckd");
     with_ai(&room, async |ai| {
         let refused = ai.call("keyboard", json!({})).await.unwrap_err();
-        assert!(refused.contains("glassdeckd isn't running, so what the keyboard shows isn't known"), "{refused}");
+        assert!(refused.contains("glassdeckd isn't running, so Glassdeck can't tell what the keyboard shows"), "{refused}");
     });
 }
 

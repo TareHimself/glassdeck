@@ -29,7 +29,7 @@ impl FromStr for KeyboardAddress {
         if text == "usb" {
             return Ok(Self::Usb);
         }
-        text.parse().map(Self::Network).map_err(|_| format!("{text:?} is neither \"usb\" nor an address like 10.0.0.186:7878"))
+        text.parse().map(Self::Network).map_err(|_| format!("{text:?} isn't a keyboard address. Use usb, or an address such as 10.0.0.186:7878"))
     }
 }
 
@@ -103,7 +103,7 @@ pub fn load(paths: &Paths, keyboard: Option<KeyboardAddress>) -> Result<Config> 
         Err(e) => return Err(e).with_context(|| format!("reading {}", paths.config.display())),
     };
     let raw: RawConfig = serde_json::from_str(&text).with_context(|| format!("parsing {}", paths.config.display()))?;
-    ensure!(raw.format == CONFIG_FORMAT_VERSION, "config format {} is not the {CONFIG_FORMAT_VERSION} this build reads", raw.format);
+    ensure!(raw.format == CONFIG_FORMAT_VERSION, "the config has format {}, but this build reads format {CONFIG_FORMAT_VERSION}", raw.format);
     Ok(Config { keyboard: keyboard.unwrap_or(raw.keyboard), link_bytes_per_sec: raw.link_mbytes_per_sec.map(|mb| mb * 1_000_000) })
 }
 

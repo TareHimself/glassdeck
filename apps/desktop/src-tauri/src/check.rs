@@ -36,7 +36,7 @@ impl Target {
         if Path::new(text).is_absolute() {
             return Ok(Self::Folder(text.into()));
         }
-        package_id(text).map(Self::Package).map_err(|e| anyhow!("{e}. A project folder is named by its full path"))
+        package_id(text).map(Self::Package).map_err(|e| anyhow!("{e}. For a project folder, give its full path"))
     }
 }
 

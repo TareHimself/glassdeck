@@ -846,7 +846,7 @@ const watching = {
   },
   end(session: number) {
     const ended = this.peers.get(session);
-    if (!ended) throw { kind: "refused", error: { code: "not_found", error: `no WHEP session ${session}` } };
+    if (!ended) throw { kind: "refused", error: { code: "not_found", error: `WHEP session ${session} not found` } };
     window.clearInterval(ended.timer);
     ended.peer.close();
     this.peers.delete(session);
@@ -1405,7 +1405,7 @@ function messageProblems(source: string) {
   return source.split("\n").flatMap((line, i) => {
     const kind = /=\s*(\w+)</.exec(line)?.[1];
     if (!kind || ["KeyboardState", "KeyboardEvent", "HostEvent"].includes(kind)) return [];
-    return [{ line: i + 1, column: line.indexOf(kind) + 1, message: `${kind} isn't a kind of message: use KeyboardState, KeyboardEvent or HostEvent` }];
+    return [{ line: i + 1, column: line.indexOf(kind) + 1, message: `${kind} isn't a type of message. Use KeyboardState, KeyboardEvent or HostEvent` }];
   });
 }
 

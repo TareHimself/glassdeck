@@ -17,6 +17,7 @@ fn a_mistake_in_a_manifest_is_named_with_its_field_and_value() {
     let version = pack(manifest("1.x", "local.user.clock"));
     let id = pack(manifest("1.0.0", "My Clock"));
     fs::remove_dir_all(&folder).unwrap();
-    assert!(version.starts_with("error: ") && version.contains("manifest.json") && version.contains("version") && version.contains("1.x"), "{version}");
-    assert!(id.contains("manifest.json") && id.contains("id") && id.contains("My Clock"), "{id}");
+    assert!(version.starts_with("error: ") && version.contains("manifest.json"), "{version}");
+    assert!(version.contains(r#""version" is wrong: "1.x" isn't a valid version. Use three numbers separated by dots, for example 1.0.0"#), "{version}");
+    assert!(id.contains("manifest.json") && id.contains(r#""id" is wrong: "My Clock" isn't a package id"#), "{id}");
 }

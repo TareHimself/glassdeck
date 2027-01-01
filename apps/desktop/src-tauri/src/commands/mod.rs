@@ -56,7 +56,7 @@ pub(crate) async fn pick(app: AppHandle, show: impl FnOnce(FileDialogBuilder<tau
 pub(crate) fn select_argument(path: &Path) -> std::io::Result<String> {
     let path = path.display().to_string();
     if path.contains('"') {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{path:?} has a quote, so it isn't a path")));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{path:?} isn't a valid path, because it has a quote in it")));
     }
     Ok(format!("/select,\"{path}\""))
 }

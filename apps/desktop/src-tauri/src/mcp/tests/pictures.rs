@@ -185,7 +185,7 @@ fn an_ai_sees_every_kind_of_background_as_big_as_the_key_area() {
         }
         let seen = picture(ai, json!({ "target": image, "keys": [{ "key": "J" }] })).await.unwrap();
         assert!(seen.size() == PANEL && near(seen.middle(), [200, 40, 90]));
-        assert!(seen.about["notes"][0].as_str().unwrap().contains("doesn't hear keys"));
+        assert!(seen.about["notes"][0].as_str().unwrap().contains("doesn't get key presses"));
     });
 }
 
@@ -722,6 +722,17 @@ fn key_effects_and_canvases_read_the_id_of_a_pressed_key() {
 }
 
 #[test]
+fn an_ai_reads_that_the_keys_of_a_broken_layer_couldnt_be_drawn() {
+    let room = Room::new("area-broken-layer");
+    add_sample(&room.library(), "key-sets/media");
+    add_layer(&room.library(), "music", &layer("Music", &json!({ MEDIA: {} }), &json!({ "F7": { "set": MEDIA, "id": "nope", "type": "visual" } })));
+    with_ai(&room, async |ai| {
+        let refused = key_area(ai, json!({ "start_from": "empty", "layers": ["layer.local.user.music"] })).await.map(|_| ()).unwrap_err();
+        assert!(refused.contains("couldn't draw the keys") && refused.contains("nope"), "{refused}");
+    });
+}
+
+#[test]
 fn an_ai_reads_the_error_of_a_key_set_that_fn_hides_at_once() {
     let room = Room::new("area-hidden-error");
     for script in ["script.actions.play.on_pressed(function() error(\"no more\") end)", "error(\"no more\")"] {
@@ -778,7 +789,7 @@ fn an_ai_is_told_what_the_picture_leaves_out_or_the_keyboard_would_refuse() {
     with_ai(&room, async |ai| {
         let under = key_area(ai, json!({})).await.unwrap();
         assert!(near(under.at(BEHIND_KEYS.0, BEHIND_KEYS.1), PHOTO));
-        assert_eq!(under.about["notes"], json!(["the live stream desk is left out, so the background under it shows"]));
+        assert_eq!(under.about["notes"], json!(["the live stream desk is left out, so you see the background under it"]));
         let own = key_area(ai, json!({ "background": { "package": "background.local.user.other" } })).await.unwrap();
         assert_eq!(own.about["notes"], json!([]));
         let widget = |x: u32, fill: &str| json!({ "package": "widget.local.user.clock", "x": x, "y": 0, "w": 320, "h": 160, "options": { "fill": fill } });

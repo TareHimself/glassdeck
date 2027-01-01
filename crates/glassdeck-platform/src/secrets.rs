@@ -48,7 +48,7 @@ impl fmt::Display for SecretError {
             }
             Self::NotText { secret } => write!(f, "{secret} isn't text"),
             Self::System { doing, secret, error } => write!(f, "couldn't {doing} {secret}: {error}"),
-            Self::Poisoned => f.write_str("a thread panicked while it held the secrets"),
+            Self::Poisoned => f.write_str("a thread panicked while it used the secrets"),
             Self::Unsupported => write!(f, "secrets aren't supported on {} yet", std::env::consts::OS),
         }
     }

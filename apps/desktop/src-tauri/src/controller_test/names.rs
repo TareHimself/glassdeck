@@ -40,7 +40,7 @@ pub fn names(given: Option<&[String]>, library: &Path, app: &dyn RunningApp) -> 
                 }
                 names.insert(layer.title);
             }
-            Err(e) => notes.push(format!("the name of the Controlled layer {id} isn't known: {e:#}")),
+            Err(e) => notes.push(format!("couldn't read the name of the Controlled layer {id}: {e:#}")),
         }
     }
     Ok(Names { names, notes })

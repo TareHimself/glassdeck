@@ -99,8 +99,8 @@ struct CheckedCode {
 }
 
 fn check_code(id: &str, folder: &Path, code: &Code, native: &Path) -> Result<CheckedCode> {
-    let luau = LuauChecker::load(native).context("the type checker couldn't start")?;
-    let slang = || Slang::load(native).context("the shader compiler couldn't start");
+    let luau = LuauChecker::load(native).context("couldn't start the type checker")?;
+    let slang = || Slang::load(native).context("couldn't start the shader compiler");
     let found = match code {
         Code::Widget => pack::widget_problems(&luau, folder),
         Code::ScriptEffect => pack::effect_problems(&luau, folder),

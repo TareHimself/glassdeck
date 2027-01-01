@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn a_wrong_field_is_named_with_its_value_and_line() {
         for (from, to, line, says) in [
-            ("1.0.0", "1.x", 5, "line 5: \"version\" is wrong: \"1.x\" isn't a version. Use three numbers, for example 1.0.0"),
+            ("1.0.0", "1.x", 5, "line 5: \"version\" is wrong: \"1.x\" isn't a valid version. Use three numbers separated by dots, for example 1.0.0"),
             ("local.user.clock", "Clock", 3, "line 3: \"id\" is wrong: \"Clock\" isn't a package id. Use three parts with a to z, 0 to 9 and -, for example local.user.clock"),
             ("\"Clock\"", "5", 4, "line 4: \"title\" is wrong: invalid type: integer `5`, expected a string"),
             ("\"widget\"", "\"wigdet\"", 6, "line 6: \"type\" is wigdet, but it must be one of background, widget, effect, key_set, controller, layer"),

@@ -448,7 +448,7 @@ fn step(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
             script.frame(time, delta, r.index, now)?;
             if !r.started {
                 let unwritten = script.unwritten();
-                ensure!(unwritten.is_empty(), "keyboard.luau never wrote these inputs: {}", unwritten.join(", "));
+                ensure!(unwritten.is_empty(), "keyboard.luau didn't set these inputs: {}", unwritten.join(", "));
             }
             script.take_changes()
         }
@@ -529,7 +529,7 @@ pub(crate) fn compile<'a>(slang: &Slang, files: &'a [SourceFile]) -> Result<Comp
 }
 
 fn sources_of(files: &[SourceFile]) -> Result<CanvasSources<'_>> {
-    let shader = files.iter().find(|f| f.name == CANVAS_SOURCE).map(|f| f.text.as_str()).with_context(|| format!("there's no {CANVAS_SOURCE}"))?;
+    let shader = files.iter().find(|f| f.name == CANVAS_SOURCE).map(|f| f.text.as_str()).with_context(|| format!("{CANVAS_SOURCE} is missing"))?;
     Ok(CanvasSources {
         shader,
         path: CANVAS_SOURCE,
@@ -728,7 +728,7 @@ fn restart(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
 /// 0RGB pixels as JPEG bytes, scaled down to at most `max_width`.
 fn jpeg_bytes(pixels: &[u32], (width, height): (u32, u32), max_width: u32) -> Result<Vec<u8>> {
     let rgb: Vec<u8> = pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
-    let mut image = RgbImage::from_raw(width, height, rgb).context("the frame isn't its size")?;
+    let mut image = RgbImage::from_raw(width, height, rgb).context("the frame's data doesn't match its size")?;
     if width > max_width {
         image = image::imageops::thumbnail(&image, max_width, height * max_width / width);
     }

@@ -70,7 +70,7 @@ impl Selection {
         let runs_on = match lines.next().map(str::trim) {
             None => RunsOn::Keyboard,
             Some(ON_HOST) => RunsOn::Host,
-            Some(other) => bail!("the remembered background runs on {other:?}, which isn't a place"),
+            Some(other) => bail!("the saved background has an unknown place to run: {other:?}"),
         };
         Self::parse(name, runs_on)
     }
@@ -161,8 +161,8 @@ pub enum ScreenError {
 impl fmt::Display for ScreenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoStreamToEnd => write!(f, "a stream ended while none owned the screen"),
-            Self::NoBackgroundRunning => write!(f, "a background stopped while none was running"),
+            Self::NoStreamToEnd => write!(f, "a stream ended, but no stream was on screen"),
+            Self::NoBackgroundRunning => write!(f, "a background stopped, but none was running"),
         }
     }
 }

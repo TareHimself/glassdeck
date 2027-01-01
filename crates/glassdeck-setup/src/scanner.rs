@@ -130,7 +130,7 @@ fn request(pipe: &mut impl Pipe, command: Command, payload: &[u8]) -> Result<(Re
         .receive()
         .context("reading the zero-length packet that ends the answer")?;
     if !end.is_empty() {
-        bail!("the answer ran {} bytes past its packets", end.len());
+        bail!("the answer is {} bytes longer than its packets", end.len());
     }
     Ok(answer)
 }
@@ -165,7 +165,7 @@ const PROFILE_FILE: [u8; 4] = 0u32.to_le_bytes();
 fn acked(pipe: &mut impl Pipe, command: Command, payload: &[u8]) -> Result<Vec<u8>> {
     match request(pipe, command, payload)? {
         (Reply::Ack, data) => Ok(data),
-        (Reply::Nak, _) => bail!("the key scanner refused {command:?}"),
+        (Reply::Nak, _) => bail!("the key scanner rejected {command:?}"),
     }
 }
 
@@ -185,7 +185,7 @@ fn firmware_version(pipe: &mut impl Pipe) -> Result<String> {
 
 fn runtime_state(pipe: &mut impl Pipe) -> Result<Option<RuntimeState>> {
     optional(pipe, Command::GetRuntimeState)?
-        .map(|data| RuntimeState::parse(&data).context("a runtime state that isn't 12 bytes"))
+        .map(|data| RuntimeState::parse(&data).context("the runtime state must be 12 bytes"))
         .transpose()
 }
 
@@ -213,7 +213,7 @@ impl std::fmt::Display for LastCrash {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.record {
             Ok(record) => record.fmt(f),
-            Err(why) => write!(f, "crashed, but the record of it is damaged: {why}"),
+            Err(why) => write!(f, "crashed, but the crash record is damaged: {why}"),
         }
     }
 }
@@ -241,9 +241,9 @@ pub fn key_travel() -> Result<TravelRead> {
     let Some(data) = optional(&mut pipe, Command::GetKeyTravel)? else {
         return Ok(TravelRead::NotReported { firmware });
     };
-    let answer = KeyTravelAnswer::parse(&data).context("a key travel answer that doesn't read")?;
+    let answer = KeyTravelAnswer::parse(&data).context("couldn't read the key travel answer")?;
     let keys = answer.keys().collect();
-    let state = runtime_state(&mut pipe)?.context("a key scanner that reports key travel but not its runtime state")?;
+    let state = runtime_state(&mut pipe)?.context("the key scanner reports key travel, but not its runtime state")?;
     Ok(TravelRead::Keys { keys, actuation_mode: state.actuation_mode })
 }
 
@@ -459,7 +459,7 @@ impl Backup {
         let manifest =
             Manifest::parse(&fs::read_to_string(&manifest_path).with_context(|| {
                 format!(
-                    "reading {} (a folder without it is an unfinished backup)",
+                    "reading {} (if it's missing, the backup isn't finished)",
                     manifest_path.display()
                 )
             })?)?;
@@ -471,7 +471,7 @@ impl Backup {
             bail!("the flash dump doesn't match its manifest; it's damaged or from another backup");
         }
         let calibration = flash_image::factory_calibration(partition(&flash))
-            .context("the flash dump's factory calibration")?;
+            .context("reading the factory calibration in the flash dump")?;
         for (name, stored) in [
             (CALIBRATION_INFO, &calibration.info),
             (CALIBRATION_FACTORS, &calibration.factors),
@@ -571,7 +571,7 @@ fn save_settings(
         CommandSet::Keyglass => ProfileSettings::parse_export(&profiles),
     };
     if let Err(e) = parsed {
-        bail!("the profile settings don't parse: {e:?}");
+        bail!("couldn't read the profile settings: {e:?}");
     }
     save(
         "profile_settings.bin",
@@ -584,7 +584,7 @@ fn save_settings(
         CommandSet::Keyglass => optional(pipe, Command::PressRefinementStatus)?,
     };
     let refinement = status
-        .map(|s| RefinementState::parse(&s).context("an unreadable refinement status"))
+        .map(|s| RefinementState::parse(&s).context("couldn't read the refinement status"))
         .transpose()?;
     match refinement {
         Some(RefinementState::Installed { .. }) => {
@@ -662,7 +662,7 @@ fn save_flash_backup(
 ) -> Result<Manifest> {
     let flash = read_flash(rom, 0, FLASH_SIZE, notes)?;
     let cal = flash_image::factory_calibration(partition(&flash))
-        .context("the flash dump's factory calibration")?;
+        .context("reading the factory calibration in the flash dump")?;
     write_new(&dir.join(FLASH_DUMP), &flash, notes)?;
     write_new(&dir.join(CALIBRATION_INFO), &cal.info, notes)?;
     write_new(&dir.join(CALIBRATION_FACTORS), &cal.factors, notes)?;
@@ -678,7 +678,7 @@ fn save_flash_backup(
         calibration_version: cal.calibration.version,
     };
     write_new(&dir.join(MANIFEST), manifest.encode().as_bytes(), notes)?;
-    Backup::load(dir).context("checking the backup just written")?;
+    Backup::load(dir).context("checking the new backup")?;
     Ok(manifest)
 }
 
@@ -728,7 +728,7 @@ fn enter_bootloader(pipe: &mut impl Pipe, notes: Notes) -> Result<()> {
     );
     // The firmware answers, then reboots 50 ms later; losing the answer to the reboot is fine.
     match request(pipe, Command::EnterBootloader, &[]) {
-        Ok((Reply::Nak, _)) => bail!("the key scanner refused to enter its boot ROM"),
+        Ok((Reply::Nak, _)) => bail!("the key scanner didn't enter its boot ROM"),
         Ok((Reply::Ack, _)) | Err(_) => Ok(()),
     }
 }
@@ -743,7 +743,7 @@ fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Result<Option<T>>) -> Resu
         }
         sleep(POLL);
     }
-    bail!("{what} didn't appear within {BOOT_ROM_WAIT:?}")
+    bail!("{what} wasn't found within {BOOT_ROM_WAIT:?}")
 }
 
 /// Waits for the firmware to answer. It can't be opened until Windows has set it up.
@@ -753,7 +753,7 @@ fn wait_for_firmware(what: &str) -> Result<UsbPipe> {
         match UsbPipe::open() {
             Ok(pipe) => return Ok(pipe),
             Err(e) if start.elapsed() >= BOOT_ROM_WAIT => {
-                return Err(e.context(format!("{what} didn't appear within {BOOT_ROM_WAIT:?}")));
+                return Err(e.context(format!("{what} wasn't found within {BOOT_ROM_WAIT:?}")));
             }
             Err(_) => sleep(POLL),
         }
@@ -912,10 +912,10 @@ fn refuse_write(calibration: &LiveCalibration) -> Option<String> {
     match calibration {
         LiveCalibration::Same => None,
         LiveCalibration::Different => Some(
-            "this keyboard's factory calibration isn't the one in the backup, so it's another keyboard".into(),
+            "this keyboard's factory calibration isn't the one in the backup, so the backup is from another keyboard".into(),
         ),
         LiveCalibration::Lost(why) => Some(format!(
-            "this keyboard's factory calibration can't be read ({why}). If it's been lost, \
+            "this keyboard's factory calibration can't be read ({why}). If it's lost, \
              `glassdeck scanner restore-calibration` puts it back"
         )),
     }
@@ -929,7 +929,7 @@ fn refuse_recovery(calibration: &LiveCalibration) -> Option<String> {
             "this keyboard still has the backup's factory calibration, so there's nothing to put back".into(),
         ),
         LiveCalibration::Different => Some(
-            "this keyboard has a working factory calibration that isn't the backup's, so it's left alone".into(),
+            "this keyboard has a working factory calibration that isn't the backup's, so it isn't changed".into(),
         ),
     }
 }
@@ -948,7 +948,7 @@ fn refuse_firmware_only(live_partition: &[u8]) -> Option<String> {
     };
     Keymap::parse(&keymap).err().map(|e| {
         format!(
-            "the keymap in flash isn't one the stock firmware reads ({e:?}), so the backup's firmware would start with no keymap. Add --settings to put the backup's keymap and profiles back too"
+            "the stock firmware can't read the keymap in flash ({e:?}), so it would start without a keymap. Add --settings to put the backup's keymap and profiles back too"
         )
     })
 }
@@ -1432,7 +1432,7 @@ pub mod tests {
         assert_eq!(damaged.record, Err(ParseError::Checksum));
         assert_eq!(
             damaged.to_string(),
-            "crashed, but the record of it is damaged: the crash record's checksum doesn't match"
+            "crashed, but the crash record is damaged: the crash record's checksum doesn't match"
         );
     }
 

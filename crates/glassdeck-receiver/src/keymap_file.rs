@@ -37,7 +37,7 @@ impl KeymapFile {
         self.modified = modified;
         match read(&self.path, self.variant) {
             Ok(keymap) => {
-                println!("Key labels from {} again: it changed", self.path.display());
+                println!("Key labels: loaded {} again, because it changed", self.path.display());
                 Some(keymap)
             }
             Err(e) => {

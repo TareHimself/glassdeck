@@ -101,7 +101,7 @@ impl Encoder {
         };
         match status {
             OK => AstcImage::new(block, width, height, blocks),
-            INVALID_ARGUMENT => bail!("astcenc refused a {width}x{height} picture"),
+            INVALID_ARGUMENT => bail!("astcenc rejected a {width}x{height} picture"),
             other => bail!("astcenc failed with status {other}"),
         }
     }

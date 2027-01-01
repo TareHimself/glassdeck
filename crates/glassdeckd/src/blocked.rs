@@ -17,7 +17,7 @@ pub struct BlockedPackages {
 impl BlockedPackages {
     pub fn open(file: PathBuf, changed: impl Fn(&[Blocked]) + Send + Sync + 'static) -> Self {
         let list = BlockList::open(&file).unwrap_or_else(|e| {
-            eprintln!("error: forgetting which packages are blocked: {e:#}");
+            eprintln!("error: couldn't read the list of blocked packages, so none are blocked: {e:#}");
             BlockList::empty(file)
         });
         Self { list: Mutex::new(list), changed: Box::new(changed) }
@@ -39,11 +39,11 @@ impl BlockedPackages {
                 return false;
             }
             if let Err(e) = list.save() {
-                eprintln!("error: saving which packages are blocked, so they'd be tried again after a restart: {e:#}");
+                eprintln!("error: saving which packages are blocked: {e:#}; they run again after a restart");
             }
             list.all()
         };
-        println!("Blocked: {} was made for API {}, and crashed: {error}", package.package, package.made_for);
+        println!("Blocked: {}, made for API {}, crashed: {error}", package.package, package.made_for);
         (self.changed)(&all);
         true
     }

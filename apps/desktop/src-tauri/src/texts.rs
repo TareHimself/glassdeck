@@ -14,7 +14,7 @@ pub const PICTURE_FILES: &str = "Picture";
 pub const BACKUP_FILES: &str = "Backup";
 pub const ZIP_FILES: &str = "Zip";
 
-pub const NO_APPDATA: &str = "Glassdeck can't start because Windows doesn't say where your AppData folder is. Sign out of Windows, sign in and try again.";
+pub const NO_APPDATA: &str = "Glassdeck can't start because it couldn't find your AppData folder. Sign out of Windows, sign in and try again.";
 pub const PRIVATE_COPY: &str = "Glassdeck can't start from inside another app. Open it from the Start menu instead.";
 
 pub fn data_folder_unusable(folder: &Path) -> String {

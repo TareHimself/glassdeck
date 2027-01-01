@@ -64,7 +64,7 @@ pub fn attach(address: SocketAddr, token: &str, name: &str, mode: Mode, codec: C
     match ToProgram::read_from(&mut socket)? {
         Some(ToProgram::Welcome) => {}
         Some(ToProgram::Refused { reason }) => return Err(Error::Refused(reason)),
-        Some(_) => return Err(Error::OutOfTurn("a request before Welcome")),
+        Some(_) => return Err(Error::OutOfTurn("Welcome must come before any request")),
         None => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
     }
     let sender = Sender(Arc::new(Mutex::new(socket.try_clone()?)));

@@ -387,7 +387,7 @@ impl Ui {
     fn in_box(&self, draw: &Function, size: (f32, f32), call: CallBox) -> Result<Vec<Item>> {
         self.scopes_mut(|scopes| scopes.push(Scope { size, items: Vec::new(), open: Vec::new() }))?;
         let result = call(draw, BoxSize(size));
-        let scope = self.scopes_mut(|scopes| scopes.pop())?.context("the box's scope is gone")?;
+        let scope = self.scopes_mut(|scopes| scopes.pop())?.context("the box is already finished")?;
         result?;
         Ok(scope.items)
     }
@@ -409,7 +409,7 @@ impl Ui {
         let mut state = self.0.borrow_mut();
         let cost = state.cost.saturating_add(CALL_COST).saturating_add(more);
         if cost > MAX_DRAW_COST {
-            return Err(mlua::Error::runtime(format!("ui:{method}: that's too much to draw at once")));
+            return Err(mlua::Error::runtime(format!("ui:{method}: too much to draw at once")));
         }
         state.cost = cost;
         Ok(())
@@ -447,7 +447,7 @@ impl Ui {
         self.spend(method, leaf_cost(&leaf))?;
         let mut state = self.0.borrow_mut();
         let scope = state.scopes.as_mut().and_then(|scopes| scopes.last_mut()).ok_or_else(|| outside(method))?;
-        let open = scope.open.last_mut().ok_or_else(|| mlua::Error::runtime(format!("ui:{method}: only inside a row, column or stack")))?;
+        let open = scope.open.last_mut().ok_or_else(|| mlua::Error::runtime(format!("ui:{method} only works inside a row, column or stack")))?;
         open.children.push(Node::Leaf { placement, leaf });
         Ok(())
     }
@@ -493,7 +493,7 @@ impl Ui {
         let built = build.call::<()>(());
         let mut state = self.0.borrow_mut();
         let scope = state.scopes.as_mut().and_then(|scopes| scopes.last_mut()).ok_or_else(|| outside(method))?;
-        let open = scope.open.pop().ok_or_else(|| mlua::Error::runtime(format!("ui:{method}: its container is gone")))?;
+        let open = scope.open.pop().ok_or_else(|| mlua::Error::runtime(format!("ui:{method}: its container is already finished")))?;
         built?;
         let node = Node::Container { placement: open.placement, arrange: open.arrange, decor: open.shell, children: open.children };
         match scope.open.last_mut() {
@@ -763,7 +763,7 @@ impl UserData for Ui {
                 let (cx, cy) = xy(&center).map_err(|e| mlua::Error::runtime(format!("ui:arc: center: {e}")))?;
                 let opts = options_table("arc", opts)?;
                 if let Some(number) = [r, from, to].into_iter().find(|number| !number.is_finite()) {
-                    return Err(mlua::Error::runtime(format!("ui:arc: {number} isn't a number it can use")));
+                    return Err(mlua::Error::runtime(format!("ui:arc: {number} isn't a finite number")));
                 }
                 let o = Opts::new("arc", opts, &["width", "color"])?;
                 let command =
@@ -872,7 +872,7 @@ impl Opts {
 
     fn optional_number(&self, key: &str) -> mlua::Result<Option<f32>> {
         match self.get::<f32>(key)? {
-            Some(number) if !number.is_finite() => Err(self.error(format!("{key}: {number} isn't a number it can use"))),
+            Some(number) if !number.is_finite() => Err(self.error(format!("{key}: {number} isn't a finite number"))),
             number => Ok(number),
         }
     }
@@ -888,7 +888,7 @@ impl Opts {
     fn font_size(&self) -> mlua::Result<TextSize> {
         match self.get::<Value>("font_size")? {
             Some(Value::String(s)) if s.to_str()?.as_ref() == "fill" => Ok(TextSize::Fill),
-            Some(Value::String(s)) => Err(self.error(format!("font_size {:?} is not a number or \"fill\"", s.to_str()?.as_ref()))),
+            Some(Value::String(s)) => Err(self.error(format!("font_size must be a number or \"fill\", not {:?}", s.to_str()?.as_ref()))),
             _ => Ok(TextSize::Px(self.text_size("font_size")?.unwrap_or(16.0))),
         }
     }
@@ -947,7 +947,7 @@ impl Opts {
             "wrap" => Overflow::Wrap { lines: self.get::<u32>("lines")?, line_height: self.number("line_height", 1.2)?, height },
             "scroll" => Overflow::Scroll { speed: self.number("speed", 30.0)?, pause: self.number("pause", 1.5)? },
             "clip" => Overflow::Clip,
-            other => return Err(self.error(format!("overflow {other:?} is not ellipsis, shrink, wrap, scroll or clip"))),
+            other => return Err(self.error(format!("overflow must be ellipsis, shrink, wrap, scroll or clip, not {other:?}"))),
         })
     }
 
@@ -964,11 +964,11 @@ impl Opts {
     fn effect(&self) -> mlua::Result<Effect> {
         let alpha = self.number("alpha", 1.0)?;
         if !(0.0..=1.0).contains(&alpha) {
-            return Err(self.error(format!("alpha: {alpha} isn't between 0 and 1")));
+            return Err(self.error(format!("alpha must be between 0 and 1, not {alpha}")));
         }
         let scale = self.number("scale", 1.0)?;
         if scale <= 0.0 {
-            return Err(self.error(format!("scale: {scale} isn't above 0")));
+            return Err(self.error(format!("scale must be above 0, not {scale}")));
         }
         Ok(Effect { alpha, rotate: self.number("rotate", 0.0)?, scale, clip: self.get::<bool>("clip")?.unwrap_or(false) })
     }
@@ -1064,7 +1064,7 @@ impl Opts {
     fn container_size(&self, whole: (f32, f32)) -> mlua::Result<(Length, Length)> {
         match self.get::<Value>("size")? {
             Some(Value::String(s)) if s.to_str()?.as_ref() == "fit" => Ok((Length::Fit, Length::Fit)),
-            Some(Value::String(s)) => Err(self.error(format!("size {:?} is not a number, a vector or \"fit\"", s.to_str()?.as_ref()))),
+            Some(Value::String(s)) => Err(self.error(format!("size must be a number, a vector or \"fit\", not {:?}", s.to_str()?.as_ref()))),
             _ => {
                 let (w, h) = self.pair("size")?.unwrap_or(whole);
                 Ok((Length::Px(w), Length::Px(h)))
@@ -1096,7 +1096,7 @@ impl Opts {
                 right: self.optional_number("right")?,
                 bottom: self.optional_number("bottom")?,
             }),
-            Some(other) => return Err(self.error(format!("position {other:?} is not \"absolute\""))),
+            Some(other) => return Err(self.error(format!("position must be \"absolute\", not {other:?}"))),
         };
         Ok(Placement {
             w: self.length("w")?.unwrap_or(Length::Fit),
@@ -1437,7 +1437,7 @@ mod tests {
         assert!(error("ui:rect({ fill = color.linear({ color.hex('#ff0000') }) })").contains("two colours or more"));
         assert!(error("ui:rect({ fill = color.linear({ color.hex('#ff0000'), 3 }) })").contains("not a number"));
         assert!(error("ui:rect({ fill = { kind = 'conic', colors = { color.hex('#fff'), color.hex('#000') } } })").contains("isn't a gradient"));
-        assert!(error("ui:rect({ fill = true })").contains("a colour is a Color, not a boolean"));
+        assert!(error("ui:rect({ fill = true })").contains("a colour must be a Color, such as color.hex(\"#ffffff\"), not a boolean"));
     }
 
     #[test]
@@ -1446,7 +1446,7 @@ mod tests {
             let error = error(&format!("ui:rect({options})"));
             assert!(error.contains("such as color.hex(\"#ffffff\"), not a string"), "{options}: {error}");
         }
-        assert!(error("ui:text('hi', { color = '#ffffff' })").contains("color: a colour is a Color"));
+        assert!(error("ui:text('hi', { color = '#ffffff' })").contains("color: a colour must be a Color"));
     }
 
     #[test]
@@ -1469,7 +1469,7 @@ mod tests {
     #[test]
     fn path_mistakes_fail_loudly() {
         let square = "path.rect(vector.zero, 1)";
-        assert!(error("ui:path(path.svg('M0 0 L'), { fill = color.hex('#ff0000') })").contains("isn't SVG path data"));
+        assert!(error("ui:path(path.svg('M0 0 L'), { fill = color.hex('#ff0000') })").contains("invalid SVG path data"));
         assert!(error("ui:path('M0 0 L1 1', { fill = color.hex('#ff0000') })").contains("give it a path"));
         assert!(error(&format!("ui:path({square})")).contains("a fill, a stroke or both"));
         assert!(error(&format!("ui:path({square}, {{ fill = color.hex('#ff0000'), viewbox = {{ size = vector.create(0, 10) }} }})")).contains("above 0"));

@@ -231,7 +231,7 @@ mod link_version {
             Written::Text(text) => LinkVersion::parse(&text)
                 .map(BuildLink::Released)
                 .or_else(|| older(&text))
-                .ok_or_else(|| de::Error::custom(format!("a Link version is release+wire, not {text:?}"))),
+                .ok_or_else(|| de::Error::custom(format!("a Link version must be written as release+wire, not {text:?}"))),
             Written::Major(major) => Ok(BuildLink::Older { major, minor: 0 }),
         }
     }

@@ -763,7 +763,7 @@ mod tests {
         use glassdeck_widget::PackageScript as _;
         let running = glassdeck_widget::layer_script::LayerScript::start(installed, glassdeck_layout::Variant::Ansi, glassdeck_luau::no_print());
         let error = running.error().unwrap().headline();
-        assert_eq!(error, "keyboard.luau:3: combat is a fixed sub-layer, so a script can't fill it: only a dynamic one has set_keys");
+        assert_eq!(error, "keyboard.luau:3: combat is a fixed sub-layer. Only a dynamic sub-layer has set_keys");
         drop(running);
         std::fs::remove_dir_all(folder).unwrap();
     }

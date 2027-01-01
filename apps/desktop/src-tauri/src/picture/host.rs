@@ -29,7 +29,7 @@ impl RunningHost {
         let options = serde_json::Map::new();
         let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print: log.printer(&id), wake: None, options: &options };
         let side = start_host(deck, start).unwrap_or_else(|e| {
-            log.error(&id, &e.context("host.luau didn't start"));
+            log.error(&id, &e.context("couldn't start host.luau"));
             None
         });
         Self { id, side, focused_app: focused_app(&log).flatten(), log }

@@ -69,7 +69,7 @@ pub fn connect() -> Result<Arc<dyn Connection>> {
     let Function { interface, out, input } = open()?;
     let sending = interface.endpoint::<Bulk, Out>(out).context("opening the endpoint to the keyboard")?;
     let mut receiving = interface.endpoint::<Bulk, In>(input).context("opening the endpoint from the keyboard")?;
-    drop_old_data(&mut receiving).context("dropping what's left of the last session")?;
+    drop_old_data(&mut receiving).context("clearing data from the last session")?;
     let request = ControlOut {
         control_type: ControlType::Vendor,
         recipient: Recipient::Interface,
@@ -193,7 +193,7 @@ fn cancel<D: EndpointDirection>(endpoint: &mut Endpoint<Bulk, D>) {
     let until = Instant::now() + CANCELLED;
     while endpoint.pending() > 0 {
         if endpoint.wait_next_complete(until.saturating_duration_since(Instant::now())).is_none() {
-            eprintln!("USB link: {} cancelled transfers haven't come back", endpoint.pending());
+            eprintln!("USB link: {} cancelled transfers haven't finished", endpoint.pending());
             return;
         }
     }

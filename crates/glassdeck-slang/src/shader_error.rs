@@ -31,7 +31,7 @@ impl ShaderError {
 
 impl fmt::Display for ShaderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.diagnostics.is_empty() { write!(f, "Slang failed without saying why ({:?})", self.status) } else { f.write_str(&self.diagnostics) }
+        if self.diagnostics.is_empty() { write!(f, "Slang failed without an error message ({:?})", self.status) } else { f.write_str(&self.diagnostics) }
     }
 }
 

@@ -33,7 +33,7 @@ enum Written {
 const MAX_SHAPE_DEPTH: usize = 32;
 
 fn too_deep() -> String {
-    format!("this nests more than {MAX_SHAPE_DEPTH} levels deep")
+    format!("this type is nested more than {MAX_SHAPE_DEPTH} levels deep")
 }
 
 fn tokens(source: &str) -> Result<Vec<Spanned>, Problem> {
@@ -64,7 +64,7 @@ fn tokens(source: &str) -> Result<Vec<Spanned>, Problem> {
                 }
                 advance(&mut i, &mut line, &mut column);
                 if block && i >= chars.len() {
-                    return Err(Problem { line: start_line, column: start_column, message: "this comment is never closed with ]]".into() });
+                    return Err(Problem { line: start_line, column: start_column, message: "this comment is missing its closing ]]".into() });
                 }
             }
         } else if c.is_ascii_alphabetic() || c == '_' {
@@ -165,12 +165,12 @@ impl Parser {
             }
         };
         if self.is('|') || self.is('&') {
-            return Err(Self::problem(self.peek(), "a message has one shape: no | or &"));
+            return Err(Self::problem(self.peek(), "a message can only have one type, so | and & aren't allowed"));
         }
         if self.is('?') {
             let at = self.next();
             if self.is('?') {
-                return Err(Self::problem(&at, "one '?' is enough"));
+                return Err(Self::problem(&at, "use only one '?'"));
             }
             return Ok(Written::Optional(Box::new(base)));
         }
@@ -183,7 +183,7 @@ impl Parser {
         loop {
             let (field, at) = self.name("a field name")?;
             if fields.iter().any(|(f, _)| *f == field) {
-                return Err(Self::problem(&at, format!("{field} is already a field here")));
+                return Err(Self::problem(&at, format!("the field {field} is already declared")));
             }
             self.symbol(':')?;
             fields.push((field, self.written(depth)?));
@@ -214,11 +214,11 @@ fn item(p: &mut Parser) -> Result<Item, Problem> {
             true
         }
         Token::Name(word) if word == "type" => false,
-        _ => return Err(Parser::problem(&start, "only `type` and `export type` lines belong in bridge.luau")),
+        _ => return Err(Parser::problem(&start, "bridge.luau can only have `type` and `export type` lines")),
     };
     let (name, at) = p.name("a name")?;
     if p.is('<') {
-        return Err(Parser::problem(p.peek(), "a named shape can't take type parameters"));
+        return Err(Parser::problem(p.peek(), "a named type can't have type parameters"));
     }
     p.symbol('=')?;
     if !exported {
@@ -228,7 +228,7 @@ fn item(p: &mut Parser) -> Result<Item, Problem> {
     let kind = ScriptKind::ALL
         .into_iter()
         .find(|k| k.wrapper() == wrapper)
-        .ok_or_else(|| Parser::problem(&wrapper_at, format!("{wrapper} isn't a kind of message: use KeyboardState, KeyboardEvent or HostEvent")))?;
+        .ok_or_else(|| Parser::problem(&wrapper_at, format!("{wrapper} isn't a type of message. Use KeyboardState, KeyboardEvent or HostEvent")))?;
     p.symbol('<')?;
     let written = p.written(0)?;
     p.symbol('>')?;
@@ -259,7 +259,7 @@ impl Resolver<'_> {
                 let problem = |message: String| Problem { line: *line, column: *column, message };
                 let Some(named) = self.shapes.get(name) else {
                     self.problems.push(problem(format!(
-                        "{name} isn't a type messages can carry: use number, boolean, string, Color, vector, {{ ... }} or a type declared here"
+                        "{name} can't be used in a message. Use number, boolean, string, Color, vector, {{ ... }} or a type declared here"
                     )));
                     return None;
                 };
@@ -370,11 +370,11 @@ export type skip = HostEvent<{}>
         let problems = parse(source).unwrap_err();
         let at: Vec<(u32, &str)> = problems.iter().map(|p| (p.line, p.message.as_str())).collect();
         assert_eq!(at.len(), 5, "{problems:#?}");
-        assert!(at[0].0 == 1 && at[0].1.starts_with("Date isn't a type"));
-        assert!(at[1].0 == 2 && at[1].1.starts_with("Signal isn't a kind of message"));
-        assert!(at[2].0 == 3 && at[2].1.contains("already a field"));
+        assert!(at[0].0 == 1 && at[0].1.starts_with("Date can't be used in a message"));
+        assert!(at[1].0 == 2 && at[1].1.starts_with("Signal isn't a type of message"));
+        assert!(at[2].0 == 3 && at[2].1.contains("already declared"));
         assert!(at[3].0 == 4 && at[3].1.contains("already a message"));
-        assert!(at[4].0 == 5 && at[4].1.starts_with("only `type`"));
+        assert!(at[4].0 == 5 && at[4].1.starts_with("bridge.luau can only have `type`"));
     }
 
     #[test]
@@ -384,7 +384,7 @@ export type skip = HostEvent<{}>
     }
 
     fn nests_too_deep(source: &str) -> bool {
-        parse(source).is_err_and(|problems| problems.iter().any(|p| p.message == "this nests more than 32 levels deep"))
+        parse(source).is_err_and(|problems| problems.iter().any(|p| p.message == "this type is nested more than 32 levels deep"))
     }
 
     #[test]

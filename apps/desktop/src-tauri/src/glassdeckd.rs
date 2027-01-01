@@ -92,7 +92,7 @@ impl Glassdeckd {
 
     async fn fetch<T: serde::de::DeserializeOwned>(&self, route: &str) -> Result<T, GlassdeckdError> {
         let reply = send(self.get(route)?).await?;
-        reply.json().await.map_err(|e| bad_answer(&format!("reading glassdeckd's answer to {route}"), e.into()))
+        reply.json().await.map_err(|e| bad_answer(&format!("reading the answer from glassdeckd to {route}"), e.into()))
     }
 
     pub async fn status(&self) -> Result<Status, GlassdeckdError> {
@@ -143,7 +143,7 @@ impl Glassdeckd {
     pub async fn put_theme(&self, push: &ThemePush) -> Result<ThemeApplied, GlassdeckdError> {
         let at = endpoint()?;
         let reply = send(self.http.put(format!("{}/theme", at.base)).bearer_auth(at.token).json(push)).await?;
-        reply.json().await.map_err(|e| bad_answer("reading glassdeckd's answer to a theme", e.into()))
+        reply.json().await.map_err(|e| bad_answer("reading the answer from glassdeckd to a theme", e.into()))
     }
 
     /// Relays `/events` to the frontend for as long as the app runs, reconnecting after each loss and starting
@@ -191,7 +191,7 @@ impl Glassdeckd {
             if started.elapsed() > START_LIMIT {
                 let limit = START_LIMIT.as_secs();
                 return Err(match child {
-                    Some(_) => format!("it didn't answer within {limit} seconds. Its log is {}", self.log.display()),
+                    Some(_) => format!("glassdeckd didn't answer within {limit} seconds. Its log is {}", self.log.display()),
                     None => format!("another glassdeckd is running, but it didn't answer within {limit} seconds"),
                 });
             }
@@ -224,7 +224,7 @@ impl Glassdeckd {
                         log_problems(&event);
                         emit(app, GlassdeckdUpdate::Message { event });
                     }
-                    Err(e) => return bad_answer("reading glassdeckd's events", anyhow::Error::from(e).context("an event that doesn't parse")),
+                    Err(e) => return bad_answer("reading glassdeckd's events", anyhow::Error::from(e).context("reading an event")),
                 }
             }
         }
@@ -272,7 +272,7 @@ fn spawn_daemon() -> Result<Child, String> {
     let app = std::env::current_exe().map_err(|e| format!("finding the app: {e}"))?;
     let program = app.with_file_name(format!("glassdeckd{}", std::env::consts::EXE_SUFFIX));
     if !program.is_file() {
-        return Err(format!("there's no {} beside the app", program.display()));
+        return Err(format!("{} is missing from the app's folder", program.display()));
     }
     let mut command = Command::new(&program);
     command.args(["run", "--log"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -286,7 +286,7 @@ async fn read_all(stderr: Option<ChildStderr>) -> String {
     if let Some(mut stderr) = stderr
         && let Err(e) = stderr.read_to_string(&mut said).await
     {
-        said.push_str(&format!("(reading what it said failed: {e})"));
+        said.push_str(&format!("(couldn't read its output: {e})"));
     }
     said
 }
@@ -296,7 +296,7 @@ fn why_it_stopped(code: Option<i32>, said: &str, log: &Path) -> String {
     let said = said.trim();
     if said.is_empty() {
         let code = code.map_or_else(|| "no exit code".to_owned(), |code| format!("exit code {code}"));
-        format!("it stopped as it started ({code}). Its log is {}", log.display())
+        format!("glassdeckd stopped while starting ({code}). Its log is {}", log.display())
     } else {
         said.strip_prefix("error: ").unwrap_or(said).to_owned()
     }
@@ -320,7 +320,7 @@ async fn refusal(reply: reqwest::Response) -> GlassdeckdError {
     let status = reply.status();
     match reply.json::<ApiError>().await {
         Ok(error) => refused(error),
-        Err(e) => bad_answer("reading glassdeckd's refusal", anyhow::Error::from(e).context(format!("HTTP {status} without an ApiError body"))),
+        Err(e) => bad_answer("reading the error from glassdeckd", anyhow::Error::from(e).context(format!("HTTP {status} without an ApiError body"))),
     }
 }
 
@@ -368,8 +368,8 @@ mod tests {
     fn a_glassdeckd_that_fails_as_it_starts_is_quoted() {
         let log = Path::new("logs/glassdeckd.log");
         assert_eq!(why_it_stopped(Some(1), "error: reading config.json: expected `,`\n", log), "reading config.json: expected `,`");
-        assert_eq!(why_it_stopped(Some(1), "  \n", log), "it stopped as it started (exit code 1). Its log is logs/glassdeckd.log");
-        assert_eq!(why_it_stopped(None, "", log), "it stopped as it started (no exit code). Its log is logs/glassdeckd.log");
+        assert_eq!(why_it_stopped(Some(1), "  \n", log), "glassdeckd stopped while starting (exit code 1). Its log is logs/glassdeckd.log");
+        assert_eq!(why_it_stopped(None, "", log), "glassdeckd stopped while starting (no exit code). Its log is logs/glassdeckd.log");
     }
 
     #[test]

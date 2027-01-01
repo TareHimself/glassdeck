@@ -396,7 +396,7 @@ mod tests {
             format!("{:#}", pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).err().expect("refused"))
         };
         assert!(refused("widget-flat-asset", "return {}", &[("face.svg", "<svg/>")]).contains("is in the wrong folder"));
-        assert!(refused("widget-bad-name", "return {}", &[("keyboard/Face.svg", "<svg/>")]).contains("can't name a resource"));
+        assert!(refused("widget-bad-name", "return {}", &[("keyboard/Face.svg", "<svg/>")]).contains("isn't a valid resource name"));
         let clash = refused("widget-clash", "return {}", &[("keyboard/rain.svg", "<svg/>"), ("keyboard/rain.png", "png")]);
         assert!(clash.contains("Rename one"), "{clash}");
     }
@@ -540,7 +540,7 @@ mod tests {
         assert!(error(r#""format": 1"#, r#""format": "deck 5""#).contains("\"format\" must be a number"));
         assert!(error(r#""format": 1"#, r#""deck": "a44f8ba5ba5d7a5d", "format": 1"#).contains("this is a .board, not a .deck"));
         assert!(error(r#""api": "0.3.0""#, r#""api": 1"#).contains("invalid type"));
-        assert!(error(r#""api": "0.3.0""#, r#""api": "1.0""#).contains("\"api\" is wrong: \"1.0\" isn't a version"));
+        assert!(error(r#""api": "0.3.0""#, r#""api": "1.0""#).contains("\"api\" is wrong: \"1.0\" isn't a valid version"));
         assert!(error(r#""details": { "format": 1,"#, r#""details": {"#).contains("\"details.format\" must be a number"));
         assert!(error(r#""size": { "w": 240"#, r#""size": { "w": 1240"#).contains("must be between min and max"));
         assert!(error(r#""type": "widget""#, r#""type": "background""#).contains("must be canvas, video or image"));

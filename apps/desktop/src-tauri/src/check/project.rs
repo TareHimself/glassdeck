@@ -29,13 +29,13 @@ impl Project {
 
     /// `folder` is one package, or has packages in it.
     pub fn folder(folder: &Path) -> Result<Self> {
-        ensure!(folder.is_dir(), "there is no folder {}", folder.display());
+        ensure!(folder.is_dir(), "folder {} not found", folder.display());
         if folder.join(MANIFEST).is_file() {
             return Ok(Self::one(folder.to_owned()));
         }
         let project = Self::found_in(folder)?;
         if project.packages.is_empty() && project.old_layers.is_empty() {
-            bail!("{} has no {MANIFEST}, and no packages in folders of their own", folder.display());
+            bail!("{} has no {MANIFEST}, and none of its folders is a package", folder.display());
         }
         Ok(project)
     }

@@ -169,7 +169,7 @@ fn scanner_folder(picked: &Path) -> Result<PathBuf> {
     }
     match inside.as_slice() {
         [one] => Ok(one.clone()),
-        [] => bail!("there's no finished key scanner backup"),
+        [] => bail!("no finished key scanner backup found"),
         _ => bail!("there are {} key scanner backups; pick one of them", inside.len()),
     }
 }

@@ -127,7 +127,7 @@ impl Sockets {
 
 fn parse(url: &str) -> Result<Url> {
     let url = Url::parse(url).with_context(|| format!("{url:?} isn't a URL"))?;
-    ensure!(matches!(url.scheme(), "ws" | "wss"), "a socket's URL starts with ws:// or wss://, not {}://", url.scheme());
+    ensure!(matches!(url.scheme(), "ws" | "wss"), "a socket's URL must start with ws:// or wss://, not {}://", url.scheme());
     Ok(url)
 }
 
@@ -150,7 +150,7 @@ fn run(url: &Url, headers: &[(String, String)], to_send: &Receiver<Outgoing>, he
                 closed(1000, String::new());
                 return Ok(());
             }
-            Err(e) => return Err(e).context("hearing from the socket"),
+            Err(e) => return Err(e).context("reading from the socket"),
         }
         loop {
             match to_send.try_recv() {
@@ -179,7 +179,7 @@ fn connect(url: &Url, headers: &[(String, String)]) -> Result<WebSocket<MaybeTls
     stream.set_read_timeout(Some(CONNECT_TIMEOUT)).context("setting a timeout")?;
     let mut request = url.as_str().into_client_request().context("making the request")?;
     for (name, value) in headers {
-        let name = tungstenite::http::HeaderName::from_bytes(name.as_bytes()).with_context(|| format!("{name:?} isn't a header name"))?;
+        let name = tungstenite::http::HeaderName::from_bytes(name.as_bytes()).with_context(|| format!("{name:?} isn't a valid header name"))?;
         let value = value.parse().with_context(|| format!("the {name} header has a value that can't be sent"))?;
         request.headers_mut().insert(name, value);
     }
@@ -188,7 +188,7 @@ fn connect(url: &Url, headers: &[(String, String)]) -> Result<WebSocket<MaybeTls
     let tcp = match socket.get_ref() {
         MaybeTlsStream::Plain(tcp) => tcp,
         MaybeTlsStream::Rustls(tls) => &tls.sock,
-        _ => bail!("the socket's stream is of a kind this doesn't know"),
+        _ => bail!("the socket uses an unsupported type of stream"),
     };
     tcp.set_read_timeout(Some(TURN)).context("setting a timeout")?;
     Ok(socket)
@@ -214,7 +214,7 @@ fn headers_of(options: &Table) -> Result<Vec<(String, String)>> {
     match options.get::<Value>("headers").lua_context("reading headers")? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(headers) => headers.pairs::<String, String>().map(|pair| pair.lua_context("reading a header")).collect(),
-        other => bail!("headers is a table of names and values, not a {}", other.type_name()),
+        other => bail!("headers must be a table of names and values, not a {}", other.type_name()),
     }
 }
 
@@ -240,7 +240,7 @@ fn socket_table(lua: &Lua, sockets: &Rc<Sockets>, id: SocketId) -> mlua::Result<
         lua.create_function(move |_, (_, text): (Value, String)| {
             let fail = |e: anyhow::Error| mlua::Error::runtime(format!("send: {e:#}"));
             if text.len() > MAX_SENT_BYTES {
-                return Err(fail(anyhow::anyhow!("a message is at most {} MB", MAX_SENT_BYTES >> 20)));
+                return Err(fail(anyhow::anyhow!("a message can be up to {} MB", MAX_SENT_BYTES >> 20)));
             }
             sending.with_socket(id, |socket| socket.outgoing.send(Outgoing::Text(text))).map_err(fail)?.map_err(|_| fail(anyhow::anyhow!("the socket is closed")))
         })?,
@@ -322,9 +322,9 @@ mod tests {
         vm.lua().globals().set("websocket", websocket_function(vm.lua(), &sockets).unwrap()).unwrap();
         vm.seal().unwrap();
         let error = |source: &str| format!("{:#}", vm.load::<()>(source, "t").unwrap_err());
-        assert!(error("websocket('https://example.com')").contains("starts with ws:// or wss://, not https://"));
+        assert!(error("websocket('https://example.com')").contains("must start with ws:// or wss://, not https://"));
         assert!(error("websocket('not a url')").contains("isn't a URL"));
-        assert!(error("websocket('ws://127.0.0.1:1', { headers = 5 })").contains("headers is a table"));
+        assert!(error("websocket('ws://127.0.0.1:1', { headers = 5 })").contains("headers must be a table"));
     }
 
     #[test]

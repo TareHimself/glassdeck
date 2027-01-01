@@ -73,9 +73,9 @@ unsafe fn reader_duration(reader: &IMFSourceReader) -> Result<Option<f64>> {
         let value = match reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) {
             Ok(value) => value,
             Err(e) if e.code() == MF_E_ATTRIBUTENOTFOUND => return Ok(None),
-            Err(e) => return Err(e).context("reading how long the video runs"),
+            Err(e) => return Err(e).context("reading the video's length"),
         };
-        let ticks = u64::try_from(&value).context("the video's length isn't a count of ticks")?;
+        let ticks = u64::try_from(&value).context("the video's length isn't a number")?;
         Ok(Some(ticks as f64 / TICKS_PER_SECOND))
     }
 }
@@ -114,7 +114,7 @@ pub(super) fn frame_at(path: &Path, seconds: f64) -> Result<(u32, u32, Vec<u8>)>
                 break;
             }
         }
-        let sample = showing.context("the video has no frame there")?;
+        let sample = showing.context("the video has no frame at that time")?;
         let stride = reader.GetCurrentMediaType(VIDEO)?.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or((width * 4) as i32, |s| s as i32);
         let buffer = sample.ConvertToContiguousBuffer()?;
         let mut data = std::ptr::null_mut();
@@ -199,7 +199,7 @@ pub(super) fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: C
         }
         writer.Finalize().context("finishing the MP4")?;
         if frames == 0 {
-            bail!("{} decoded to no frames", src.display());
+            bail!("{} has no frames", src.display());
         }
         Ok(Encoded { frames, took: started.elapsed() })
     }
@@ -357,7 +357,7 @@ unsafe fn hevc_writer(dst: &Path, size: (u32, u32), rate: u64, settings: EncodeS
         let encoded = video_type(&MFVideoFormat_HEVC, size, rate)?;
         encoded.SetUINT32(&MF_MT_AVG_BITRATE, settings.bitrate)?;
         let stream = writer.AddStream(&encoded).context("this PC has no HEVC encoder")?;
-        writer.SetInputMediaType(stream, &nv12_type(size, rate)?, None).context("the HEVC encoder refuses NV12")?;
+        writer.SetInputMediaType(stream, &nv12_type(size, rate)?, None).context("the HEVC encoder rejected NV12")?;
 
         let mut codec: Option<ICodecAPI> = None;
         let found = writer.GetServiceForStream(stream, &GUID::zeroed(), &ICodecAPI::IID, (&mut codec as *mut Option<ICodecAPI>).cast());
@@ -365,7 +365,7 @@ unsafe fn hevc_writer(dst: &Path, size: (u32, u32), rate: u64, settings: EncodeS
             codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &variant_u32(gop)).context("setting the keyframe interval")?;
             codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &variant_u32(settings.bitrate)).context("setting the bitrate")?;
         } else {
-            bail!("the HEVC encoder offers no ICodecAPI, so the keyframe interval cannot be set");
+            bail!("couldn't set the keyframe interval, because the HEVC encoder has no ICodecAPI");
         }
         Ok((writer, stream))
     }

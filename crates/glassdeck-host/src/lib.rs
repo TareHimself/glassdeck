@@ -502,14 +502,14 @@ mod tests {
         assert_eq!(global::<String>(&second, "last"), "Tuesday");
         assert_eq!(global::<Option<String>>(&second, "nothing"), None);
         let refused = host_with("local _, e = pcall(store.set, 'f', print)\nrefused = tostring(e)", &services);
-        assert!(global::<String>(&refused, "refused").contains("store.set: a function has no JSON form"));
+        assert!(global::<String>(&refused, "refused").contains("store.set: a function can't be written as JSON"));
     }
 
     #[test]
     fn controls_say_why_they_cant_act() {
         let side = host("local _, a = pcall(media.next)\nlocal _, b = pcall(audio.set_volume, 2)\nnext_error, volume_error = tostring(a), tostring(b)");
         assert!(global::<String>(&side, "next_error").contains("media.next: nothing is playing"));
-        assert!(global::<String>(&side, "volume_error").contains("audio.set_volume: the volume goes from 0 to 1, not 2"));
+        assert!(global::<String>(&side, "volume_error").contains("audio.set_volume: the volume must be between 0 and 1, not 2"));
     }
 
     #[test]
@@ -522,7 +522,7 @@ mod tests {
         );
         assert_eq!(platform::volume().ok(), before, "the script changed the PC's volume");
         assert_eq!(global::<Vec<f32>>(&side, "bands"), [0.0, 0.0]);
-        assert!(global::<String>(&side, "error_text").contains("the volume goes from 0 to 1, not 2"));
+        assert!(global::<String>(&side, "error_text").contains("the volume must be between 0 and 1, not 2"));
     }
 
     #[test]

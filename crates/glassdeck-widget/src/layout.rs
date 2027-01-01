@@ -21,8 +21,8 @@ impl Length {
         if text == "fit" {
             return Ok(Self::Fit);
         }
-        let percent = text.strip_suffix('%').ok_or_else(|| anyhow!("{text:?} is not a number, \"fit\" or a percentage like \"50%\""))?;
-        let value: f32 = percent.trim().parse().ok().filter(|v: &f32| v.is_finite()).ok_or_else(|| anyhow!("{text:?} is not a percentage like \"50%\""))?;
+        let percent = text.strip_suffix('%').ok_or_else(|| anyhow!("a size must be a number, \"fit\" or a percentage such as \"50%\", not {text:?}"))?;
+        let value: f32 = percent.trim().parse().ok().filter(|v: &f32| v.is_finite()).ok_or_else(|| anyhow!("{text:?} isn't a percentage such as \"50%\""))?;
         Ok(Self::Percent(value / 100.0))
     }
 
@@ -58,7 +58,7 @@ impl Align {
             "center" => Self::Center,
             "end" => Self::End,
             "stretch" => Self::Stretch,
-            other => bail!("align {other:?} is not start, center, end or stretch"),
+            other => bail!("align must be start, center, end or stretch, not {other:?}"),
         })
     }
 
@@ -91,7 +91,7 @@ impl Justify {
             "between" => Self::Between,
             "around" => Self::Around,
             "evenly" => Self::Evenly,
-            other => bail!("justify {other:?} is not start, center, end, between, around or evenly"),
+            other => bail!("justify must be start, center, end, between, around or evenly, not {other:?}"),
         })
     }
 

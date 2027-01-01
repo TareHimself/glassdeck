@@ -547,7 +547,7 @@ pub enum ProtoError {
 impl fmt::Display for ProtoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotThisLink(first) => write!(f, "a message from an older Link (it starts with {first}, not {MAGIC})"),
+            Self::NotThisLink(first) => write!(f, "this message is from an older Link (it starts with {first}, not {MAGIC})"),
             Self::UnknownKind(k) => write!(f, "unknown message kind {k}"),
             Self::BodyTooLarge(len) => write!(f, "message body of {len} bytes exceeds {MAX_BODY_LEN}"),
             Self::BadBodyLength { kind, len } => write!(f, "a {kind:?} message has invalid body length {len}"),
@@ -557,8 +557,8 @@ impl fmt::Display for ProtoError {
             Self::BadFileTarget => write!(f, "malformed file target"),
             Self::BadWidgetList => write!(f, "malformed widget list"),
             Self::BadList => write!(f, "malformed package list"),
-            Self::BadScriptKind => write!(f, "a script message of no known kind"),
-            Self::BadScriptTarget => write!(f, "a script message for no known script"),
+            Self::BadScriptKind => write!(f, "unknown kind of script message"),
+            Self::BadScriptTarget => write!(f, "a script message is for an unknown script"),
             Self::BadScriptLog => write!(f, "malformed script log"),
             Self::TextNotUtf8 => write!(f, "text is not UTF-8"),
             Self::Io(e) => write!(f, "{e}"),

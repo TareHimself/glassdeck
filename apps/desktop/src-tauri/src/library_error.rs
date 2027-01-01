@@ -154,7 +154,7 @@ impl fmt::Display for Unopenable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NeedsNewerGlassdeck => f.write_str("it needs a newer Glassdeck"),
-            Self::ManifestMistake => f.write_str("its manifest.json has a mistake"),
+            Self::ManifestMistake => f.write_str("its manifest.json has an error"),
             Self::FilesUnreadable => f.write_str("couldn't read its files"),
             Self::LayerMistake { problem } => problem.fmt(f),
         }

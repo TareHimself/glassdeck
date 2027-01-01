@@ -39,7 +39,7 @@ impl LibraryCopies {
             let copy = match library::package_folder(root, &package) {
                 Ok(folder) => self.hash(&id, &folder.path).map_or_else(
                     |e| {
-                        eprintln!("error: working out the content hash of {id}: {e:#}");
+                        eprintln!("error: hashing {id}: {e:#}");
                         LibraryCopy::Unusable
                     },
                     |content_hash| LibraryCopy::Found { content_hash },

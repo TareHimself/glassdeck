@@ -173,7 +173,7 @@ fn acked(pipe: &mut impl Pipe, command: BridgeCommand, payload: &[u8], what: &st
 fn accepted(answer: (Reply, Vec<u8>), what: &str) -> Result<Vec<u8>> {
     match answer {
         (Reply::Ack, data) => Ok(data),
-        (Reply::Nak, _) => bail!("the bridge refused to {what}"),
+        (Reply::Nak, _) => bail!("the bridge couldn't {what}"),
     }
 }
 
@@ -233,7 +233,7 @@ fn free_bytes(pipe: &mut impl Pipe) -> Result<u64> {
     let raw = text(&acked(pipe, BridgeCommand::GetFreeSpace, &[], "report free space")?);
     raw.split(',')
         .find_map(|f| f.strip_prefix("free:")?.parse().ok())
-        .with_context(|| format!("an unreadable free-space answer: {raw}"))
+        .with_context(|| format!("couldn't read the free space from {raw}"))
 }
 
 /// What the stock system on the keyboard reports.
@@ -402,7 +402,7 @@ fn wait_for<T>(
             return Ok(t);
         }
         if start.elapsed() >= limit {
-            bail!("{what} didn't happen within {limit:?}");
+            bail!("{what} didn't finish within {limit:?}");
         }
         sleep(POLL);
     }
@@ -424,7 +424,7 @@ fn upload_payload(package: &Package) -> Vec<u8> {
 pub(crate) fn check_upload(pipe: &mut impl Pipe, package: &Package) -> Result<()> {
     if stalls_upload(upload_payload(package).len()) {
         bail!(
-            "{} is a size whose upload stalls the keyboard's bridge; rebuild it with device/build-ipk.py, which pads it",
+            "a file of the size of {} can stall the upload to the keyboard; rebuild it with device/build-ipk.py, which pads it",
             package.name
         );
     }
@@ -474,11 +474,11 @@ pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<
         Ok((!list(pipe, HOME)?.contains_key(&package.name)).then_some(()))
     }) {
         Ok(()) => {
-            said(notes, format!("the keyboard's installer took {}", package.name));
+            said(notes, format!("the keyboard's installer started on {}", package.name));
             Pickup::Taken
         }
         Err(e) => {
-            let why = format!("can't tell whether the keyboard installed {}: {e:#}", package.name);
+            let why = format!("couldn't check whether the keyboard installed {}: {e:#}", package.name);
             said(notes, why.clone());
             Pickup::Unknown(why)
         }
@@ -518,7 +518,7 @@ pub fn report(
         bail!("{} already exists", out.display());
     }
     let file = report.file();
-    delete_if_present(bridge, HOME, file, &format!("clear the last {file}"))?;
+    delete_if_present(bridge, HOME, file, &format!("delete the last {file}"))?;
     // The report says whether it was installed.
     let _ = install(bridge, package, notes)?;
     // Packages write a report under another name and rename it, so a listed report is whole.
@@ -580,7 +580,7 @@ pub fn backup(
             bridge,
             BACKUP_DIR,
             BACKUP_DONE,
-            "clear the last backup's DONE",
+            "delete DONE of the last backup",
         )?;
         // Its DONE says whether it was installed.
         let _ = install(bridge, package, notes)?;
@@ -596,7 +596,7 @@ pub fn backup(
             &format!("send {name}"),
         )?;
         if data.len() as u64 != *size {
-            bail!("{name} came back as {} bytes, not {size}", data.len());
+            bail!("{name} arrived with {} bytes, not {size}", data.len());
         }
         fs::File::create_new(dir.join(name))
             .and_then(|mut f| f.write_all(&data))
@@ -608,7 +608,7 @@ pub fn backup(
         bridge,
         BACKUP_DIR,
         BACKUP_DONE,
-        "clear this backup's DONE, so it isn't reused",
+        "delete DONE of this backup, so it isn't used again",
     )?;
     let checked = check_saved(dir)?;
     let results = fs::read_to_string(dir.join(BACKUP_RESULTS)).context("reading RESULTS")?;
@@ -623,7 +623,7 @@ fn system_files_saved(dir: &Path) -> Result<()> {
     let tarball = fs::File::open(dir.join(SYSTEM_FILES))
         .with_context(|| format!("the backup has no {SYSTEM_FILES}"))?;
     std::io::copy(&mut MultiGzDecoder::new(tarball), &mut std::io::sink())
-        .with_context(|| format!("{SYSTEM_FILES} doesn't unpack"))?;
+        .with_context(|| format!("couldn't unpack {SYSTEM_FILES}"))?;
     let paths = fs::read_to_string(dir.join(ROOTFS_PATHS))
         .with_context(|| format!("the backup has no {ROOTFS_PATHS}"))?;
     if paths.trim().is_empty() {
@@ -640,7 +640,7 @@ fn wait_for_backup(bridge: &mut Bridge, notes: Notes) -> Result<()> {
         match poll_backup(bridge, &mut last_log, notes) {
             Ok(done) => Ok(done),
             Err(e) => {
-                said(notes, format!("lost the bridge ({e:#}); reconnecting"));
+                said(notes, format!("lost the connection to the bridge ({e:#}); reconnecting"));
                 bridge.reconnect()?;
                 Ok(None)
             }
@@ -697,7 +697,7 @@ fn none_missing(results: &str, sums: &str) -> Result<()> {
             }
             (Some(_), Some("skipped"), Some(HOLDS_BACKUP)) => {}
             (Some(partition), Some("skipped"), Some(why)) => bail!("{partition} is missing from the backup ({why})"),
-            _ => bail!("an unreadable RESULTS line: {line}"),
+            _ => bail!("RESULTS has an invalid line: {line}"),
         }
     }
     let listed: BTreeSet<String> = sums.lines().filter_map(|l| Some(l.split_once("  ")?.1.to_owned())).collect();
@@ -718,7 +718,7 @@ fn check_backup(dir: &Path) -> Result<Vec<String>> {
     for line in sums.lines().filter(|l| !l.trim().is_empty()) {
         let (want, image) = line
             .split_once("  ")
-            .with_context(|| format!("an unreadable SHA256SUMS line: {line}"))?;
+            .with_context(|| format!("SHA256SUMS has an invalid line: {line}"))?;
         let prefix = format!("{image}.gz.");
         let mut pieces: Vec<PathBuf> = fs::read_dir(dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
@@ -917,7 +917,7 @@ pub mod tests {
         bridge.answer(Reply::Ack, b"free:900000000,total:1000000000\0");
         bridge.answer(Reply::Ack, &[]);
         let Pickup::Unknown(why) = install(&mut bridge, &package, &mut |_| {}).unwrap() else { panic!("USB had gone") };
-        assert!(why.contains("can't tell") && why.contains("no answer queued"), "{why}");
+        assert!(why.contains("couldn't check") && why.contains("no answer queued"), "{why}");
     }
 
     #[test]

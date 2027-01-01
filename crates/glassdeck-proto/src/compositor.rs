@@ -200,15 +200,15 @@ impl fmt::Display for CompositorProtoError {
         match self {
             Self::UnsupportedVersion(v) => write!(f, "unsupported compositor protocol version {v} (expected {VERSION})"),
             Self::UnknownKind(k) => write!(f, "unknown compositor message kind {k}"),
-            Self::WrongDirection(kind) => write!(f, "a {kind:?} compositor message sent the wrong way"),
+            Self::WrongDirection(kind) => write!(f, "received a {kind:?} compositor message, which only this side can send"),
             Self::BadLength { kind, len } => write!(f, "a {kind:?} compositor message has invalid length {len}"),
             Self::TooShort(len) => write!(f, "compositor message of {len} bytes is shorter than its header"),
             Self::TextNotUtf8 => write!(f, "a compositor message's text is not UTF-8"),
-            Self::DataTooLong(len) => write!(f, "{len} bytes of canvas data is more than the {MAX_DATA_LEN} a message holds"),
+            Self::DataTooLong(len) => write!(f, "the canvas data is {len} bytes, but a message can have up to {MAX_DATA_LEN}"),
             Self::ScriptPayloadTooLong(len) => {
-                write!(f, "a canvas message of {len} bytes is more than the {MAX_SCRIPT_PAYLOAD_LEN} one message holds")
+                write!(f, "a canvas message is {len} bytes, but it can be up to {MAX_SCRIPT_PAYLOAD_LEN}")
             }
-            Self::BadCanvasFrame(len) => write!(f, "a canvas frame of {len} bytes doesn't add up"),
+            Self::BadCanvasFrame(len) => write!(f, "the length of a canvas frame, {len} bytes, doesn't match its contents"),
         }
     }
 }

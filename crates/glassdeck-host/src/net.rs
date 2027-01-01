@@ -80,7 +80,7 @@ impl Method {
     }
 
     fn parse(text: &str) -> Result<Self> {
-        Self::ALL.into_iter().find(|method| method.as_str() == text).ok_or_else(|| anyhow!("method {text} isn't one of GET, POST, PUT, PATCH, DELETE"))
+        Self::ALL.into_iter().find(|method| method.as_str() == text).ok_or_else(|| anyhow!("the method must be GET, POST, PUT, PATCH or DELETE, not {text}"))
     }
 
     fn takes_body(self) -> bool {
@@ -180,7 +180,7 @@ impl Net {
         let request = match value {
             Value::String(url) => Request { method: Method::Get, url: parse_url(&url.to_str().lua_context("reading the URL")?)?, headers: Vec::new(), body: None, timeout: DEFAULT_TIMEOUT },
             Value::Table(table) => request_from_table(&table)?,
-            other => bail!("a request is a URL or a table with url, not a {}", other.type_name()),
+            other => bail!("a request must be a URL or a table with url, not a {}", other.type_name()),
         };
         ensure!(self.in_flight.get() < MAX_IN_FLIGHT, "{MAX_IN_FLIGHT} requests are already waiting; wait for one first");
         Ok(request)
@@ -189,7 +189,7 @@ impl Net {
 
 fn parse_url(text: &str) -> Result<Url> {
     let url = Url::parse(text).map_err(|e| anyhow!("{text} isn't a URL: {e}"))?;
-    ensure!(matches!(url.scheme(), "http" | "https"), "{text} isn't an http(s) URL");
+    ensure!(matches!(url.scheme(), "http" | "https"), "{text} must start with http:// or https://");
     Ok(url)
 }
 
@@ -206,13 +206,13 @@ fn request_from_table(table: &Table) -> Result<Request> {
     };
     let body = table.get::<Option<mlua::LuaString>>("body").lua_context("reading body")?.map(|b| b.as_bytes().to_vec());
     if let Some(body) = &body {
-        ensure!(method.takes_body(), "a {method} has no body");
+        ensure!(method.takes_body(), "a {method} request can't have a body");
         ensure!(body.len() <= MAX_REQUEST_BYTES, "the body is {} bytes, more than the {MAX_REQUEST_BYTES} a request may send", body.len());
     }
     let timeout = match table.get::<Option<f64>>("timeout").lua_context("reading timeout")? {
         None => DEFAULT_TIMEOUT,
         Some(seconds) if seconds > 0.0 && seconds <= MAX_TIMEOUT.as_secs_f64() => Duration::from_secs_f64(seconds),
-        Some(seconds) => bail!("timeout {seconds} isn't between 0 and {} seconds", MAX_TIMEOUT.as_secs()),
+        Some(seconds) => bail!("the timeout {seconds} must be between 0 and {} seconds", MAX_TIMEOUT.as_secs()),
     };
     Ok(Request { method, url, headers, body, timeout })
 }
@@ -449,9 +449,9 @@ mod tests {
             format!("{:#}", vm.run(&vm.lua().globals().get::<Function>("go").unwrap(), ()).unwrap_err())
         };
         assert!(error(r#"net.get("api.example.com")"#).contains("isn't a URL"));
-        assert!(error(r#"net.get("file:///C:/secret.txt")"#).contains("isn't an http(s) URL"));
-        assert!(error(r#"net.request({ url = "https://api.example.com/", body = "x" })"#).contains("a GET has no body"));
-        assert!(error(r#"net.request({ method = "TRACE", url = "https://api.example.com/" })"#).contains("isn't one of"));
+        assert!(error(r#"net.get("file:///C:/secret.txt")"#).contains("must start with http:// or https://"));
+        assert!(error(r#"net.request({ url = "https://api.example.com/", body = "x" })"#).contains("GET request can't have a body"));
+        assert!(error(r#"net.request({ method = "TRACE", url = "https://api.example.com/" })"#).contains("the method must be GET"));
         let top = format!("{:#}", vm.load::<Value>(r#"return net.get("https://api.example.com/")"#, "t").unwrap_err());
         assert!(top.contains("only works inside a callback"), "{top}");
     }
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(read("posted"), "GET /end [secret] []");
         assert_eq!(read("kept"), "POST /end [secret] [data]");
         assert_eq!(read("stopped").trim(), "307");
-        assert!(read("file").contains("isn't an http(s) URL"), "{}", read("file"));
+        assert!(read("file").contains("must start with http:// or https://"), "{}", read("file"));
         assert!(read("loop").contains("more than 10 times"), "{}", read("loop"));
     }
 

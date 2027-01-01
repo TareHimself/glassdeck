@@ -40,7 +40,7 @@ impl KeyArea {
             Ok((widget, place.x, place.y))
         });
         let widgets = widgets.collect::<Result<Vec<_>>>()?;
-        let keys = LayeredKeys::start(&setup.layers, Hosts::Run, studio).context("there is no picture")?;
+        let keys = LayeredKeys::start(&setup.layers, Hosts::Run, studio).context("couldn't draw the keys")?;
         Ok(Self { background: background.transpose()?, effect: effect.transpose()?, widgets, keys })
     }
 

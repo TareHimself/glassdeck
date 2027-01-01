@@ -50,7 +50,7 @@ impl Effect {
             let services = Services::silent(studio.internet);
             let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: None, options };
             let host = host_half(&board.with_extension("deck"), start).unwrap_or_else(|e| {
-                log.error(&id, &e.context("host.luau didn't start"));
+                log.error(&id, &e.context("couldn't start host.luau"));
                 None
             });
             Running { effect, host }

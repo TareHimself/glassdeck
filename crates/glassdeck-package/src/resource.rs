@@ -53,9 +53,9 @@ pub enum ResourceProblem {
 impl fmt::Display for ResourceProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Name { name } => write!(f, "{name:?} can't name a resource. Use a to z, 0 to 9, '.', '_' and '-', with / between folders, for example icons/sun.svg"),
+            Self::Name { name } => write!(f, "{name:?} isn't a valid resource name. Use a to z, 0 to 9, '.', '_' and '-', with / between folders, for example icons/sun.svg"),
             Self::NotInAHalf { name } => write!(f, "{ASSETS_FOLDER}/{name} is in the wrong folder. Move it into {ASSETS_FOLDER}/keyboard/ or {ASSETS_FOLDER}/host/"),
-            Self::SameKey { first, second, key } => write!(f, "{first} and {second} are both script.resources.{key}. Rename one of them"),
+            Self::SameKey { first, second, key } => write!(f, "{first} and {second} both become script.resources.{key}. Rename one of them"),
             Self::Missing { name } => write!(f, "the package has no resource {name}"),
         }
     }

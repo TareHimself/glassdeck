@@ -59,7 +59,7 @@ fn read(path: &Path, out: &ScannerOut, report: &mut impl FnMut(&ScannerKeyState)
                         out.heard(state.sequence())?;
                         report(&state);
                     }
-                    Err(e) => eprintln!("error: an unreadable key state from the key scanner: {e:?}"),
+                    Err(e) => eprintln!("error: reading a key state from the key scanner: {e:?}"),
                 },
                 Some(Err(e)) => eprintln!("error: a damaged frame from the key scanner: {e:?}"),
             }

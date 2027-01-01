@@ -130,7 +130,7 @@ impl Vm {
         resumed?;
         match (thread.status(), asked) {
             (ThreadStatus::Resumable, Some(on)) => waiting.parked.borrow_mut().push(Parked { thread, on }),
-            (ThreadStatus::Resumable, None) => bail!("a callback yielded without waiting on anything; only waits like net.get may pause it"),
+            (ThreadStatus::Resumable, None) => bail!("a callback can only pause in a call that waits, such as net.get"),
             _ => {}
         }
         Ok(())

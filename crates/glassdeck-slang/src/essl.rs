@@ -37,7 +37,7 @@ pub fn fragment_to_essl(glsl: &str) -> Result<String> {
     }
     let body = unblock_globals(&array_constructors(&lower_half(&body)))?;
     if let Some(unsupported) = unsupported(&tokens(&body)) {
-        bail!("the shader uses {unsupported}, which GLSL ES 3.00 can't express");
+        bail!("the shader uses {unsupported}, which GLSL ES 3.00 doesn't support");
     }
     Ok(format!("{HEADER}{body}"))
 }

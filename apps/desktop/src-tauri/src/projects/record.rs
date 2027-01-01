@@ -33,7 +33,7 @@ impl Record {
             return Ok(new);
         }
         Ok(read(&file).unwrap_or_else(|e| {
-            eprintln!("error: {} is started again: {e:#}", file.display());
+            eprintln!("error: couldn't read {}, so Glassdeck starts a new one: {e:#}", file.display());
             new
         }))
     }

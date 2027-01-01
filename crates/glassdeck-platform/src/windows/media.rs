@@ -59,7 +59,7 @@ fn perform(manager: &SessionManager, action: MediaAction) -> Result<()> {
         MediaAction::Next => session.TrySkipNextAsync()?,
         MediaAction::Previous => session.TrySkipPreviousAsync()?,
     };
-    anyhow::ensure!(asked.join()?, "the player refused");
+    anyhow::ensure!(asked.join()?, "the player rejected the command");
     Ok(())
 }
 

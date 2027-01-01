@@ -62,10 +62,10 @@ pub fn run(command: BackupCommand) -> Result<()> {
             let mut printer = Printer::default();
             match backups::back_up(&store, &packages, &mut |event| printer.event(event))? {
                 BackedUp::Saved(saved) => println!(
-                    "saved and checked {}. Copy it somewhere off this PC too; the factory calibration can't be remade.",
+                    "saved and verified {}. Keep a copy off this PC too: the factory calibration can't be made again",
                     saved.file.display()
                 ),
-                BackedUp::WaitingOnYou => println!("run the same command again once that's done"),
+                BackedUp::WaitingOnYou => println!("run the same command again when that's done"),
             }
         }
         BackupCommand::List { folder } => {

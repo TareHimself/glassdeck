@@ -104,7 +104,7 @@ fn biggest_adapter() -> Result<Adapter> {
             best = Some(Adapter { instance: parse::adapter_instance(desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart), name: parse::utf16_name(&desc.Description), total });
         }
     }
-    best.context("there's no hardware GPU")
+    best.context("no hardware GPU found")
 }
 
 /// Every instance of a counter with a wildcard, by name.
@@ -194,7 +194,7 @@ pub fn focused_app() -> Result<Option<String>> {
     // SAFETY: opened above and not used after this.
     unsafe { CloseHandle(process) }.context("closing the focused app's process")?;
     read.context("reading the focused app's program")?;
-    let path = String::from_utf16(&name[..length as usize]).context("the focused app's program has a name that isn't text")?;
+    let path = String::from_utf16(&name[..length as usize]).context("the name of the focused app's program isn't valid text")?;
     Ok(std::path::Path::new(&path).file_stem().map(|stem| stem.to_string_lossy().into_owned()))
 }
 
@@ -213,7 +213,7 @@ pub fn watch_focused_app(on_change: Box<crate::OnFocus>) -> Result<()> {
         // SAFETY: the callback only runs on this thread, while it pumps messages below.
         let hook = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(foreground_changed), 0, 0, WINEVENT_OUTOFCONTEXT) };
         if hook.is_invalid() {
-            let _ = started.send(Err(anyhow::anyhow!("Windows didn't let glassdeckd hear which app is in front")));
+            let _ = started.send(Err(anyhow::anyhow!("Windows refused to report which app is in front")));
             return;
         }
         let _ = started.send(Ok(()));

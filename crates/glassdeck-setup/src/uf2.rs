@@ -115,7 +115,7 @@ fn check_block(block: &[u8], index: usize, count: usize, next_free: u32) -> Resu
     );
     ensure!(
         word(20) as usize == index && word(24) as usize == count,
-        "it says it's block {} of {}, so blocks are missing or out of order",
+        "it's numbered {} of {}, so blocks are missing or out of order",
         word(20),
         word(24)
     );

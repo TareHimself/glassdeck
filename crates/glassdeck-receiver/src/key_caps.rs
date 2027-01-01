@@ -143,7 +143,7 @@ impl KeyCaps {
             Start::Remembered => match kept(&caps.saved) {
                 Ok(Some(doc)) => caps.use_doc(doc),
                 Ok(None) => {}
-                Err(e) => eprintln!("error: the kept key layers: {e:#}; showing none until the host sends them"),
+                Err(e) => eprintln!("error: reading the saved key layers: {e:#}; showing none until the PC sends them"),
             },
         }
         caps
@@ -214,7 +214,7 @@ impl KeyCaps {
         if self.inputs.doc == doc {
             return Ok(());
         }
-        whole_file::write(&self.saved, payload).context("keeping the key layers")?;
+        whole_file::write(&self.saved, payload).context("saving the key layers")?;
         self.use_doc(doc);
         Ok(())
     }

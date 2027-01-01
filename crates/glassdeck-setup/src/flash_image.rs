@@ -44,11 +44,11 @@ pub fn factory_calibration(partition: &[u8]) -> Result<FactoryCalibration> {
     let files = read_files(partition, &[CALIBRATION_INFO, CALIBRATION_FACTORS])?;
     let [info, factors] =
         <[Option<Vec<u8>>; 2]>::try_from(files).expect("two names in, two files out");
-    let info = info.with_context(|| format!("the partition has no {CALIBRATION_INFO}"))?;
-    let factors = factors.with_context(|| format!("the partition has no {CALIBRATION_FACTORS}"))?;
+    let info = info.with_context(|| format!("{CALIBRATION_INFO} is missing from the partition"))?;
+    let factors = factors.with_context(|| format!("{CALIBRATION_FACTORS} is missing from the partition"))?;
     let calibration = Calibration::load(&info, &factors).map_err(|e| {
         anyhow::anyhow!(
-            "the factory calibration doesn't check out ({e:?}; {} and {} bytes, expected {INFO_LEN} and {FACTORS_LEN})",
+            "the factory calibration isn't valid ({e:?}; {} and {} bytes, expected {INFO_LEN} and {FACTORS_LEN})",
             info.len(),
             factors.len()
         )
@@ -65,7 +65,7 @@ pub fn factory_calibration(partition: &[u8]) -> Result<FactoryCalibration> {
 pub fn read_files(partition: &[u8], names: &[&str]) -> Result<Vec<Option<Vec<u8>>>> {
     if partition.len() != PARTITION_LEN {
         bail!(
-            "a partition is {PARTITION_LEN} bytes, not {}",
+            "the partition must be {PARTITION_LEN} bytes, not {}",
             partition.len()
         );
     }
@@ -77,7 +77,7 @@ pub fn read_files(partition: &[u8], names: &[&str]) -> Result<Vec<Option<Vec<u8>
             || gd_image_mount(image.as_mut_ptr(), SHORT_BLOCK_COUNT) == 0
     };
     if !mounted {
-        bail!("the partition doesn't mount as littlefs");
+        bail!("couldn't mount the partition as littlefs");
     }
     let result = names.iter().map(|name| read_one(name)).collect();
     // SAFETY: mounted above.
@@ -86,13 +86,13 @@ pub fn read_files(partition: &[u8], names: &[&str]) -> Result<Vec<Option<Vec<u8>
 }
 
 fn read_one(name: &str) -> Result<Option<Vec<u8>>> {
-    let path = CString::new(name).context("a file name with a NUL")?;
+    let path = CString::new(name).context("the file name has a NUL character in it")?;
     let mut buf = vec![0u8; PARTITION_LEN];
     // SAFETY: a mounted image and a buffer of `buf.len()` bytes.
     let n = unsafe { gd_image_read(path.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
     match n {
         LFS_ERR_NOENT => Ok(None),
-        n if n < 0 => bail!("reading {name} from the partition failed (littlefs error {n})"),
+        n if n < 0 => bail!("couldn't read {name} from the partition (littlefs error {n})"),
         n => {
             buf.truncate(n as usize);
             Ok(Some(buf))

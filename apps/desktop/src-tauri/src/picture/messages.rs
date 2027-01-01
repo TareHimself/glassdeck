@@ -33,7 +33,7 @@ impl Schedule {
         let mut messages = VecDeque::with_capacity(asked.len());
         for TestMessage { message: name, value, at } in asked {
             let at = at.map_or(Ok(before), run_for)?;
-            ensure!(at >= before, "{name} is at {} seconds, before the message in front of it, which is at {}", at.as_secs_f64(), before.as_secs_f64());
+            ensure!(at >= before, "{name} is at {} seconds, but the message before it is at {}", at.as_secs_f64(), before.as_secs_f64());
             ensure!(limit.is_none_or(|limit| at <= limit), "{name} is at {} seconds, but the run ends at {}", at.as_secs_f64(), limit.unwrap_or(at).as_secs_f64());
             let (number, message) = bridge.get(name).with_context(|| format!("bridge.luau has no message {name}. {}", known(bridge)))?;
             let value = from_json(&message.shape, value, name).map_err(anyhow::Error::msg)?;

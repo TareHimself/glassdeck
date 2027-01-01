@@ -69,7 +69,7 @@ impl Kbase {
 
         let mut version = abi::VERSION;
         unsafe { call(&fd, abi::VERSION_CHECK, &mut version) }.context("checking kbase's version")?;
-        ensure!(version == abi::VERSION, "kbase speaks {version:?}, we only speak {:?}", abi::VERSION);
+        ensure!(version == abi::VERSION, "kbase has version {version:?}, but Murrine only supports {:?}", abi::VERSION);
 
         unsafe { call(&fd, abi::SET_FLAGS, &mut SetFlags { create_flags: 0 }) }
             .context("creating the kbase context")?;
@@ -123,7 +123,7 @@ impl Kbase {
             .with_context(|| format!("allocating {pages} GPU pages"))?;
         // SAFETY: the ioctl succeeded, so kbase filled in the output.
         let allocated = unsafe { request.output };
-        ensure!(allocated.flags & mem::SAME_VA != 0, "kbase didn't give us SAME_VA memory");
+        ensure!(allocated.flags & mem::SAME_VA != 0, "kbase didn't return SAME_VA memory");
 
         let len = pages * page_size();
         // A SAME_VA allocation's gpu_va is a cookie; mapping it picks the real address.
@@ -238,7 +238,7 @@ impl Kbase {
             bail!("no GPU event within {timeout:?}");
         }
         let ready = fds[0].revents();
-        ensure!(ready.contains(PollFlags::IN), "kbase can't give us events ({ready:?})");
+        ensure!(ready.contains(PollFlags::IN), "couldn't read events from kbase ({ready:?})");
 
         let mut bytes = [0u8; size_of::<Event>()];
         let count = read(&self.fd, &mut bytes).context("reading a GPU event")?;

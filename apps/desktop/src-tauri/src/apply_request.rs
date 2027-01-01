@@ -64,8 +64,8 @@ fn ask_the_user(asked: &ApplyRequest, folders: &Folders, app: &dyn RunningApp) -
     let notes = proposal.notes.clone();
     if proposal.change.sections.is_empty() {
         let explanation = match why_not_on_keyboard(app) {
-            None => "The keyboard has all of this already, so the user wasn't asked.".to_owned(),
-            Some(why) => format!("The user applied all of this already, so they weren't asked. {why}"),
+            None => "All of this is already on the keyboard, so the user wasn't asked.".to_owned(),
+            Some(why) => format!("The user already applied all of this, so they weren't asked. {why}"),
         };
         return Ok(Turn::Over(ApplyAnswer { answer: Answer::NothingToChange, explanation, notes }));
     }
@@ -117,7 +117,7 @@ pub fn press(id: u32, pressed: Pressed, folders: impl FnOnce() -> Result<Folders
         other => question.press(id, other).map(|()| true),
     };
     let taken = taken.unwrap_or_else(|e| {
-        eprintln!("error: answering an AI that asks to apply: {e:#}");
+        eprintln!("error: answering an AI's request to apply: {e:#}");
         false
     });
     PressAnswer { taken, open: question.shown() }
@@ -131,7 +131,7 @@ fn press_apply(id: u32, folders: impl FnOnce() -> Result<Folders>, app: &dyn Run
         Ok(false) => Ok(false),
         Err(e) => {
             question.press(id, Pressed::Apply)?;
-            question.press(id, Pressed::ApplyFailed { why: logged("applying what an AI asked", &e, ApplyFailure::CantApplyNow { why: for_the_user(&e) }) })?;
+            question.press(id, Pressed::ApplyFailed { why: logged("applying an AI's request", &e, ApplyFailure::CantApplyNow { why: for_the_user(&e) }) })?;
             Ok(false)
         }
     }
@@ -142,14 +142,14 @@ fn for_the_user(error: &anyhow::Error) -> String {
     format!("{error:#}").lines().next().unwrap_or_default().to_owned()
 }
 
-const ANOTHER: &str = "Glassdeck is already asking the user something else. Wait until they have answered that, then ask again";
+const ANOTHER: &str = "Glassdeck is already asking the user something else. Ask again after they answer";
 
 /// What is applied while the keyboard can't get it is saved, and goes on it later.
 fn why_not_on_keyboard(app: &dyn RunningApp) -> Option<String> {
     match app.keyboard_link() {
         Ok(KeyboardLink::Connected) => None,
-        Ok(KeyboardLink::Unreachable) => Some("No keyboard is connected. It goes on the keyboard once that connects.".to_owned()),
-        Ok(KeyboardLink::Incompatible { .. }) => Some("The keyboard has another version of Glassdeck than the PC. It goes on the keyboard once both have the same.".to_owned()),
+        Ok(KeyboardLink::Unreachable) => Some("No keyboard is connected. The changes go on the keyboard when one connects.".to_owned()),
+        Ok(KeyboardLink::Incompatible { .. }) => Some("The keyboard and the PC have different versions of Glassdeck. The changes go on the keyboard when both have the same version.".to_owned()),
         Err(e) => Some(format!("It may not be on the keyboard yet: {e:#}.")),
     }
 }
@@ -157,7 +157,7 @@ fn why_not_on_keyboard(app: &dyn RunningApp) -> Option<String> {
 fn told(outcome: Outcome, app: &dyn RunningApp) -> ApplyAnswer {
     let (answer, explanation) = match outcome {
         Outcome::Applied => match why_not_on_keyboard(app) {
-            None => (Answer::Applied, "The user accepted, and it's applied.".to_owned()),
+            None => (Answer::Applied, "The user accepted, and it's on the keyboard.".to_owned()),
             Some(why) => (Answer::Saved, format!("The user accepted, and it's saved. {why}")),
         },
         Outcome::No => (Answer::No, "The user said no. Nothing changed.".to_owned()),
@@ -168,6 +168,6 @@ fn told(outcome: Outcome, app: &dyn RunningApp) -> ApplyAnswer {
 }
 
 fn not_yet() -> ApplyAnswer {
-    let explanation = "The user hasn't answered yet, and Glassdeck is still asking. Nothing is applied. Ask the same again to wait for the answer.".to_owned();
+    let explanation = "The user hasn't answered yet, and Glassdeck is still asking. Nothing is applied. Make the same call again to keep waiting.".to_owned();
     ApplyAnswer { answer: Answer::NotYet, explanation, notes: Vec::new() }
 }

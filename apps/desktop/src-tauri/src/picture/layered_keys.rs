@@ -52,7 +52,7 @@ pub fn check_layers(layers: &Layers, scratch: &Path) -> Result<CheckedLayers> {
         }
     }
     let doc = KeyLayersDoc { layers: sent, stacks: layers.stacks.clone(), key_sets, controller: None };
-    let doc = doc.check().map_err(|e| anyhow!("{e}\nRun `check` on the layer to find every mistake"))?;
+    let doc = doc.check().map_err(|e| anyhow!("{e}\nRun `check` on the layer to find every error"))?;
     Ok(CheckedLayers { doc, sets, scripted })
 }
 
@@ -77,7 +77,7 @@ impl LayeredKeys {
         let CheckedLayers { doc, sets, scripted } = check_layers(layers, studio.scratch)?;
         let unplaced = doc.place(LAYOUT, &BTreeMap::new()).unplaced;
         if !unplaced.is_empty() {
-            studio.log.note_once(format!("this runs as on an ANSI keyboard, which has no {}, so nothing shows there", unplaced.join(", ")));
+            studio.log.note_once(format!("the preview uses an ANSI keyboard, which has no {}, so nothing shows for that key", unplaced.join(", ")));
         }
         let scripts = LayerScripts::start(scripted, hosts, studio)?;
         let mut keys = Self { labels: labels(), doc, scripts, held: Held::default(), view: Vec::new(), installed: sets, sets: BTreeMap::new(), log: studio.log.clone(), pressed: BTreeMap::new() };
@@ -161,7 +161,7 @@ impl LayeredKeys {
         self.scripts.show(&mut shown);
         self.sets.retain(|id, _| shown.contains_key(id));
         for (id, keys) in shown {
-            let installed = self.installed.get(&id).with_context(|| format!("the layers use {id}, which isn't here"))?;
+            let installed = self.installed.get(&id).with_context(|| format!("the layers use {id}, which is missing"))?;
             self.sets.entry(id).or_insert_with(|| RunningKeys::set(installed.clone(), &self.log)).show(keys);
         }
         Ok(())

@@ -198,7 +198,7 @@ pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out
     let manifest = DeckManifest::read(folder)?.0;
     check_api(manifest.api)?;
     if !matches!(manifest.manifest()?.kind, Kind::Background(Content::Canvas(_))) {
-        bail!("a canvas's manifest.json says \"type\": \"background\" and \"details\": {{ \"content\": \"canvas\" }}");
+        bail!("a canvas's manifest.json must have \"type\": \"background\" and \"details\": {{ \"content\": \"canvas\" }}");
     }
     let source_path = folder.join(CANVAS_SOURCE);
     let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;
@@ -218,7 +218,7 @@ pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Pa
     let manifest = DeckManifest::read(folder)?.0;
     check_api(manifest.api)?;
     if !matches!(manifest.manifest()?.kind, Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. })) {
-        bail!("a shader effect's manifest.json says \"type\": \"effect\" and \"details\": {{ \"program\": \"shader\" }}");
+        bail!("a shader effect's manifest.json must have \"type\": \"effect\" and \"details\": {{ \"program\": \"shader\" }}");
     }
     let source_path = folder.join(EFFECT_SOURCE);
     let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;
@@ -259,7 +259,7 @@ fn refuse_problems(what: &str, api: Option<ApiVersion>, check: &ScriptCheck) -> 
     if check.is_clean() {
         return Ok(None);
     }
-    let problems = format!("the {what}'s scripts don't type-check:\n  {}", check.lines().join("\n  "));
+    let problems = format!("the {what}'s scripts have type errors:\n  {}", check.lines().join("\n  "));
     let Some(made_for) = unpromised(api) else { bail!(problems) };
     Ok(Some(Warning::OlderApi { made_for, problems }))
 }

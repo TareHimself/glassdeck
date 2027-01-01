@@ -28,8 +28,8 @@ pub struct IncompatibleReceiver {
 impl fmt::Display for IncompatibleReceiver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.version {
-            Some(version) => write!(f, "the receiver speaks Link {version}, and this sender speaks {VERSION}"),
-            None => write!(f, "the receiver speaks an older Link, and this sender speaks {VERSION}"),
+            Some(version) => write!(f, "the receiver uses Link {version}, but this sender uses {VERSION}"),
+            None => write!(f, "the receiver uses an older Link, but this sender uses {VERSION}"),
         }
     }
 }
@@ -71,7 +71,7 @@ impl Link {
         })?;
         let first = match first.recv_timeout(REPLY_TIMEOUT) {
             Ok(first) => first?,
-            Err(_) => return Err(anyhow!("the receiver didn't say what it holds within {REPLY_TIMEOUT:?}")),
+            Err(_) => return Err(anyhow!("the receiver didn't send its list of packages within {REPLY_TIMEOUT:?}")),
         };
         on_message(first);
         accept.send(()).context("the Link's reader has stopped")?;
@@ -133,15 +133,15 @@ fn first_message(connection: &dyn Connection) -> Result<Message> {
     match Message::read_from(&mut Reading(connection)) {
         Ok(Some(Message::Hello { version })) if version.wire == VERSION.wire => {}
         Ok(Some(Message::Hello { version })) => return Err(IncompatibleReceiver { version: Some(version) }.into()),
-        Ok(Some(other)) => bail!("the receiver began with {other:?} instead of saying which Link it speaks"),
-        Ok(None) => bail!("the receiver closed the connection before saying which Link it speaks"),
+        Ok(Some(other)) => bail!("the receiver sent {other:?} first instead of its Link version"),
+        Ok(None) => bail!("the receiver closed the connection before it sent its Link version"),
         Err(ProtoError::NotThisLink(_)) => return Err(IncompatibleReceiver { version: None }.into()),
-        Err(e) => return Err(anyhow::Error::new(e).context("reading which Link the receiver speaks")),
+        Err(e) => return Err(anyhow::Error::new(e).context("reading the receiver's Link version")),
     }
     match Message::read_from(&mut Reading(connection)) {
         Ok(Some(message)) => Ok(message),
-        Ok(None) => bail!("the receiver closed the connection before saying what it holds"),
-        Err(e) => Err(anyhow::Error::new(e).context("reading what the receiver holds")),
+        Ok(None) => bail!("the receiver closed the connection before it sent its list of packages"),
+        Err(e) => Err(anyhow::Error::new(e).context("reading the receiver's list of packages")),
     }
 }
 
@@ -203,7 +203,7 @@ mod tests {
         let (ended, end) = mpsc::channel();
         let connection = connect_tcp(listener.local_addr().unwrap()).unwrap();
         let error = Link::open(connection, |_| {}, move |_| ended.send(()).unwrap()).err().expect("given up on");
-        assert!(error.to_string().contains("didn't say what it holds"), "{error}");
+        assert!(error.to_string().contains("didn't send its list of packages"), "{error}");
         end.recv_timeout(Duration::from_secs(5)).expect("its reader should stop too");
     }
 

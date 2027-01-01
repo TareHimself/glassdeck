@@ -116,8 +116,8 @@ fn making_writes_nothing_over_an_item_or_in_glassdecks_data() {
             (clock(room.project(), "Tides"), "already"),
             (clock(room.project().join("tides"), "Waves"), "itself a package"),
             (json!({ "folder": room.project(), "kind": "layer", "title": "Desk" }), "already"),
-            (clock(room.project(), "Clock"), "library has"),
-            (json!({ "folder": room.project(), "kind": "layer", "title": "Music" }), "library has"),
+            (clock(room.project(), "Clock"), "library already has"),
+            (json!({ "folder": room.project(), "kind": "layer", "title": "Music" }), "library already has"),
             (clock(data.join("new"), "Tides"), "Glassdeck's own data"),
             (clock(room.project().join("..").join("GLASSDECK").join("library"), "Tides"), "Glassdeck's own data"),
             (json!({ "folder": "project", "kind": "widget", "title": "Tides" }), "full path"),
@@ -275,6 +275,8 @@ fn an_import_stops_for_an_item_that_the_project_never_had() {
         let before = files_of(&room.library());
         let answer = import(ai, &room).await;
         assert_eq!((&answer["items"][0]["id"], &answer["items"][0]["why"]), (&json!(CLOCK), &json!("never_copied")), "{answer:#}");
+        let message = answer["message"].as_str().unwrap();
+        assert!(message.contains("never copied") && !message.contains("user's changes"), "{message}");
         assert!(answer["items"][0]["files"][0]["lines"].as_str().unwrap().contains("\n--- by the AI"), "{answer:#}");
         assert!(before == files_of(&room.library()));
     });
@@ -335,7 +337,7 @@ fn a_file_in_use_stops_the_whole_import() {
         let before = bytes_of(&room.library());
         let open = fs::File::open(room.library().join(CLOCK).join(PICTURE)).unwrap();
         let refused = ai.call("import", json!({ "folder": room.project() })).await.unwrap_err();
-        assert!(refused.contains(CLOCK) && refused.contains("in use") && refused.contains("the library is as it was"), "{refused}");
+        assert!(refused.contains(CLOCK) && refused.contains("in use") && refused.contains("the library isn't changed"), "{refused}");
         assert!(before == bytes_of(&room.library()));
         assert!(room.app.changed.0.lock().unwrap().is_empty());
         let closing = std::thread::spawn(move || {

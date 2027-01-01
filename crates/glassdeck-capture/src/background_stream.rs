@@ -20,7 +20,7 @@ pub struct ReadFailure(Arc<Mutex<Option<PackageError>>>);
 impl ReadFailure {
     /// Media Foundation's error, with the cause if that was a failed read.
     pub fn explain(&self, error: windows::core::Error) -> anyhow::Error {
-        match self.0.lock().expect("read failure poisoned").take() {
+        match self.0.lock().expect("the read failure's lock is poisoned").take() {
             Some(cause) => anyhow::Error::new(cause).context("reading the background's video"),
             None => error.into(),
         }
@@ -54,7 +54,7 @@ impl ISequentialStream_Impl for RangeStream_Impl {
                 Ok(0) => break,
                 Ok(n) => filled += n,
                 Err(e) => {
-                    *self.failure.0.lock().expect("read failure poisoned") = Some(e);
+                    *self.failure.0.lock().expect("the read failure's lock is poisoned") = Some(e);
                     return E_FAIL;
                 }
             }

@@ -28,7 +28,7 @@ const GIT: &str = ".git";
 
 /// A package's id, as an AI gives it.
 pub fn package_id(text: &str) -> Result<QualifiedId> {
-    QualifiedId::parse(text).map_err(|_| anyhow!("{text:?} isn't a package's id, such as widget.local.user.clock. A layer is a package too, such as layer.local.user.music"))
+    QualifiedId::parse(text).map_err(|_| anyhow!("{text:?} isn't a package's id. Use one such as widget.local.user.clock. A layer is a package too, such as layer.local.user.music"))
 }
 
 pub fn find_in_library(id: &QualifiedId, library: &Path) -> Result<PathBuf> {
@@ -42,7 +42,7 @@ struct ProjectFolder(PathBuf);
 
 impl ProjectFolder {
     fn parse(text: &str, data: &DataFolder) -> Result<Self> {
-        ensure!(Path::new(text).is_absolute(), "{text:?} isn't a full path, such as C:\\projects\\my-keys");
+        ensure!(Path::new(text).is_absolute(), "{text:?} isn't a full path. Use one such as C:\\projects\\my-keys");
         let folder = resolved(Path::new(text))?;
         ensure!(!folder.starts_with(resolved(data.path())?), "{} is in Glassdeck's own data. Use a project folder outside AppData", folder.display());
         Ok(Self(folder))
@@ -67,7 +67,7 @@ impl ProjectFolder {
         let there = Project::found_in(&self.0)?;
         for id in ids {
             let taken = self.0.join(id.as_str()).exists() || there.package(id.as_str()).is_some();
-            ensure!(!taken, "{} has {id} already, so nothing was written", self.0.display());
+            ensure!(!taken, "{} already has {id}, so nothing was written", self.0.display());
         }
         Ok(())
     }
@@ -139,7 +139,7 @@ fn name_from(folder: &Path, path: &Path) -> String {
 /// The real path of `path`, whose last folders may not be there yet.
 fn resolved(path: &Path) -> Result<PathBuf> {
     let path = std::path::absolute(path).with_context(|| format!("reading {}", path.display()))?;
-    let there = path.ancestors().find(|folder| folder.exists()).ok_or_else(|| anyhow!("there is no drive for {}", path.display()))?;
+    let there = path.ancestors().find(|folder| folder.exists()).ok_or_else(|| anyhow!("the drive of {} doesn't exist", path.display()))?;
     let real = there.canonicalize().with_context(|| format!("reading {}", there.display()))?;
     let rest = path.strip_prefix(there).expect("an ancestor is a prefix");
     Ok(if rest.as_os_str().is_empty() { usual_form(&real) } else { usual_form(&real).join(rest) })

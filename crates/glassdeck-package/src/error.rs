@@ -216,7 +216,7 @@ impl fmt::Display for PackageProblem {
             Self::WindowsName => write!(f, "Windows doesn't allow this file name"),
             Self::TooLarge => write!(f, "the file is too large"),
             Self::NotText => write!(f, "the file isn't UTF-8 text"),
-            Self::EndedEarly => write!(f, "the file ended early"),
+            Self::EndedEarly => write!(f, "the file is incomplete"),
             Self::ChangedWhileReading => write!(f, "the file changed while it was being read"),
             Self::WrongKind { id, needed } => write!(f, "{id} isn't a {needed}"),
             Self::VideoFormat(problem) => problem.fmt(f),
@@ -233,7 +233,7 @@ impl fmt::Display for PackageProblem {
             }
             Self::Id(problem) => problem.fmt(f),
             Self::Version(problem) => problem.fmt(f),
-            Self::BuildHex { what, digits, value } => write!(f, "{value:?} isn't {what}. It must be {digits} lowercase hex digits"),
+            Self::BuildHex { what, digits, value } => write!(f, "{value:?} isn't {what}. Use {digits} lowercase hex digits"),
         }
     }
 }

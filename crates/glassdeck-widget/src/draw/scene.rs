@@ -54,7 +54,7 @@ impl Filter {
             "linear" => Self::Linear,
             "nearest" => Self::Nearest,
             "pixel" => Self::Pixel,
-            _ => anyhow::bail!("filter is \"linear\", \"nearest\" or \"pixel\", not {name:?}"),
+            _ => anyhow::bail!("filter must be \"linear\", \"nearest\" or \"pixel\", not {name:?}"),
         })
     }
 }

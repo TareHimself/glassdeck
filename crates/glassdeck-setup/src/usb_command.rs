@@ -41,7 +41,7 @@ pub fn request_with<T: Pipe>(pipe: &mut T, code: u8, payload: &[u8], on_sent: &m
     let bytes = match T::PACKET {
         64 => request_bytes::<64>(code, payload),
         512 => request_bytes::<512>(code, payload),
-        other => bail!("no framing for {other}-byte packets"),
+        other => bail!("packets of {other} bytes aren't supported"),
     };
     let mut sent = 0;
     for piece in bytes.chunks(SEND_PIECE) {
@@ -55,13 +55,13 @@ pub fn request_with<T: Pipe>(pipe: &mut T, code: u8, payload: &[u8], on_sent: &m
     let header = loop {
         stream.extend(pipe.receive()?);
         if stream.len() >= T::PACKET {
-            break Header::parse(&stream).context("an unreadable answer header")?;
+            break Header::parse(&stream).context("the answer has an invalid header")?;
         }
     };
     let reply = match header.code {
         0 => Reply::Nak,
         1 => Reply::Ack,
-        other => bail!("the answer's reply code is {other}, neither ACK nor NAK"),
+        other => bail!("the answer's reply code must be ACK or NAK, not {other}"),
     };
     let total = T::PACKET * (1 + header.packets as usize);
     while stream.len() < total {
@@ -69,7 +69,7 @@ pub fn request_with<T: Pipe>(pipe: &mut T, code: u8, payload: &[u8], on_sent: &m
     }
     if stream.len() > total {
         bail!(
-            "the answer ran {} bytes past its {} packets",
+            "the answer is {} bytes longer than its {} packets",
             stream.len() - total,
             header.packets
         );
@@ -77,7 +77,7 @@ pub fn request_with<T: Pipe>(pipe: &mut T, code: u8, payload: &[u8], on_sent: &m
     let end = T::PACKET + header.bytes as usize;
     if end > total {
         bail!(
-            "the answer says {} bytes but carried {}",
+            "the answer's header says {} bytes, but it has {}",
             header.bytes,
             total - T::PACKET
         );

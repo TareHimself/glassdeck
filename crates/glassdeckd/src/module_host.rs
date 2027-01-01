@@ -32,7 +32,7 @@ use crate::restarts::Restarts;
 use crate::script_log::ScriptLog;
 use crate::theme::{self, ActiveTheme, Chosen};
 
-const NOT_KEPT: &str = "(not shown, as this package's secrets can't be read to hide them)";
+const NOT_KEPT: &str = "(hidden: couldn't read this package's secrets, so this text may have one)";
 
 /// What the API tells the module host.
 #[expect(clippy::large_enum_variant, reason = "only a few are ever waiting")]
@@ -383,7 +383,7 @@ impl Host {
 
     /// A layer's `host.luau` stopped or couldn't start, so the keyboard turns the layer off.
     fn layer_failed(&mut self, run: u32, layer: &str, unpromised: Option<&Unpromised>, error: &anyhow::Error) {
-        eprintln!("error: {layer}: {error:#}; its layer goes off until it's changed");
+        eprintln!("error: {layer}: {error:#}; the layer stays off until it's edited");
         self.script_log.add_from_host(layer, ScriptOutput::Error, format!("{error:#}"));
         self.block(unpromised, error);
         self.uplink.layer_failed(run, LineText::new(format!("{error:#}")));
@@ -424,7 +424,7 @@ impl Host {
     fn keyboard_logged(&mut self, log: glassdeck_proto::ScriptLog) {
         let package = log.from.clone();
         if let Err(e) = self.known_secrets.read(self.secrets.as_ref(), &package) {
-            eprintln!("error: {e:#}; what its keyboard.luau printed isn't kept");
+            eprintln!("error: {e:#}; its keyboard.luau's output isn't logged");
             return self.script_log.add_from_keyboard(log, |_| NOT_KEPT.to_owned());
         }
         self.script_log.add_from_keyboard(log, |text| self.known_secrets.hide(&package, text));
@@ -433,10 +433,10 @@ impl Host {
     /// Something stopped, or couldn't start. It starts again later, unless that blocks it.
     fn failed(&mut self, target: ScriptTarget, label: &str, unpromised: Option<&Unpromised>, error: &anyhow::Error, now: Instant) {
         if self.block(unpromised, error) {
-            eprintln!("error: {label}: {error:#}; it isn't run any more");
+            eprintln!("error: {label}: {error:#}; it won't run again");
             self.restarts.forget(target);
         } else {
-            eprintln!("error: {label}: {error:#}; it'll start again soon, and the others keep running");
+            eprintln!("error: {label}: {error:#}; restarting it soon");
             self.restarts.failed(target, now);
         }
     }
@@ -452,7 +452,7 @@ impl Host {
     fn blocked_on_keyboard(&mut self, packages: &[BlockedPackage]) {
         let held = match theme::installed(&self.packages) {
             Ok(held) => held,
-            Err(e) => return eprintln!("error: what the keyboard has blocked: {e:#}"),
+            Err(e) => return eprintln!("error: checking the packages that the keyboard blocked: {e:#}"),
         };
         for wire in packages {
             let matching = Blocked::from_wire(wire).and_then(|blocked| {
@@ -462,7 +462,7 @@ impl Host {
             match matching {
                 Ok(Some(package)) => self.newly_blocked |= self.blocked.crashed(&package, &wire.error),
                 Ok(None) => {}
-                Err(e) => eprintln!("error: {}, which the keyboard has blocked: {e:#}", wire.package),
+                Err(e) => eprintln!("error: {}, blocked by the keyboard: {e:#}", wire.package),
             }
         }
     }
@@ -617,7 +617,7 @@ impl Host {
         let secrets = match read_secrets(self.secrets.as_ref(), running.entry.package.as_str(), running.side.first()) {
             Ok(secrets) => secrets,
             Err(e) => {
-                eprintln!("error: {label}'s secrets: {e:#}; it keeps the ones it had");
+                eprintln!("error: reading {label}'s secrets: {e:#}; it still uses the old ones");
                 running.secrets.clone()
             }
         };

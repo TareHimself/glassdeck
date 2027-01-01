@@ -166,7 +166,7 @@ pub fn media_api(lua: &Lua, media: &Media, refusals: &MediaRefusals, print: Prin
 }
 
 fn resize(bytes: &[u8], w: u32, h: u32, how: Resize) -> Result<Vec<u8>> {
-    ensure!((1..=MAX_FIT_SIDE).contains(&w) && (1..=MAX_FIT_SIDE).contains(&h), "{w}x{h} must be within 1..={MAX_FIT_SIDE} on each side");
+    ensure!((1..=MAX_FIT_SIDE).contains(&w) && (1..=MAX_FIT_SIDE).contains(&h), "each side must be from 1 to {MAX_FIT_SIDE} pixels, not {w}x{h}");
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().context("reading the image")?;
     let mut limits = Limits::default();
     (limits.max_image_width, limits.max_image_height) = (Some(MAX_PICTURE_SIDE), Some(MAX_PICTURE_SIDE));

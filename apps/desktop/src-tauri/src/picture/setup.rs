@@ -82,7 +82,7 @@ impl Setup {
         };
         setup.notes.extend(not_shown);
         let stream = start.stream.filter(|_| asked.background.is_none());
-        setup.notes.extend(stream.map(|stream| format!("the live stream {stream} is left out, so the background under it shows")));
+        setup.notes.extend(stream.map(|stream| format!("the live stream {stream} is left out, so you see the background under it")));
         setup.notes.extend(setup.widgets.iter().filter_map(size_note));
         setup.notes.extend(overlap_note(&setup.widgets));
         setup.notes.extend(ignored_notes(&setup)?);
@@ -121,7 +121,7 @@ impl StartingParts {
 pub fn area(asked: Option<Area>) -> Result<Area> {
     let (w, h) = PANEL;
     let area = asked.unwrap_or(Area { x: 0, y: 0, w, h });
-    ensure!(area.w > 0 && area.h > 0 && fits(area.x, area.w, w) && fits(area.y, area.h, h), "the area {} x {} at {}, {} isn't inside the key area, which is {w} x {h}", area.w, area.h, area.x, area.y);
+    ensure!(area.w > 0 && area.h > 0 && fits(area.x, area.w, w) && fits(area.y, area.h, h), "the area {} x {} at {}, {} must be inside the key area, which is {w} x {h}", area.w, area.h, area.x, area.y);
     Ok(area)
 }
 
@@ -178,7 +178,7 @@ fn ignored_notes(setup: &Setup) -> Result<BTreeSet<String>> {
     let mut notes = BTreeSet::new();
     for (package, options) in parts.chain(setup.widgets.iter().map(|widget| (&widget.package, &widget.options))) {
         let ignored = package.ignored(options)?;
-        notes.extend(ignored.into_iter().map(|option| format!("{} doesn't take the applied value of {option} any more, so {option} has its default", package.id)));
+        notes.extend(ignored.into_iter().map(|option| format!("the applied value of {option} no longer fits {}, so {option} has its default", package.id)));
     }
     Ok(notes)
 }
@@ -251,7 +251,7 @@ impl Places<'_> {
 impl<'a> Shelf<'a> {
     pub(crate) fn open(folder: Option<&str>, library: &'a Path, app: &'a dyn RunningApp) -> Result<Self> {
         let project = folder.map(|folder| {
-            ensure!(Path::new(folder).is_absolute(), "{folder:?} isn't a full path, such as C:\\projects\\my-keys");
+            ensure!(Path::new(folder).is_absolute(), "{folder:?} isn't a full path. Use one such as C:\\projects\\my-keys");
             Project::folder(Path::new(folder))
         });
         Ok(Self { places: Places { project: project.transpose()?, library }, app })

@@ -119,8 +119,8 @@ fn what_a_layer_does_not_take_is_refused() {
             ("test_controller", json!({ "target": game, "host": true }), "has no host.luau"),
             ("test_controller", json!({ "target": game, "messages": [{ "message": "mode", "value": "a" }] }), "It has binds, state"),
             ("picture", json!({ "target": game, "messages": [{ "message": "state", "value": { "mode": "a" }, "at": 1 }] }), "the run ends at 0.2"),
-            ("picture", json!({ "target": game, "options": { "text": "a" } }), "no options to choose"),
-            ("picture", json!({ "target": clock, "messages": [state("combat")] }), "only a layer takes `messages`"),
+            ("picture", json!({ "target": game, "options": { "text": "a" } }), "no options of its own"),
+            ("picture", json!({ "target": clock, "messages": [state("combat")] }), "only a layer can have `messages`"),
         ] {
             let refused = ai.call(tool, asked.clone()).await.unwrap_err();
             assert!(refused.contains(says), "{tool} with {asked} says {refused}");

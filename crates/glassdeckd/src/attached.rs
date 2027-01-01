@@ -25,7 +25,7 @@ const MAX_SIZE: (u16, u16) = (2560, 1440);
 /// Frames a watcher may fall behind by; past that it skips to the next keyframe.
 const WATCHER_QUEUE: usize = 16;
 const HELLO_WITHIN: Duration = Duration::from_secs(5);
-const DETACHED: &str = "its program detached";
+const DETACHED: &str = "the program detached";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Watch {
@@ -70,7 +70,7 @@ pub fn check_hello(hello: &Hello, token: &str, attached: &[&StreamName]) -> Resu
         return Err("wrong token; it's in api.json".to_owned());
     }
     if hello.mode == WireMode::Paced {
-        return Err("paced streams aren't supported yet; attach as live".to_owned());
+        return Err("paced streams aren't supported yet; attach it as live".to_owned());
     }
     let name = StreamName::parse(&hello.name).map_err(|e| format!("{e:#}"))?;
     if name.is_reserved() {
@@ -105,15 +105,15 @@ impl VideoCheck {
     /// `Err` is why the stream's video is refused.
     pub fn check(&mut self, message: &ToHost, codec: glassdeck_stream::Codec, active: bool) -> Result<Checked, String> {
         match message {
-            ToHost::Hello(_) => Err("a second Hello".to_owned()),
+            ToHost::Hello(_) => Err("Hello can only be sent once".to_owned()),
             ToHost::Still { .. } => Ok(Checked::Pass),
             ToHost::StreamStart(format) => {
                 if format.codec != codec {
-                    return Err(format!("StreamStart says {:?}, Hello said {codec:?}", format.codec));
+                    return Err(format!("StreamStart has the codec {:?}, but Hello had {codec:?}", format.codec));
                 }
                 let fits = (1..=MAX_SIZE.0).contains(&format.width) && (1..=MAX_SIZE.1).contains(&format.height);
                 if !fits {
-                    return Err(format!("{}x{} is outside 1x1 to {}x{}", format.width, format.height, MAX_SIZE.0, MAX_SIZE.1));
+                    return Err(format!("size {}x{} must be between 1x1 and {}x{}", format.width, format.height, MAX_SIZE.0, MAX_SIZE.1));
                 }
                 (self.started, self.needs_keyframe, self.last) = (Some(*format), true, None);
                 Ok(Checked::Pass)
@@ -123,17 +123,17 @@ impl VideoCheck {
                     return Ok(Checked::DropUnwatched);
                 }
                 if self.started.is_none() {
-                    return Err("a frame before StreamStart".to_owned());
+                    return Err("StreamStart must come before the first frame".to_owned());
                 }
                 if self.needs_keyframe && !frame.keyframe {
-                    return Err("the first frame after StreamStart or Activate isn't a keyframe".to_owned());
+                    return Err("the first frame after StreamStart or Activate must be a keyframe".to_owned());
                 }
                 if let Some((seq, time_us)) = self.last {
                     if frame.seq <= seq {
-                        return Err(format!("frame {} after frame {seq}", frame.seq));
+                        return Err(format!("frame {} can't come after frame {seq}", frame.seq));
                     }
                     if frame.time_us < time_us {
-                        return Err(format!("frame {} went back in time", frame.seq));
+                        return Err(format!("frame {} has an earlier time than the frame before it", frame.seq));
                     }
                 }
                 (self.needs_keyframe, self.last) = (false, Some((frame.seq, frame.time_us)));
@@ -355,7 +355,7 @@ impl Attachments {
         socket.set_nodelay(true)?;
         socket.set_read_timeout(Some(HELLO_WITHIN))?;
         let Some(ToHost::Hello(hello)) = ToHost::read_from(&mut socket).context("reading Hello")? else {
-            bail!("a stream program sent something other than Hello first");
+            bail!("the first message of a stream program must be Hello");
         };
         socket.set_read_timeout(None)?;
         let name = {
@@ -377,7 +377,7 @@ impl Attachments {
                     name
                 }
                 Err(reason) => {
-                    println!("Streams: refused {:?}: {reason}", hello.name);
+                    println!("Streams: {:?} refused: {reason}", hello.name);
                     socket.write_all(&ToProgram::Refused { reason }.encode())?;
                     return Ok(());
                 }
@@ -407,7 +407,7 @@ impl Attachments {
             Ok(Checked::Pass) => attachment.fan_out(message),
             Ok(Checked::DropUnwatched) => {}
             Err(reason) => {
-                eprintln!("error: stream {name}: {reason}; its watchers are cut off");
+                eprintln!("error: stream {name}: {reason}; its viewers are disconnected");
                 attachment.started = None;
                 attachment.move_on(WatchEvent::VideoFailed, &format!("its video was refused: {reason}"), cut);
             }
@@ -547,14 +547,14 @@ mod tests {
             check.activated();
             messages.iter().map(|m| check.check(m, WireCodec::H264, true)).find(Result::is_err).is_some()
         };
-        assert!(refused(&[frame(1, 1, true)]), "a frame before StreamStart");
+        assert!(refused(&[frame(1, 1, true)]), "StreamStart must come before the first frame");
         assert!(refused(&[start(1920, 1080), frame(1, 1, false)]), "no keyframe first");
         assert!(refused(&[start(1920, 1080), frame(2, 1, true), frame(2, 2, false)]), "seq repeats");
         assert!(refused(&[start(1920, 1080), frame(1, 9, true), frame(2, 8, false)]), "time goes back");
         assert!(refused(&[start(3840, 2160)]), "too big");
         assert!(refused(&[start(0, 1080)]), "empty");
         assert!(refused(&[ToHost::StreamStart(StreamFormat { codec: WireCodec::Hevc, width: 1920, height: 1080 })]), "not the Hello's codec");
-        assert!(refused(&[ToHost::Hello(hello("x"))]), "a second Hello");
+        assert!(refused(&[ToHost::Hello(hello("x"))]), "Hello can only be sent once");
     }
 
     fn serving() -> (Arc<Attachments>, std::net::SocketAddr, std::sync::mpsc::Receiver<Change>) {
@@ -661,7 +661,7 @@ mod tests {
         sender.frame(picture(1, false)).unwrap();
         assert_eq!(controls.recv().unwrap(), Some(Control::Deactivate));
         assert!(link.blocking_recv().is_none());
-        assert!(reasons().unwrap().contains("isn't a keyframe"));
+        assert!(reasons().unwrap().contains("must be a keyframe"));
         assert_eq!(attachments.list().len(), 1, "it stays attached");
     }
 
