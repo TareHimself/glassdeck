@@ -17,7 +17,7 @@ const openLayer = async (page: Page, library: MockLibrary = starCitizenLibrary()
 };
 
 const menu = async (page: Page, name: string, item: "Rename" | "Delete") => {
-  await button(page, `More for ${name}`).click();
+  await button(page, `More actions for ${name}`).click();
   await page.getByRole("menuitem", { name: item }).click();
 };
 
@@ -100,7 +100,7 @@ test("a deleted sub-layer comes back with Undo and the last one stays", async ({
     await menu(page, name, "Delete");
   }
   expect(await names(page)).toEqual(["combat"]);
-  await button(page, "More for combat").click();
+  await button(page, "More actions for combat").click();
   await expect(page.getByRole("menuitem", { name: "Delete" })).toBeDisabled();
 });
 

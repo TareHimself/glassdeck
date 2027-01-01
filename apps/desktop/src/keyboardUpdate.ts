@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { commands, events, type GlassdeckBuild, type GlassdeckOffer, type KeyboardError, type UpdateChange, type UpdateProgress, type UpdateStage } from "./bindings";
 import { describeError, type Connection } from "./glassdeckd";
-import { describeKeyboardError, installedOf, keyboardTaken, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
+import { describeKeyboardError, installedOf, keyboardTaken, refreshKeyboard, transfer, useKeyboard, type KeyboardTask, type RowState } from "./keyboard";
 import { t } from "./texts";
 
 /** An update the user started, until it works. */
@@ -141,23 +141,23 @@ export function useKeyboardBusy(): boolean {
 
 type Started = { status: "ok" } | { status: "error"; error: KeyboardError };
 
-async function start(stage: UpdateStage, command: Promise<Started>, refused: (reason: string) => UpdateRun) {
+async function start(stage: UpdateStage, doing: KeyboardTask, command: Promise<Started>, refused: (reason: string) => UpdateRun) {
   useKeyboardUpdate.setState({ run: { state: "running", stage, sent: null } });
   const started = await command;
-  if (started.status === "error") useKeyboardUpdate.setState({ run: refused(describeKeyboardError(started.error)) });
+  if (started.status === "error") useKeyboardUpdate.setState({ run: refused(describeKeyboardError(started.error, doing)) });
 }
 
 export async function startUpdate(change: UpdateChange) {
   useKeyboardUpdate.setState({ accepted: change });
-  await start("checking", commands.updateGlassdeck(change), (reason) => ({ state: "not_started", reason }));
+  await start("checking", "update", commands.updateGlassdeck(change), (reason) => ({ state: "not_started", reason }));
 }
 
 export async function checkAgain() {
-  await start("starting", commands.checkUpdateAgain(), (reason) => ({ state: "unconfirmed", stage: "starting", reason }));
+  await start("starting", "checkUpdate", commands.checkUpdateAgain(), (reason) => ({ state: "unconfirmed", stage: "starting", reason }));
 }
 
 export async function sendAgain() {
-  await start("checking", commands.sendUpdateAgain(), (reason) => ({ state: "unconfirmed", stage: "checking", reason }));
+  await start("checking", "update", commands.sendUpdateAgain(), (reason) => ({ state: "unconfirmed", stage: "checking", reason }));
 }
 
 /** Starts the update the user accepted again, unless what's offered has changed. Then they're shown that instead. */

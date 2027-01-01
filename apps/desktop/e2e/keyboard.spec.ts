@@ -32,7 +32,7 @@ test("a folder dialog that fails says so and points at the log", async ({ page }
   await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_backups_folder: { kind: "failed" } })));
   await page.goto("/keyboard");
   await section(page, "Backups").getByRole("button", { name: "Change" }).click();
-  await expect(section(page, "Backups").getByText("Something went wrong. The app log has the details.")).toBeVisible();
+  await expect(section(page, "Backups").getByText("Couldn't open the folder picker. The app log has the details.")).toBeVisible();
 });
 
 test("a keyboard whose computer doesn't answer isn't offered setup", async ({ page }) => {
@@ -57,7 +57,7 @@ test("a backup stops for the driver, then finishes and unlocks Install", async (
   await expect(backups.getByRole("button", { name: "Back up" })).toHaveCount(0);
   const software = section(page, "Software");
   await software.getByRole("button", { name: "Install Glassdeck" }).click();
-  await expect(software.getByRole("alert")).toContainText("Installing from the app isn't ready yet");
+  await expect(software.getByRole("alert")).toContainText("Installing from the app isn't supported yet");
 });
 
 test("on Glassdeck, the page shows the keyboard and asks before restoring", async ({ page }) => {
@@ -83,7 +83,7 @@ test("on Glassdeck, the page shows the keyboard and asks before restoring", asyn
   await expect(restore.getByRole("button", { name: "Restore now" })).toHaveCount(0);
   await restore.getByRole("button", { name: "Restore", exact: true }).click();
   await restore.getByRole("button", { name: "Restore now" }).click();
-  await expect(restore.getByRole("alert")).toContainText("checked out, but restoring isn't ready yet");
+  await expect(restore.getByRole("alert")).toContainText("is valid, but restoring isn't supported yet");
   await expect(page.getByRole("img", { name: "Needs setup" })).toHaveCount(0);
 });
 
@@ -100,7 +100,7 @@ test("a key scanner that stopped after crashing says where, and Restart brings i
   await page.goto("/keyboard");
   const scanner = section(page, "Key scanner");
   await expect(scanner.getByText("Crashed 3 times and stopped")).toBeVisible();
-  await expect(scanner.getByText("Typing won't work until it gets a new image.")).toBeVisible();
+  await expect(scanner.getByText("Typing won't work until you install new firmware.")).toBeVisible();
   await expect(scanner.getByText(MOCK_CRASH)).toBeVisible();
   await expect(scanner.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
   await expect(section(page, "Details").getByText("In its boot ROM")).toBeVisible();
@@ -143,7 +143,7 @@ test("a restart that fails says so", async ({ page }) => {
   await page.goto("/keyboard");
   const scanner = section(page, "Key scanner");
   await scanner.getByRole("button", { name: "Restart key scanner" }).click();
-  await expect(scanner.getByRole("alert")).toContainText("Something went wrong. The app log has the details.");
+  await expect(scanner.getByRole("alert")).toContainText("Couldn't restart the key scanner. The app log has the details.");
   await expect(scanner.getByText("In its boot ROM")).toBeVisible();
 });
 
@@ -299,7 +299,7 @@ test("Install can't be started twice, or while a backup runs", async ({ page }) 
   await install.dispatchEvent("click");
   expect(await calls(page, "install_glassdeck")).toBe(1);
   await release(page, "install_glassdeck");
-  await expect(software.getByRole("alert")).toContainText("Installing from the app isn't ready yet");
+  await expect(software.getByRole("alert")).toContainText("Installing from the app isn't supported yet");
   await expect(install).toBeEnabled();
 
   await sendSetup(page, { state: "started", step: "scanner_driver" });
@@ -322,7 +322,7 @@ test("Restore can't be started twice, or during a backup", async ({ page }) => {
   await expect(start).toBeDisabled();
   await expect(restore.getByRole("button", { name: "Restore now" })).toHaveCount(0);
   await release(page, "restore_flux_software");
-  await expect(restore.getByRole("alert")).toContainText("checked out, but restoring isn't ready yet");
+  await expect(restore.getByRole("alert")).toContainText("is valid, but restoring isn't supported yet");
   await expect(start).toBeEnabled();
   expect(await calls(page, "restore_flux_software")).toBe(1);
 

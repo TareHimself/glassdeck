@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { commands, events, type BackupSummary, type Crash, type InstalledGlassdeck, type Keyboard, type KeyboardError, type Scanner, type SetupStep, type SetupUpdate } from "./bindings";
 import { useGlassdeckd, type BuildLook } from "./glassdeckd";
 import { t } from "./texts";
+import type { en } from "./texts/en";
 
 export type RowState = "pending" | "running" | "waiting" | "done" | "failed";
 
@@ -134,8 +135,11 @@ export function nextRequest(request: Request, event: RequestEvent): Request {
   }
 }
 
+/** What can fail without the app knowing why. Each has its own sentence. */
+export type KeyboardTask = keyof typeof en.keyboard.failed;
+
 /** Tauri itself rejects with a plain string (a command it won't run), not one of our errors. */
-export function describeKeyboardError(error: KeyboardError | string): string {
+export function describeKeyboardError(error: KeyboardError | string, doing: KeyboardTask): string {
   if (typeof error === "string") return error;
   switch (error.kind) {
     case "busy":
@@ -151,7 +155,7 @@ export function describeKeyboardError(error: KeyboardError | string): string {
     case "cant_move_actuation":
       return t("keyboard.firmwareCantActuate", { firmware: error.firmware });
     case "failed":
-      return t("common.somethingWentWrong");
+      return t(`keyboard.failed.${doing}`);
   }
 }
 
@@ -188,7 +192,7 @@ async function request(which: "install" | "restore", command: () => Promise<Answ
   move({ state: "started" });
   try {
     const answered = await command();
-    move(answered.status === "error" ? { state: "refused", reason: describeKeyboardError(answered.error) } : { state: "done" });
+    move(answered.status === "error" ? { state: "refused", reason: describeKeyboardError(answered.error, which) } : { state: "done" });
   } catch (e) {
     console.error(`asking the app to ${which}:`, e);
     move({ state: "refused", reason: String(e) });
@@ -207,7 +211,7 @@ export function keyboardTaken({ run, install, restore }: Pick<Store, "run" | "in
 export async function refreshKeyboard() {
   const looked = await commands.keyboard();
   if (looked.status === "error") {
-    useKeyboard.setState({ lookError: describeKeyboardError(looked.error) });
+    useKeyboard.setState({ lookError: describeKeyboardError(looked.error, "check") });
     return;
   }
   const rememberedSerial = serialToRemember(useKeyboard.getState().rememberedSerial, looked.data);
@@ -220,7 +224,7 @@ async function refreshBackups() {
   if (!folder) return;
   const listed = await commands.keyboardBackups(folder);
   if (listed.status === "ok") useKeyboard.setState({ backups: listed.data, backupsError: null });
-  else useKeyboard.setState({ backups: [], backupsError: describeKeyboardError(listed.error) });
+  else useKeyboard.setState({ backups: [], backupsError: describeKeyboardError(listed.error, "listBackups") });
 }
 
 async function setFolder(folder: string) {
@@ -232,7 +236,7 @@ async function setFolder(folder: string) {
 /** Asks where backups go and keeps the answer; why the dialog failed, or null. */
 export async function changeFolder(): Promise<string | null> {
   const picked = await commands.pickBackupsFolder();
-  if (picked.status === "error") return describeKeyboardError(picked.error);
+  if (picked.status === "error") return describeKeyboardError(picked.error, "pickFolder");
   if (picked.data) await setFolder(picked.data);
   return null;
 }
@@ -361,7 +365,7 @@ export function dismissCrash(id: string) {
 export async function restartKeyScanner(): Promise<string | null> {
   const restarted = await commands.restartKeyScanner();
   await refreshKeyboard();
-  return restarted.status === "error" ? describeKeyboardError(restarted.error) : null;
+  return restarted.status === "error" ? describeKeyboardError(restarted.error, "restartKeyScanner") : null;
 }
 
 /** What Glassdeck on the keyboard says about itself, when it says. */
@@ -390,10 +394,10 @@ export async function importBackup(folder: boolean): Promise<string | null> {
   const store = useKeyboard.getState();
   if (!store.folder) return t("keyboard.pickWhereBackupsGoFirst");
   const picked = await commands.pickBackup(folder);
-  if (picked.status === "error") return describeKeyboardError(picked.error);
+  if (picked.status === "error") return describeKeyboardError(picked.error, "pickBackup");
   if (!picked.data) return null;
   const result = await commands.importBackup(store.folder, picked.data, serialOf(store));
-  if (result.status === "error") return describeKeyboardError(result.error);
+  if (result.status === "error") return describeKeyboardError(result.error, "importBackup");
   await refreshBackups();
   return null;
 }

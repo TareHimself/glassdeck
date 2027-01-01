@@ -178,7 +178,7 @@ test("a question that was open before the page loaded is asked", async ({ page }
 test("a window that loads again while it applies can always close the dialog or try again", async ({ page }) => {
   await page.addInitScript((question) => localStorage.setItem("glassdeck.mock.apply-question", JSON.stringify(question)), { id: 7, change: CHANGE, stage: { state: "applying" } });
   await open(page);
-  await expect(dialog(page).getByRole("alert")).toContainText("may be on the keyboard already");
+  await expect(dialog(page).getByRole("alert")).toContainText("may already be on the keyboard");
   await button(page, "Not now").click();
   await expect(dialog(page)).toHaveCount(0);
   await page.reload();

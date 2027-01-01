@@ -33,7 +33,7 @@ test("the colour and its opacity can be typed, and anything else is left out", a
   await expect(field).toHaveText("#ff8800");
   await hex.fill("#12");
   await expect(field).toHaveText("#ff8800");
-  const opacity = picker.getByLabel("Opacity percent");
+  const opacity = picker.getByLabel("Opacity in percent");
   await opacity.fill("60");
   await expect(hex).toHaveValue("#ff8800");
   await expect(field).toHaveText("#ff880060%");
@@ -79,7 +79,7 @@ test("without alpha there's no opacity to pick, and the colour keeps its own", a
   await field.click();
   const picker = page.getByRole("dialog", { name: "Colour" });
   await expect(picker.getByRole("slider", { name: "Opacity" })).toHaveCount(0);
-  await expect(picker.getByLabel("Opacity percent")).toHaveCount(0);
+  await expect(picker.getByLabel("Opacity in percent")).toHaveCount(0);
   await picker.getByLabel("Hex").fill("#102030");
   await expect(field).toHaveText("#10203050%");
 });

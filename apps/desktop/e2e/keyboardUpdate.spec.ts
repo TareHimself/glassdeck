@@ -5,7 +5,7 @@ const CHANGE: UpdateChange = { from: "9bae0a09583e728d", to: "b1c7ccbf88df79ac",
 const NEW_BUILD = "b1c7ccbf88df79ac (cf82ed0)";
 const REMINDER = "Keep the keyboard plugged in and the app open";
 const NOT_CONFIRMED = "Update not confirmed. Check the keyboard.";
-const NOT_INSTALLED = "Update not installed. The keyboard still has the version from before.";
+const NOT_INSTALLED = "Update not installed. The keyboard still has the previous version.";
 const UNFINISHED: GlassdeckOffer = { state: "unfinished", on_another_build: false };
 const OLDER_APP = "If you go back later, the app may not work with the keyboard until you update it again.";
 
@@ -183,9 +183,12 @@ test("an update the app was closed during can be checked when it's opened again"
   await button(page, "Check again").click();
   await expect(heading(page, "Couldn't confirm the install")).toBeVisible();
   await expect(software(page).getByText("Another Glassdeck command is using the keyboard")).toBeVisible();
+  await page.evaluate(() => window.glassdeckMock!.refuseUpdate({ kind: "failed" }));
+  await button(page, "Check again").click();
+  await expect(software(page).getByText("Couldn't check the update. The app log has the details.")).toBeVisible();
   await button(page, "Check again").click();
   await expect(heading(page, "Installing…")).toBeVisible();
-  expect(await asked(page)).toEqual(["check again", "check again"]);
+  expect(await asked(page)).toEqual(["check again", "check again", "check again"]);
 });
 
 test("an update that never reached the keyboard is sent again", async ({ page }) => {

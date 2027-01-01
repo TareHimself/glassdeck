@@ -89,6 +89,6 @@ test("the slider sends when it's let go, and a point out of range is refused", a
   const typed = selected.getByRole("spinbutton", { name: "Actuation point" });
   await typed.fill("100");
   await typed.press("Enter");
-  await expect(page.getByText("Use a whole number from 200 to 1200.")).toBeVisible();
+  await expect(page.getByText("Enter a whole number from 200 to 1200.")).toBeVisible();
   await expect(selected.getByText("640", { exact: true })).toBeVisible();
 });

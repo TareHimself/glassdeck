@@ -4,7 +4,7 @@ import { Button, ButtonAnchor, ButtonLink, Emphasized, Inline, Stack, Surface, T
 import { PageHeader } from "../components/PageHeader";
 import { useGlassdeckd } from "../glassdeckd";
 import { Problem } from "../components/Problem";
-import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, installGlassdeck, mine, nextRun, refreshKeyboard, restartKeyScanner, restoreFluxSoftware, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
+import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, installGlassdeck, mine, nextRun, refreshKeyboard, restartKeyScanner, restoreFluxSoftware, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type KeyboardTask, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, sendAgain, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardBusy, useKeyboardUpdate } from "../keyboardUpdate";
 import { FactList, NewIcon, Notice, Row, RowGroup, RowHint, Step } from "../components/RowGroup";
 import { t } from "../texts";
@@ -144,7 +144,7 @@ async function startBackup() {
   const { folder } = useKeyboard.getState();
   if (!folder) return;
   const started = await commands.backUpKeyboard(folder);
-  if (started.status === "error") useKeyboard.setState(({ run }) => ({ run: nextRun(run, { state: "refused", reason: describeKeyboardError(started.error) }) }));
+  if (started.status === "error") useKeyboard.setState(({ run }) => ({ run: nextRun(run, { state: "refused", reason: describeKeyboardError(started.error, "backUp") }) }));
 }
 
 const GIB = 1024 ** 3;
@@ -185,9 +185,9 @@ function Backups({ children }: { children?: ReactNode }) {
     setProblem(await importBackup(folder));
     setImporting(false);
   };
-  const act = async (done: Promise<{ status: "ok" } | { status: "error"; error: Parameters<typeof describeKeyboardError>[0] }>) => {
+  const act = async (doing: KeyboardTask, done: Promise<{ status: "ok" } | { status: "error"; error: Parameters<typeof describeKeyboardError>[0] }>) => {
     const result = await done;
-    setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
+    setProblem(result.status === "error" ? describeKeyboardError(result.error, doing) : null);
   };
   return (
     <RowGroup
@@ -208,10 +208,10 @@ function Backups({ children }: { children?: ReactNode }) {
           name={`${backupDate(b)}, ${backupTime(b)}`}
           detail={[t("keyboard.fluxFirmware", { firmware: b.firmware }), b.display && t("keyboard.display", { version: b.display }), t("common.megabytes", { size: Math.round(b.bytes / MB) })].filter(Boolean).join(", ")}
         >
-          <Button size="sm" onClick={() => void act(commands.revealBackup(b.file))}>
+          <Button size="sm" onClick={() => void act("showBackup", commands.revealBackup(b.file))}>
             {t("common.showInFolder")}
           </Button>
-          <Button size="sm" onClick={() => void act(commands.exportBackup(b.file))}>
+          <Button size="sm" onClick={() => void act("exportBackup", commands.exportBackup(b.file))}>
             {t("keyboard.export")}
           </Button>
         </Row>

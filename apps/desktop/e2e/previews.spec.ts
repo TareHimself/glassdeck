@@ -55,7 +55,7 @@ for (const { route, name, id } of [
     await expect(problem).toHaveCount(0);
 
     await page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id }), id);
-    await expect(problem).toHaveAttribute("title", "The preview failed. Open it to see why.");
+    await expect(problem).toHaveAttribute("title", "Preview failed. Open the package to see why.");
     await expect(ring).toHaveCount(0);
 
     await page.evaluate((id) => window.glassdeckMock?.drawStill(id), id);
@@ -85,7 +85,7 @@ test("a video's card shows its conversion over the thumbnail, and fails with the
 
   await expect(ring).toBeVisible();
   await failStill();
-  await expect(problem).toHaveAttribute("title", "The preview failed. Open it to see why.");
+  await expect(problem).toHaveAttribute("title", "Preview failed. Open the package to see why.");
   await convert({ state: "converting", fraction: 0.1 });
   await expect(card.getByRole("status")).toHaveText("Converting 10%");
   await expect(ring).toHaveCount(0);
@@ -94,7 +94,7 @@ test("a video's card shows its conversion over the thumbnail, and fails with the
   await expect(problem).toHaveCount(0);
 
   await convert({ state: "failed" });
-  await expect(problem).toHaveAttribute("title", "The video couldn't be converted. The app log has the details.");
+  await expect(problem).toHaveAttribute("title", "Couldn't convert the video. The app log has the details.");
   await convert(null);
   await expect(ring).toBeVisible();
 });
@@ -138,7 +138,7 @@ test("a card whose widget is broken says so instead of loading forever", async (
   await card.hover();
   const problem = card.getByRole("img", { name: "Preview failed" });
   await expect(problem).toBeVisible({ timeout: HOVER_PLAY_DELAY_MS + 3000 });
-  await expect(problem).toHaveAttribute("title", "The preview failed. Open it to see why.");
+  await expect(problem).toHaveAttribute("title", "Preview failed. Open the package to see why.");
   await expect(card.getByRole("status", { name: "Starting the preview" })).toHaveCount(0);
 });
 
@@ -165,7 +165,7 @@ test("Use this frame makes the moment on screen the canvas's still", async ({ pa
 
 for (const [what, fail, reason] of [
   ["can't be read", { read_canvas: { kind: "io" } }, "Couldn't read or write a file. The app log has the details."],
-  ["can't start", { preview_canvas: "the preview isn't allowed" }, "The preview failed. Open it to see why."],
+  ["can't start", { preview_canvas: "the preview isn't allowed" }, "Preview failed. Open the package to see why."],
 ] as const) {
   test(`a hovered canvas whose preview ${what} says so instead of starting forever`, async ({ page }) => {
     await page.addInitScript((failing) => localStorage.setItem("glassdeck.mock.fail", failing), JSON.stringify(fail));
