@@ -2,35 +2,38 @@
 //! on the keyboard, the keyboard. One reader per thread, since usage and rates are measured between reads.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use glassdeck_platform::{Battery, Cpu, Disk, Gpu, Info, LocalMachine, Machine, Memory, Rates, Sensor};
 use mlua::{IntoLua, Lua, Table, Value};
 
-use crate::LuaResultExt;
+use crate::failed_reading::FailedReadings;
+use crate::{LuaResultExt, Print};
 
 thread_local! {
     static MACHINE: RefCell<Option<LocalMachine>> = const { RefCell::new(None) };
 }
 
-type Read = fn(&Lua, &mut LocalMachine) -> mlua::Result<Value>;
+type Read = fn(&Lua, &mut LocalMachine, &FailedReadings) -> mlua::Result<Value>;
 
 const CALLS: [(&str, Read); 10] = [
-    ("cpu", |lua, machine| cpu(lua, &machine.cpu())),
-    ("memory", |lua, machine| memory(lua, machine.memory())),
-    ("uptime", |_, machine| Ok(Value::Number(machine.uptime().map_err(runtime)?.as_secs_f64()))),
-    ("disks", |lua, machine| disks(lua, &machine.disks())),
-    ("network", |lua, machine| rates(lua, machine.network())),
-    ("gpu", |lua, machine| machine.gpu().map_or(Ok(Value::Nil), |reading| gpu(lua, reading))),
-    ("battery", |lua, machine| machine.battery().map_or(Ok(Value::Nil), |reading| battery(lua, reading))),
-    ("temperatures", |lua, machine| temperatures(lua, &machine.temperatures())),
-    ("info", |lua, machine| info(lua, &machine.info().map_err(runtime)?)),
-    ("focused_app", |lua, machine| machine.focused_app().map_err(runtime)?.map_or(Ok(Value::Nil), |app| app.into_lua(lua))),
+    ("cpu", |lua, machine, _| cpu(lua, &machine.cpu())),
+    ("memory", |lua, machine, _| memory(lua, machine.memory())),
+    ("uptime", |_, machine, _| Ok(Value::Number(machine.uptime().map_err(runtime)?.as_secs_f64()))),
+    ("disks", |lua, machine, _| disks(lua, &machine.disks())),
+    ("network", |lua, machine, _| rates(lua, machine.network())),
+    ("gpu", |lua, machine, failed| failed.value("system.gpu", machine.gpu()).map_or(Ok(Value::Nil), |reading| gpu(lua, reading))),
+    ("battery", |lua, machine, _| machine.battery().map_or(Ok(Value::Nil), |reading| battery(lua, reading))),
+    ("temperatures", |lua, machine, _| temperatures(lua, &machine.temperatures())),
+    ("info", |lua, machine, _| info(lua, &machine.info().map_err(runtime)?)),
+    ("focused_app", |lua, machine, _| machine.focused_app().map_err(runtime)?.map_or(Ok(Value::Nil), |app| app.into_lua(lua))),
 ];
 
 /// `system.cpu()`, `system.memory()` and the rest. Reading the machine starts here, as starting is slow
 /// on Windows and shouldn't count against a script's time limit.
-pub fn system_api(lua: &Lua) -> Result<Table> {
+/// `print` hears why a reading is nil.
+pub fn system_api(lua: &Lua, print: Print) -> Result<Table> {
     MACHINE.with_borrow_mut(|machine| -> Result<()> {
         if machine.is_none() {
             *machine = Some(LocalMachine::new().context("reading this machine")?);
@@ -38,8 +41,10 @@ pub fn system_api(lua: &Lua) -> Result<Table> {
         Ok(())
     })?;
     let api = lua.create_table().lua_context("creating system")?;
+    let failed = Rc::new(FailedReadings::new(print));
     for (name, read) in CALLS {
-        let call = lua.create_function(move |lua, ()| MACHINE.with_borrow_mut(|machine| read(lua, machine.as_mut().expect("started by system_api"))));
+        let failed = Rc::clone(&failed);
+        let call = lua.create_function(move |lua, ()| MACHINE.with_borrow_mut(|machine| read(lua, machine.as_mut().expect("started by system_api"), &failed)));
         api.set(name, call.lua_context(&format!("creating system.{name}"))?).lua_context(&format!("installing system.{name}"))?;
     }
     crate::strict(lua, &api, CALLS.iter().map(|(name, _)| (*name).to_owned()).collect(), |name, known| format!("system has no {name}; it has {known}"))?;
@@ -161,7 +166,7 @@ mod tests {
     #[test]
     fn every_call_answers_on_this_machine() {
         let vm = Vm::new().unwrap();
-        vm.lua().globals().set("system", system_api(vm.lua()).unwrap()).unwrap();
+        vm.lua().globals().set("system", system_api(vm.lua(), crate::no_print()).unwrap()).unwrap();
         vm.seal().unwrap();
         let (cpu, memory, uptime, cores): (f64, f64, f64, f64) =
             vm.load("return system.cpu().percent, system.memory().percent, system.uptime(), system.cpu().cores", "t").unwrap();

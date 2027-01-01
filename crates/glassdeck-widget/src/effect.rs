@@ -60,9 +60,8 @@ pub struct EffectScript {
 }
 
 impl EffectScript {
-    /// `messages`: the effect's `bridge.luau`. `layout` places `script.keys`. `print` takes what the
-    /// script prints, instead of the process's own output.
-    pub fn start(source: &str, messages: Option<&str>, resources: PackageResources, layout: Variant, print: Option<Print>) -> Result<Self> {
+    /// `messages`: the effect's `bridge.luau`. `layout` places `script.keys`.
+    pub fn start(source: &str, messages: Option<&str>, resources: PackageResources, layout: Variant, print: Print) -> Result<Self> {
         contained(|| {
             let (draw_press, on_options, on_key) = (Event::new("draw_press"), Event::new("options"), Keys::event());
             let start = KeyboardStart { source, bridge: messages, sending: Sending::Nothing, print, live: false };
@@ -167,6 +166,8 @@ fn area_table(vm: &Vm, Area { x, y, w, h }: Area) -> Result<Table> {
 
 #[cfg(test)]
 mod tests {
+    use glassdeck_luau::no_print;
+
     use super::*;
     use glassdeck_package::{Resource, ResourceName};
 
@@ -208,7 +209,7 @@ mod tests {
                 if press.age > 1 then press.done() end
             end)
         "#;
-        let mut effect = EffectScript::start(script, None, resources(), Variant::Ansi, None).unwrap();
+        let mut effect = EffectScript::start(script, None, resources(), Variant::Ansi, no_print()).unwrap();
         let held = effect.draw_press(&press(0.1, None), (80, 80), font()).unwrap();
         let [Shape::Bitmap { area, part: Some(part), .. }] = held.shapes.as_slice() else { panic!("one sprite cell, not {:?}", held.shapes) };
         assert_eq!(*area, Area { x: 20.0, y: 20.0, w: 40.0, h: 40.0 });
@@ -235,7 +236,7 @@ mod tests {
             count = board.len(),
             radius = glassdeck_layout::KEY_RADIUS,
         );
-        let mut effect = EffectScript::start(&script, None, resources(), Variant::Ansi, None).unwrap();
+        let mut effect = EffectScript::start(&script, None, resources(), Variant::Ansi, no_print()).unwrap();
         let drawn = effect.draw_press(&press(0.1, None), (80, 80), font()).unwrap();
         let [Shape::Rect { area, .. }] = drawn.shapes.as_slice() else { panic!("one rect, not {:?}", drawn.shapes) };
         assert_eq!((area.x, area.y), (board[1].x - 100.0, board[1].y - 100.0), "the second key, in panel pixels, placed from the press's area");
@@ -249,7 +250,7 @@ mod tests {
             script.on_key(function(key, down) if down then last = key.index end end)
             script.on_draw_press(function(ui, press) assert(last == 5, "heard " .. last) end)
         "#;
-        let mut effect = EffectScript::start(script, None, resources(), Variant::Ansi, None).unwrap();
+        let mut effect = EffectScript::start(script, None, resources(), Variant::Ansi, no_print()).unwrap();
         effect.deliver_key(4, true).unwrap();
         effect.draw_press(&press(0.1, None), (80, 80), font()).unwrap();
         assert!(effect.next_timer().is_some());
@@ -257,25 +258,25 @@ mod tests {
 
     #[test]
     fn an_effect_has_to_draw_presses() {
-        let error = EffectScript::start("script.on_draw(function() end)", None, resources(), Variant::Ansi, None).err().expect("refused");
+        let error = EffectScript::start("script.on_draw(function() end)", None, resources(), Variant::Ansi, no_print()).err().expect("refused");
         assert!(format!("{error:#}").contains("draw"), "{error:#}");
-        let error = EffectScript::start("local x = 1", None, resources(), Variant::Ansi, None).err().expect("refused");
+        let error = EffectScript::start("local x = 1", None, resources(), Variant::Ansi, no_print()).err().expect("refused");
         assert!(format!("{error:#}").contains("script.on_draw_press"), "{error:#}");
     }
 
     #[test]
     fn an_effect_hears_its_host_half_but_cant_send_it_anything() {
         let script = "assert(host == nil) bridge.on_level(function(level) end) script.on_draw_press(function(ui, press) end)";
-        let effect = EffectScript::start(script, Some("export type level = KeyboardState<{ value: number }>\n"), resources(), Variant::Ansi, None).unwrap();
+        let effect = EffectScript::start(script, Some("export type level = KeyboardState<{ value: number }>\n"), resources(), Variant::Ansi, no_print()).unwrap();
         assert!(effect.deliver_message(9, &[]).is_err(), "there's no message 9");
         let sending = "export type level = KeyboardState<{ value: number }>\nexport type tapped = HostEvent<{ key: number }>\n";
-        let error = EffectScript::start(script, Some(sending), resources(), Variant::Ansi, None).err().expect("refused");
+        let error = EffectScript::start(script, Some(sending), resources(), Variant::Ansi, no_print()).err().expect("refused");
         assert!(format!("{error:#}").contains("can't send any"), "{error:#}");
     }
 
     #[test]
     fn a_script_error_comes_back_as_an_error() {
-        let mut effect = EffectScript::start("script.on_draw_press(function() error('broken') end)", None, resources(), Variant::Ansi, None).unwrap();
+        let mut effect = EffectScript::start("script.on_draw_press(function() error('broken') end)", None, resources(), Variant::Ansi, no_print()).unwrap();
         let error = effect.draw_press(&press(0.0, None), (80, 80), font()).err().expect("an error");
         assert!(format!("{error:#}").contains("broken"), "{error:#}");
     }

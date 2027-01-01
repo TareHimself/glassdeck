@@ -1,12 +1,13 @@
 //! A package's options panel, from its `config.luau` and the values chosen so far, as the app draws it.
 
 use glassdeck_api::{OptionKind, OptionView, PanelItem, SecretView};
-use glassdeck_luau::options::{Item, Kind, KeySetScript, ActionValues, OptionsScript, Panel, Values, format_color, read_values};
+use glassdeck_luau::options::{Item, Kind, KeySetScript, ActionValues, OptionsScript, Panel, Values, format_color};
 use serde::Serialize;
 use specta::Type;
 
 use crate::logged::logged;
 use crate::script_errors::ScriptError;
+use crate::script_log;
 
 #[derive(Clone, Debug, Serialize, Type)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -60,13 +61,20 @@ fn items_of(items: &[Item], values: &Values, set: &IsSet) -> anyhow::Result<Vec<
         .collect()
 }
 
+/// The chosen values that still fit, over the defaults. The log says which don't.
+fn fitting(panel: &Panel, chosen: &serde_json::Map<String, serde_json::Value>) -> Values {
+    let resolved = panel.resolve_stored(chosen);
+    script_log::dropped_options("the options panel", &resolved.dropped);
+    resolved.values
+}
+
 /// Whether a secret, by path, has a value.
 pub type IsSet = dyn Fn(&str) -> anyhow::Result<bool>;
 
 fn panel(source: &str, chosen: &serde_json::Map<String, serde_json::Value>, set: &IsSet) -> anyhow::Result<Vec<PanelItem>> {
     let script = OptionsScript::new(source);
     let first: Panel = script.first_pass()?;
-    let values = first.resolve(&read_values("editor", &first, chosen.iter())).values;
+    let values = fitting(&first, chosen);
     let shown = script.run(&first, &values)?;
     items_of(&shown.items, &values, set)
 }
@@ -98,11 +106,11 @@ pub fn key_set_options(source: &str, set_chosen: &Chosen, key: Option<&str>, key
     let shown = || -> anyhow::Result<KeySetOptions> {
         let script = KeySetScript::new(source);
         let first = script.first_pass()?;
-        let set_values = first.panel.resolve(&read_values("editor", &first.panel, set_chosen.iter())).values;
+        let set_values = fitting(&first.panel, set_chosen);
         let mut keys = ActionValues::new();
         if let Some(key) = key {
             let panel = &first.action(key).ok_or_else(|| anyhow::anyhow!("the set declares no action {key}"))?.panel;
-            keys.insert(key.to_owned(), panel.resolve(&read_values("editor", panel, key_chosen.iter())).values);
+            keys.insert(key.to_owned(), fitting(panel, key_chosen));
         }
         let config = script.run(&first, &set_values, &keys)?;
         let key_items = match key.and_then(|key| config.action(key).map(|k| (k, &keys[key]))) {

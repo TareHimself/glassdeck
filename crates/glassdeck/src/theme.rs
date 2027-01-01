@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 
 use glassdeck_api::{NO_STREAM, PushedPackage, ShowState, Theme, ThemeApplied, ThemePush};
-use glassdeck_luau::options::{Item, Kind, OptionValue, OptionsScript, Panel, Values, read_values};
+use glassdeck_luau::options::{Item, Kind, OptionValue, OptionsScript, Panel, Values};
 use glassdeck_package::{Board, Deck, Kind as PackageKind, QualifiedId};
 use glassdeck_platform::secrets::{self, SecretName};
 use serde_json::{Map, Value, json};
@@ -192,7 +192,7 @@ fn secret_states(owner: &Owner) -> BTreeMap<String, String> {
 pub fn show_options(widget: Option<usize>) -> Result<()> {
     let theme: Theme = client::get("/theme")?;
     let owner = owner(&theme, widget)?;
-    let resolved = owner.first.resolve(&read_values(&owner.label, &owner.first, owner.stored.iter()));
+    let resolved = owner.first.resolve_stored(&owner.stored);
     let panel = owner.script.run(&owner.first, &resolved.values)?;
     println!("Options for {}", owner.label);
     print_items(&panel.items, &resolved.values, &secret_states(&owner), 1);
@@ -221,8 +221,11 @@ pub fn set_option(widget: Option<usize>, path: &str, typed: Option<&str>) -> Res
         Some(value) => stored.insert(path.to_owned(), value.to_json()),
         None => stored.remove(path),
     };
-    let values = read_values(&owner.label, &owner.first, stored.iter());
-    owner.script.run(&owner.first, &owner.first.resolve(&values).values)?;
+    let resolved = owner.first.resolve_stored(&stored);
+    for dropped in &resolved.dropped {
+        eprintln!("Options: {}: {dropped}; the default applies", owner.label);
+    }
+    owner.script.run(&owner.first, &resolved.values)?;
     match widget {
         None => theme.background.options = stored,
         Some(index) => theme.widgets[index].options = stored,

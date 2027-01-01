@@ -36,9 +36,8 @@ struct Inputs {
 }
 
 impl CanvasScript {
-    /// `messages`: the package's `bridge.luau`. `print`: where the script's `print` goes, instead of the
-    /// process's own output. `layout` places `script.keys`.
-    pub fn load(source: &str, messages: Option<&str>, inputs: &[InputField], print: Option<Print>, layout: Variant) -> Result<Self> {
+    /// `messages`: the package's `bridge.luau`. `layout` places `script.keys`.
+    pub fn load(source: &str, messages: Option<&str>, inputs: &[InputField], print: Print, layout: Variant) -> Result<Self> {
         let state = Rc::new(RefCell::new(Inputs {
             kinds: inputs.iter().map(|f| (f.name.clone(), f.kind)).collect(),
             written: BTreeSet::new(),
@@ -175,6 +174,8 @@ fn number(name: &str, value: &Value) -> Result<f64> {
 mod tests {
     use glassdeck_luau::encode;
 
+    use glassdeck_luau::no_print;
+
     use super::*;
 
     fn fields() -> Vec<InputField> {
@@ -202,7 +203,7 @@ mod tests {
 
     #[test]
     fn writes_at_load_and_per_frame_are_recorded_and_data_changes_state() {
-        let script = CanvasScript::load(CANVAS, None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load(CANVAS, None, &fields(), no_print(), Variant::Ansi).unwrap();
         let changes = script.take_changes();
         let InputValue::Float(night) = &changes["night"] else { panic!("{changes:?}") };
         assert!((night[0] - 1.0).abs() < 1e-6 && (night[1] - 128.0 / 255.0).abs() < 1e-6 && night[2] == 0.0);
@@ -218,25 +219,25 @@ mod tests {
 
     #[test]
     fn wrong_names_and_types_are_errors_naming_the_input() {
-        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), no_print(), Variant::Ansi).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("the shader has no input nite"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), no_print(), Variant::Ansi).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("input night takes a vector"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), no_print(), Variant::Ansi).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("takes 2 numbers, not 1"));
     }
 
     #[test]
     fn an_array_input_reads_back_frozen_so_writes_into_it_error() {
-        let script = CanvasScript::load("inputs.bands = { 1, 2 } inputs.bands[1] = 5", None, &fields(), None, Variant::Ansi);
+        let script = CanvasScript::load("inputs.bands = { 1, 2 } inputs.bands[1] = 5", None, &fields(), no_print(), Variant::Ansi);
         assert!(format!("{:#}", script.err().unwrap()).contains("readonly"));
-        let script = CanvasScript::load("local b = { 1, 2 } inputs.bands = b b[1] = 5 inputs.bands = inputs.bands", None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load("local b = { 1, 2 } inputs.bands = b b[1] = 5 inputs.bands = inputs.bands", None, &fields(), no_print(), Variant::Ansi).unwrap();
         assert_eq!(script.take_changes()["bands"], InputValue::Array(vec![1.0, 2.0]));
     }
 
     #[test]
     fn a_script_without_callbacks_does_nothing_later() {
-        let script = CanvasScript::load("inputs.night = color.hex('#000')", None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load("inputs.night = color.hex('#000')", None, &fields(), no_print(), Variant::Ansi).unwrap();
         script.take_changes();
         script.frame(1.0, 0.1, 1, Instant::now()).unwrap();
         script.deliver_options(&payload("return { options = { a = 1 }, changed = { a = true } }")).unwrap();
@@ -246,7 +247,7 @@ mod tests {
     #[test]
     fn a_shader_script_has_timers() {
         let source = "local ticks = 0 script.every(1, function() ticks += 1 inputs.night = vector.create(ticks, 0, 0) end)";
-        let canvas = CanvasScript::load(source, None, &fields(), None, Variant::Ansi).unwrap();
+        let canvas = CanvasScript::load(source, None, &fields(), no_print(), Variant::Ansi).unwrap();
         let started = Instant::now();
         canvas.frame(0.0, 0.0, 0, started).unwrap();
         assert!(canvas.take_changes().is_empty());
@@ -258,7 +259,7 @@ mod tests {
     #[test]
     fn a_shader_script_hears_keys_in_panel_pixels_and_can_write_inputs_from_them() {
         let source = "script.on_key(function(key, down) if down then inputs.night = vector.create(key.index, key.center.x, #script.keys) end end)";
-        let script = CanvasScript::load(source, None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load(source, None, &fields(), no_print(), Variant::Ansi).unwrap();
         script.deliver_key(0, false).unwrap();
         assert!(script.take_changes().is_empty());
         script.deliver_key(0, true).unwrap();
@@ -272,22 +273,22 @@ mod tests {
     #[test]
     fn a_shader_script_sends_its_host_half_nothing() {
         let messages = "export type tapped = HostEvent<{ key: number }>";
-        let started = CanvasScript::load("", Some(messages), &fields(), None, Variant::Ansi);
+        let started = CanvasScript::load("", Some(messages), &fields(), no_print(), Variant::Ansi);
         assert!(format!("{:#}", started.err().unwrap()).contains("can't send any"));
-        let script = CanvasScript::load("assert(host == nil, 'a canvas has host')", None, &fields(), None, Variant::Ansi);
+        let script = CanvasScript::load("assert(host == nil, 'a canvas has host')", None, &fields(), no_print(), Variant::Ansi);
         script.unwrap();
     }
 
     #[test]
     fn callbacks_are_registered_once_with_a_function() {
-        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), None, Variant::Ansi).is_err());
-        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), None, Variant::Ansi);
+        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), no_print(), Variant::Ansi).is_err());
+        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), no_print(), Variant::Ansi);
         assert!(format!("{:#}", twice.err().unwrap()).contains("script.on_frame was already called"));
     }
 
     #[test]
     fn colours_come_from_every_form() {
-        let script = CanvasScript::load("inputs.night = color.rgb(255, 0, 0)", None, &fields(), None, Variant::Ansi).unwrap();
+        let script = CanvasScript::load("inputs.night = color.rgb(255, 0, 0)", None, &fields(), no_print(), Variant::Ansi).unwrap();
         assert_eq!(script.take_changes()["night"], InputValue::Float(vec![1.0, 0.0, 0.0]));
     }
 }

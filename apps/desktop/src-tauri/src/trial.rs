@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use glassdeck_api::BlockedPackage;
 use glassdeck_host::{HostSide, Services};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
-use glassdeck_luau::{LiveName, Print, is_crash};
+use glassdeck_luau::{LiveName, is_crash, no_print};
 use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType, QualifiedId, Unpromised, pack_folder, unpromised};
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
@@ -231,15 +231,10 @@ pub fn passes_checks(root: &Path, id: &QualifiedId, native: &Path) -> Result<boo
     }
 }
 
-/// What a trial's scripts print isn't shown.
-pub fn quiet() -> Print {
-    Rc::new(|_| {})
-}
-
 /// Starts the host half as glassdeckd would, with its default options and nothing playing.
 pub fn start_host(deck: &Rc<Deck>, message_limit: Option<usize>) -> Result<Option<HostSide>> {
     let services = Services::new(glassdeck_host::Media::nothing(), glassdeck_host::Stores::in_memory());
-    host_half::start_host(deck, HostStart { services: &services, message_limit, print: quiet(), wake: None, options: &serde_json::Map::new() })
+    host_half::start_host(deck, HostStart { services: &services, message_limit, print: no_print(), wake: None, options: &serde_json::Map::new() })
 }
 
 /// The outer error means it couldn't be tried.
@@ -253,7 +248,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
     };
     let widget = PlacedWidget { package: deck.id().clone(), placement: Placement { x: 0, y: 0, w: size.w, h: size.h } };
     let installed = Installed { package: Rc::new(board), modified: SystemTime::now() };
-    let mut instance = Instance::start(0, &widget, installed, None, Some(quiet()));
+    let mut instance = Instance::start(&widget, installed, None, no_print());
     let mut live = LiveCache::default();
     let last = Cell::new(None::<Instant>);
     let deadline = Instant::now() + FIRST_DRAW_LIMIT;
@@ -266,7 +261,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
         }
         let frame = instance.wants_frame().then(|| last.replace(Some(now)).map_or(STEP, |at| now - at));
         instance.tick(now, frame);
-        let drawn = instance.draw(font, &live, Drawing::Cpu);
+        let drawn = instance.draw(font, &live, Drawing::Cpu).map(|look| look.drawn);
         if let Some(error) = instance.error() {
             let error = error.to_string();
             return Ok(if instance.crash().is_some() { Trial::Crashed(error) } else { Trial::Unknown(error) });
@@ -287,7 +282,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
 fn try_effect(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
     let board = scratch.0.join("trial.board");
     drop(deck.write_board(&board, glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?);
-    let mut effect = match KeyEffect::scripted(&board, crate::effect_preview::LAYOUT, None, glassdeck_widget::built_in_font()) {
+    let mut effect = match KeyEffect::scripted(&board, crate::effect_preview::LAYOUT, no_print(), glassdeck_widget::built_in_font()) {
         Ok(effect) => effect,
         Err(e) => return Ok(Trial::failed(&e)),
     };

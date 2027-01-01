@@ -12,10 +12,10 @@ use windows_capture::frame::Frame;
 
 use glassdeck_proto::Codec;
 
-use crate::pipeline::{EncodedFrame, EncoderSettings};
+use crate::pipeline::{EncodedFrame, EncoderSettings, Produced, StreamNote};
 
 pub struct SoftwareEncoder {
-    output: SyncSender<EncodedFrame>,
+    output: SyncSender<Produced>,
     encoder: Encoder,
     yuv: YUVBuffer,
     scratch: Vec<u8>,
@@ -24,13 +24,14 @@ pub struct SoftwareEncoder {
 }
 
 impl SoftwareEncoder {
-    pub fn new(settings: EncoderSettings, output: SyncSender<EncodedFrame>) -> Result<Self> {
+    pub fn new(settings: EncoderSettings, output: SyncSender<Produced>) -> Result<Self> {
         if settings.codec != Codec::H264 {
             bail!("openh264 only encodes H.264; use --codec h264 or the GPU encoder");
         }
         if settings.vbv_frames.is_some() {
             bail!("--vbv-frames needs the GPU encoder");
         }
+        output.send(Produced::Note(StreamNote::Encoder("openh264 (software)".into()))).map_err(|_| anyhow!("network thread stopped"))?;
         let config = EncoderConfig::new()
             .usage_type(UsageType::ScreenContentRealTime)
             .rate_control_mode(RateControlMode::Bitrate)
@@ -63,7 +64,7 @@ impl SoftwareEncoder {
         }
 
         let encoded = EncodedFrame { seq: self.seq, time_us: capture_us, keyframe, data, encode_time: started.elapsed() };
-        self.output.send(encoded).map_err(|_| anyhow!("network thread stopped"))?;
+        self.output.send(Produced::Frame(encoded)).map_err(|_| anyhow!("network thread stopped"))?;
         self.seq += 1;
         Ok(())
     }

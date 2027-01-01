@@ -6,10 +6,12 @@ use std::time::Instant;
 use anyhow::Result;
 use glassdeck_gpu::state::CanvasState;
 use glassdeck_host::{HostSide, Services, Sources, Wake};
-use glassdeck_luau::options::{Secrets, read_values};
+use glassdeck_luau::options::Secrets;
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Deck, PackageType};
 use serde_json::{Map, Value as Json};
+
+use crate::script_log;
 
 /// What a host half runs with. It never gets secrets.
 pub struct HostStart<'a> {
@@ -34,14 +36,16 @@ pub fn start_host(deck: &Rc<Deck>, start: HostStart) -> Result<Option<HostSide>>
         resources: Some(PackageResources::of(deck)),
         live: !is_layer,
         message_limit: start.message_limit,
-        print: Some(start.print),
+        print: start.print,
         messages: deck.bridge_script()?,
         wake: start.wake,
         package: None,
     };
     let host = HostSide::start(sources, start.services)?;
     if let Some(host) = &host {
-        host.apply_options(&read_values(&deck.id().to_string(), host.first(), start.options.iter()), &Secrets::new(), None)?;
+        let chosen = host.first().resolve_stored(start.options);
+        script_log::dropped_options(deck.id().as_str(), &chosen.dropped);
+        host.apply_options(&chosen.values, &Secrets::new(), None)?;
     }
     Ok(host)
 }

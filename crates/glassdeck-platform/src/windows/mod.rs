@@ -28,21 +28,18 @@ pub mod media;
 pub mod preferences;
 pub mod secrets;
 
-pub struct GpuReader(Option<Counters>);
+pub struct GpuReader(Result<Counters, String>);
 
 impl GpuReader {
     pub fn new() -> Self {
-        match Counters::open() {
-            Ok(counters) => Self(Some(counters)),
-            Err(e) => {
-                eprintln!("GPU use can't be read: {e:#}");
-                Self(None)
-            }
-        }
+        Self(Counters::open().map_err(|e| format!("{e:#}")))
     }
 
-    pub fn read(&mut self) -> Option<Gpu> {
-        self.0.as_mut().and_then(Counters::read)
+    pub fn read(&mut self) -> Result<Option<Gpu>> {
+        match &mut self.0 {
+            Ok(counters) => counters.read().map(Some),
+            Err(why) => bail!("{why}"),
+        }
     }
 }
 
@@ -69,15 +66,12 @@ impl Counters {
     }
 
     /// Use since the last read; the first read gives 0, as the engine counters are rates.
-    fn read(&mut self) -> Option<Gpu> {
-        if let Err(e) = pdh(unsafe { PdhCollectQueryData(self.query) }, "reading the GPU counters") {
-            eprintln!("{e:#}");
-            return None;
-        }
+    fn read(&mut self) -> Result<Gpu> {
+        pdh(unsafe { PdhCollectQueryData(self.query) }, "reading the GPU counters")?;
         let engines = unsafe { values(self.engines) };
         let memory = unsafe { values(self.memory) };
         let used = memory.iter().find(|(name, _)| name.eq_ignore_ascii_case(&self.adapter)).map(|(_, bytes)| *bytes as u64);
-        Some(Gpu { name: self.name.clone(), percent: parse::busiest_engine(&engines, &self.adapter), clock_mhz: None, memory_used: used, memory_total: Some(self.total) })
+        Ok(Gpu { name: self.name.clone(), percent: parse::busiest_engine(&engines, &self.adapter), clock_mhz: None, memory_used: used, memory_total: Some(self.total) })
     }
 }
 
@@ -204,7 +198,7 @@ pub fn focused_app() -> Result<Option<String>> {
     Ok(std::path::Path::new(&path).file_stem().map(|stem| stem.to_string_lossy().into_owned()))
 }
 
-type FocusWatch = (Box<dyn Fn(Option<String>) + Send>, Option<String>);
+type FocusWatch = (Box<crate::OnFocus>, Option<String>);
 
 thread_local! {
     static FOCUS_WATCH: std::cell::RefCell<Option<FocusWatch>> = const { std::cell::RefCell::new(None) };
@@ -212,7 +206,7 @@ thread_local! {
 
 /// Calls `on_change` from its own thread each time a different app comes to the front, for as long as
 /// the program runs. Windows says so with EVENT_SYSTEM_FOREGROUND, so nothing is polled.
-pub fn watch_focused_app(on_change: Box<dyn Fn(Option<String>) + Send>) -> Result<()> {
+pub fn watch_focused_app(on_change: Box<crate::OnFocus>) -> Result<()> {
     let (started, ready) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("focused app".into()).spawn(move || {
         FOCUS_WATCH.with(|watch| *watch.borrow_mut() = Some((on_change, focused_app().ok().flatten())));
@@ -234,16 +228,16 @@ pub fn watch_focused_app(on_change: Box<dyn Fn(Option<String>) + Send>) -> Resul
 }
 
 unsafe extern "system" fn foreground_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    let app = match focused_app() {
-        Ok(app) => app,
-        Err(e) => return eprintln!("error: reading which app is in front: {e:#}"),
-    };
     FOCUS_WATCH.with(|watch| {
-        if let Some((on_change, last)) = watch.borrow_mut().as_mut()
-            && *last != app
-        {
-            last.clone_from(&app);
-            on_change(app);
+        let mut watch = watch.borrow_mut();
+        let Some((on_change, last)) = watch.as_mut() else { return };
+        match focused_app() {
+            Ok(app) if *last == app => {}
+            Ok(app) => {
+                last.clone_from(&app);
+                on_change(Ok(app));
+            }
+            Err(e) => on_change(Err(e)),
         }
     });
 }

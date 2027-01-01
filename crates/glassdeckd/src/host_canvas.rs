@@ -7,8 +7,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use glassdeck_capture::both;
 use glassdeck_capture::gpu::{self, GpuEncoder};
-use glassdeck_capture::pipeline::{EncodedFrame, EncoderSettings, FrameSource, Timing, VideoFormat, stop_requested};
+use glassdeck_capture::pipeline::{EncoderSettings, FrameSource, Produced, Timing, VideoFormat, stop_requested};
 use glassdeck_draw::gl::GlCanvas;
 use glassdeck_draw::{Values, render_size};
 use glassdeck_gpu::host_frame::step_of;
@@ -54,7 +55,7 @@ impl FrameSource for HostCanvasSource {
 
     /// Draws once every input has a value, then whenever a frame comes; frames that came while it drew
     /// are drawn as one.
-    fn run(self: Box<Self>, out: SyncSender<EncodedFrame>) -> Result<()> {
+    fn run(self: Box<Self>, out: SyncSender<Produced>) -> Result<()> {
         let Self { files, frames, size } = *self;
         let offscreen = Offscreen::new(size)?;
         let mut canvas = GlCanvas::new(&offscreen.gl, &files)?;
@@ -71,32 +72,35 @@ impl FrameSource for HostCanvasSource {
             vbv_frames: None,
         };
         let mut encoder = GpuEncoder::start(&device, &context, settings, size, out)?;
-        println!("Drawing the canvas on {} at {}x{}, encoding with {}", offscreen.renderer_name(), size.0, size.1, encoder.name);
-        let mut values = Values::new();
-        let mut drawn = false;
-        while !stop_requested() {
-            let frame = match frames.recv_timeout(REPEAT_EVERY) {
-                Ok(first) => frames.try_iter().fold(first, CanvasFrame::then),
-                Err(RecvTimeoutError::Timeout) => {
-                    if drawn {
-                        encoder.submit(&texture, unix_micros())?;
+        println!("Drawing the canvas on {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
+        let mut draw_until_stopped = || -> Result<()> {
+            let mut values = Values::new();
+            let mut drawn = false;
+            while !stop_requested() {
+                let frame = match frames.recv_timeout(REPEAT_EVERY) {
+                    Ok(first) => frames.try_iter().fold(first, CanvasFrame::then),
+                    Err(RecvTimeoutError::Timeout) => {
+                        if drawn {
+                            encoder.submit(&texture, unix_micros())?;
+                        }
+                        continue;
                     }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                let step = step_of(&files.canvas.inputs, &frame)?;
+                values.extend(step.changes.clone());
+                if values.len() < files.canvas.inputs.len() {
                     continue;
                 }
-                Err(RecvTimeoutError::Disconnected) => break,
-            };
-            let step = step_of(&files.canvas.inputs, &frame)?;
-            values.extend(step.changes.clone());
-            if values.len() < files.canvas.inputs.len() {
-                continue;
+                canvas.draw(&offscreen.gl, Some(offscreen.framebuffer()), size, &step, &values)?;
+                let pixels: Vec<u32> = offscreen.read_rgb().into_iter().map(|pixel| pixel | OPAQUE).collect();
+                upload(&context, &texture, &pixels, size.0);
+                encoder.submit(&texture, unix_micros())?;
+                drawn = true;
             }
-            canvas.draw(&offscreen.gl, Some(offscreen.framebuffer()), size, &step, &values)?;
-            let pixels: Vec<u32> = offscreen.read_rgb().into_iter().map(|pixel| pixel | OPAQUE).collect();
-            upload(&context, &texture, &pixels, size.0);
-            encoder.submit(&texture, unix_micros())?;
-            drawn = true;
-        }
-        Ok(())
+            Ok(())
+        };
+        both(draw_until_stopped(), encoder.finish())
     }
 }
 

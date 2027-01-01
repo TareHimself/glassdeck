@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use drm::buffer::{DrmFourcc, DrmModifier};
 use murrine::framebuffer::{Image, ImageFormat};
 use murrine::{Fence, Imported, Kbase, LinkedWork, Running};
+pub use murrine::take_unfreed;
 use glassdeck_proto::compositor::BufferLayout;
 
 use super::murrine::{MurrinePainter, Target};

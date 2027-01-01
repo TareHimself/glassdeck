@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_capture::window::Window;
 
 use glassdeck_capture::audio_mute::ProcessMuted;
-use glassdeck_capture::pipeline::{EncodedFrame, EncoderSettings, FrameSource, Timing, VideoFormat};
+use glassdeck_capture::pipeline::{EncoderSettings, FrameSource, Produced, Timing, VideoFormat};
 use glassdeck_capture::{EncoderKind, capture_live};
 
 const WINDOW_APPEARS_WITHIN: Duration = Duration::from_secs(15);
@@ -61,12 +61,16 @@ impl FrameSource for SceneSource {
         Timing::Live
     }
 
-    fn run(self: Box<Self>, out: SyncSender<EncodedFrame>) -> Result<()> {
+    fn run(self: Box<Self>, out: SyncSender<Produced>) -> Result<()> {
         let engine = Engine { exe: &self.engine };
         let scene = engine.open(&self.project, &self.window_name, (self.settings.width, self.settings.height))?;
         // The keyboard has no speakers. Wallpaper Engine's own mute skips windowed wallpapers, so mute its process instead.
-        let _muted = ProcessMuted::start(scene.window.process_id().context("finding Wallpaper Engine's process")?);
-        capture_live(Window::from_raw_hwnd(scene.window.as_raw_hwnd()), (self.settings.width, self.settings.height), EncoderKind::Gpu, self.settings, self.duration, out)
+        let muted = ProcessMuted::start(scene.window.process_id().context("finding Wallpaper Engine's process")?);
+        let captured = capture_live(Window::from_raw_hwnd(scene.window.as_raw_hwnd()), (self.settings.width, self.settings.height), EncoderKind::Gpu, self.settings, self.duration, out);
+        if let Err(e) = muted.stop() {
+            eprintln!("error: muting Wallpaper Engine: {e:#}");
+        }
+        captured
     }
 }
 

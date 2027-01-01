@@ -17,15 +17,17 @@ impl GpuReader {
     /// The load and clock the GPU's devfreq governor measures, for every program using the GPU, and its
     /// name from Arm's kbase driver where that runs it. Its memory is the machine's own, so there's no
     /// GPU memory apart.
-    pub fn read(&mut self) -> Option<Gpu> {
-        let device = entries("/sys/class/devfreq").into_iter().find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().contains("gpu")))?;
-        Some(Gpu {
+    pub fn read(&mut self) -> anyhow::Result<Option<Gpu>> {
+        let Some(device) = entries("/sys/class/devfreq").into_iter().find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().contains("gpu"))) else {
+            return Ok(None);
+        };
+        Ok(Some(Gpu {
             name: read(&device.join("device/gpuinfo")).as_deref().and_then(parse::kbase_gpu_name),
             percent: read(&device.join("load")).as_deref().and_then(parse::devfreq_load),
             clock_mhz: read(&device.join("cur_freq")).as_deref().and_then(parse::hz_as_mhz),
             memory_used: None,
             memory_total: None,
-        })
+        }))
     }
 }
 
@@ -57,6 +59,6 @@ pub fn focused_app() -> anyhow::Result<Option<String>> {
     anyhow::bail!("only your PC has a focused app")
 }
 
-pub fn watch_focused_app(_: Box<dyn Fn(Option<String>) + Send>) -> anyhow::Result<()> {
+pub fn watch_focused_app(_: Box<crate::OnFocus>) -> anyhow::Result<()> {
     anyhow::bail!("only your PC has a focused app")
 }

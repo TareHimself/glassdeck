@@ -201,7 +201,9 @@ fn run(command: Command) -> Result<()> {
         Command::Record { monitor, out, seconds, mbps, fps } => {
             let found = monitors::find(&monitor)?;
             println!("Recording {} for {seconds}s to {}", found.info, out.display());
-            record::run(found, RecordOptions { out, duration: Duration::from_secs(seconds), bitrate: mbps * 1_000_000, fps })
+            let recording = record::run(found, RecordOptions { out, duration: Duration::from_secs(seconds), bitrate: mbps * 1_000_000, fps })?;
+            println!("Recorded {recording}");
+            Ok(())
         }
     }
 }
@@ -252,7 +254,8 @@ fn convert(input: &Path, out: Option<PathBuf>, mbps: u32) -> Result<()> {
         None => PathBuf::from(Deck::file_name(&QualifiedId::new(PackageType::Background, &id))),
     };
     let details = Details { id, title };
-    glassdeck_convert::video(input, &out, details, EncodeSettings { bitrate: mbps * 1_000_000 })?;
+    let converted = glassdeck_convert::video(input, &out, details, EncodeSettings { bitrate: mbps * 1_000_000 })?;
+    println!("Video: {}", converted.video);
     println!("Wrote {}; show it with `glassdeck bg {}`", out.display(), out.display());
     Ok(())
 }

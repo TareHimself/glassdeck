@@ -13,6 +13,8 @@ use glassdeck_package::Board;
 use glassdeck_proto as proto;
 use glassdeck_proto::{LineText, MOST_TEXT_BYTES, Message, ScriptLine, ScriptLineKind};
 
+use glassdeck_widget::keys::DroppedOptions;
+
 use crate::upstream::Upstream;
 
 const MOST_WAITING: usize = 200;
@@ -154,6 +156,19 @@ impl PackageLog {
     pub fn print(&self, text: String) {
         println!("{}: {text}", self.package);
         self.add(ScriptLineKind::Print, text);
+    }
+
+    /// Why the package's script stopped. Goes to the keyboard's own log too.
+    pub fn stopped(&self, error: String) {
+        eprintln!("error: {}: {error}", self.package);
+        self.error(error);
+    }
+
+    /// Stored options that no longer fit the package. Only the keyboard's own log gets them.
+    pub fn dropped_options(&self, dropped: &DroppedOptions) {
+        for why in &dropped.0 {
+            eprintln!("Options: {}: {why}; the default applies", self.package);
+        }
     }
 
     /// Why the package stopped. Whoever saw it stop puts that in the keyboard's own log.

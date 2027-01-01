@@ -167,7 +167,7 @@ impl HostCanvasScript {
 /// Runs the script at the canvas's frame rate, as glassdeck-gpu --host-draws does on the keyboard.
 fn run_for_host(files: CanvasFiles, layout: Variant, log: &PackageLog, upstream: &Upstream, stop: &AtomicBool, inbox: &Receiver<ToScript>) -> Result<()> {
     let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
-    let mut state = CanvasState::new(&files, Some(log.printer()), layout)?;
+    let mut state = CanvasState::new(&files, log.printer(), layout)?;
     let started = Instant::now();
     let mut due = started;
     let mut everything = false;
@@ -245,7 +245,7 @@ fn run(label: &str, files: CanvasFiles, layout: Variant, log: &PackageLog, mailb
     let size = render_size(files.canvas.scale);
     let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
     let offscreen = Offscreen::new(size)?;
-    let mut canvas = CanvasProgram::new(&offscreen.gl, files, Some(log.printer()), layout)?;
+    let mut canvas = CanvasProgram::new(&offscreen.gl, files, log.printer(), layout)?;
     println!("Preview {label}: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
     let started = Instant::now();
     let mut due = started;

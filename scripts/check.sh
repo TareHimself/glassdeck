@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 LINTS=(-D warnings -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::allow_attributes_without_reason)
+# Only the program that uses a library knows where its log is, so a library returns what it has to say.
+LIBRARY_LINTS=(-D clippy::print_stdout -D clippy::print_stderr)
 # The crates with code only the keyboard's Linux compiles
 KEYBOARD_CRATES=(-p glassdeck-receiver -p glassdeck-gpu -p display-test -p murrine -p murrine-test -p glassdeck-convert -p glassdeck-platform -p glassdeck-slang -p glassdeck-package -p glassdeck-paths)
 
@@ -18,7 +20,10 @@ build_app() {
 types_rust() { cargo check --locked --workspace --all-targets; }
 types_app() { in_app pnpm typecheck; }
 
-lint_rust() { cargo clippy --locked --workspace --all-targets -- "${LINTS[@]}"; }
+lint_rust() {
+  cargo clippy --locked --workspace --all-targets -- "${LINTS[@]}"
+  cargo clippy --locked --workspace --lib -- "${LIBRARY_LINTS[@]}"
+}
 lint_app() {
   in_app pnpm lint
   in_app pnpm check:ui
@@ -28,9 +33,10 @@ lint_keyboard() {
   local no_compiler
   no_compiler="$(type -P true)"
   if command -v cygpath >/dev/null; then no_compiler="$(cygpath -m "$no_compiler")"; fi
-  CC_aarch64_unknown_linux_gnu="$no_compiler" CXX_aarch64_unknown_linux_gnu="$no_compiler" AR_aarch64_unknown_linux_gnu="$no_compiler" \
-    cargo clippy --locked --all-targets --target aarch64-unknown-linux-gnu --target-dir "${CARGO_TARGET_DIR:-target}/keyboard-lint" \
-    "${KEYBOARD_CRATES[@]}" -- "${LINTS[@]}"
+  export CC_aarch64_unknown_linux_gnu="$no_compiler" CXX_aarch64_unknown_linux_gnu="$no_compiler" AR_aarch64_unknown_linux_gnu="$no_compiler"
+  local clippy=(cargo clippy --locked --target aarch64-unknown-linux-gnu --target-dir "${CARGO_TARGET_DIR:-target}/keyboard-lint" "${KEYBOARD_CRATES[@]}")
+  "${clippy[@]}" --all-targets -- "${LINTS[@]}"
+  "${clippy[@]}" --lib -- "${LIBRARY_LINTS[@]}"
 }
 
 unused_rust() { cargo machete crates apps/desktop/src-tauri; }

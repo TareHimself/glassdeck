@@ -55,8 +55,8 @@ pub enum Source {
 pub trait FrameSource {
     fn format(&self) -> VideoFormat;
     fn timing(&self) -> Timing;
-    /// Runs until done or stopped, sending each encoded frame with its wall-clock capture time.
-    fn run(self: Box<Self>, out: SyncSender<EncodedFrame>) -> Result<()>;
+    /// Runs until done or stopped, sending its encoder's name and each encoded frame with its wall-clock capture time.
+    fn run(self: Box<Self>, out: SyncSender<Produced>) -> Result<()>;
 }
 
 /// Already-encoded media, always paced: frames come with presentation times and the pipeline paces them.
@@ -78,6 +78,12 @@ pub struct VideoFormat {
     pub codec: Codec,
     pub width: u16,
     pub height: u16,
+}
+
+/// What a source hands the stream.
+pub enum Produced {
+    Frame(EncodedFrame),
+    Note(StreamNote),
 }
 
 pub struct EncodedFrame {
@@ -104,6 +110,28 @@ pub struct EncoderSettings {
 /// Where a stream's messages go, in order. Sending blocks while the Link is behind, which slows the source.
 pub trait StreamOut: Send {
     fn send(&mut self, message: &Message) -> Result<()>;
+    /// Something about the stream that a program can log.
+    fn note(&mut self, note: &StreamNote);
+}
+
+#[derive(Clone, Debug)]
+pub enum StreamNote {
+    /// The name of the encoder that makes the frames
+    Encoder(String),
+    /// How the last minute went
+    Speed(SendStats),
+    /// What a source says while it runs
+    Source(String),
+}
+
+impl fmt::Display for StreamNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Encoder(name) => write!(f, "Encoder: {name}"),
+            Self::Speed(stats) => stats.fmt(f),
+            Self::Source(text) => f.write_str(text),
+        }
+    }
 }
 
 /// A live stream's clock offset belongs to the Link owner, which measures it and fills it in before sending.
@@ -171,7 +199,7 @@ fn stream(source: Source, background: bool, out: Box<dyn StreamOut>) -> Result<(
     produced
 }
 
-fn pace(mut source: Box<dyn EncodedSource>, out: SyncSender<EncodedFrame>) -> Result<()> {
+fn pace(mut source: Box<dyn EncodedSource>, out: SyncSender<Produced>) -> Result<()> {
     let started = Instant::now();
     let mut first_us = None;
     while !stop_requested() {
@@ -179,19 +207,26 @@ fn pace(mut source: Box<dyn EncodedSource>, out: SyncSender<EncodedFrame>) -> Re
         let first = *first_us.get_or_insert(frame.time_us);
         let due = started + Duration::from_micros(frame.time_us.saturating_sub(first));
         thread::sleep(due.saturating_duration_since(Instant::now() + SEND_AHEAD));
-        if out.send(frame).is_err() {
+        if out.send(Produced::Frame(frame)).is_err() {
             break;
         }
     }
     Ok(())
 }
 
-fn send_loop(mut out: Box<dyn StreamOut>, info: StreamInfo, clock: StreamClock, frames: Receiver<EncodedFrame>) -> Result<()> {
+fn send_loop(mut out: Box<dyn StreamOut>, info: StreamInfo, clock: StreamClock, produced: Receiver<Produced>) -> Result<()> {
     out.send(&Message::StreamStart(info))?;
     let mut stats = SendStats::new(Instant::now());
     let mut first_us = None;
 
-    for frame in frames {
+    for next in produced {
+        let frame = match next {
+            Produced::Frame(frame) => frame,
+            Produced::Note(note) => {
+                out.note(&note);
+                continue;
+            }
+        };
         let first = *first_us.get_or_insert(frame.time_us);
         let sent = SentFrame { bytes: frame.data.len(), keyframe: frame.keyframe, encode_time: frame.encode_time };
         let waiting = Instant::now();
@@ -206,7 +241,7 @@ fn send_loop(mut out: Box<dyn StreamOut>, info: StreamInfo, clock: StreamClock, 
         stats = stats.record(sent, waiting.elapsed());
         let now = Instant::now();
         if now - stats.since >= STATS_INTERVAL {
-            println!("{stats}");
+            out.note(&StreamNote::Speed(stats));
             stats = SendStats::new(now);
         }
     }
@@ -221,8 +256,8 @@ struct SentFrame {
     encode_time: Duration,
 }
 
-#[derive(Clone, Copy)]
-struct SendStats {
+#[derive(Clone, Copy, Debug)]
+pub struct SendStats {
     since: Instant,
     frames: u32,
     keyframes: u32,

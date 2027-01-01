@@ -12,7 +12,7 @@ use crate::archive::{self, Contents};
 use crate::scanner::Backup;
 use crate::serial::Serial;
 use crate::setup::{self, Ended, Event, Packages, Step};
-use crate::{Note, scanner};
+use crate::{Note, Notes, said, scanner};
 
 /// Setup works in here, so an interrupted backup carries on. Only finished, checked backups
 /// leave it, as zips.
@@ -106,14 +106,14 @@ pub fn list(store: &Path) -> Result<Listing> {
 }
 
 /// Checks a whole backup: a saved zip, a zip of a backup folder, or the folder itself.
-pub fn check(picked: &Path) -> Result<Contents> {
-    with_checked(picked, |_, contents| Ok(contents))
+pub fn check(picked: &Path, notes: Notes) -> Result<Contents> {
+    with_checked(picked, notes, |_, contents| Ok(contents))
 }
 
 /// Checks a whole backup (as [`check`] does) and adds it to `store`. With a keyboard plugged in,
 /// `keyboard_serial` is its serial, and only its own backups are accepted.
-pub fn import(store: &Path, picked: &Path, keyboard_serial: Option<&str>) -> Result<Saved> {
-    with_checked(picked, |folder, contents| {
+pub fn import(store: &Path, picked: &Path, keyboard_serial: Option<&str>, notes: Notes) -> Result<Saved> {
+    with_checked(picked, notes, |folder, contents| {
         belongs(&contents.serial, keyboard_serial)?;
         fs::create_dir_all(store).with_context(|| format!("creating {}", store.display()))?;
         add(folder, contents, store)
@@ -130,11 +130,12 @@ fn belongs(backup_serial: &Serial, keyboard_serial: Option<&str>) -> Result<()> 
     }
 }
 
-fn with_checked<T>(picked: &Path, then: impl FnOnce(&Path, Contents) -> Result<T>) -> Result<T> {
+fn with_checked<T>(picked: &Path, notes: Notes, then: impl FnOnce(&Path, Contents) -> Result<T>) -> Result<T> {
     if is_zip(picked) {
-        let scratch = Scratch::new()?;
-        let (folder, contents) = archive::unpack(picked, &scratch.0).context("checking the backup")?;
-        return then(&folder, contents);
+        return in_temporary_folder(notes, |unpacked| {
+            let (folder, contents) = archive::unpack(picked, unpacked).context("checking the backup")?;
+            then(&folder, contents)
+        });
     }
     let folder = archive::setup_folder(picked)?;
     let finished = fs::metadata(folder.join("linux").join("VERIFIED"))
@@ -147,11 +148,12 @@ fn with_checked<T>(picked: &Path, then: impl FnOnce(&Path, Contents) -> Result<T
 /// The key scanner's part of a backup, checked. `picked` is anything [`check`] takes, or a folder
 /// from `glassdeck scanner backup`. The Linux side isn't even unpacked, so a damaged one can't stop
 /// the calibration being recovered.
-pub fn scanner_part(picked: &Path) -> Result<Backup> {
+pub fn scanner_part(picked: &Path, notes: Notes) -> Result<Backup> {
     if is_zip(picked) {
-        let scratch = Scratch::new()?;
-        archive::extract(picked, &scratch.0, |name| scanner::FILES.contains(&name))?;
-        return Backup::load(&scanner_folder(&scratch.0).with_context(|| format!("looking in {}", picked.display()))?);
+        return in_temporary_folder(notes, |unpacked| {
+            archive::extract(picked, unpacked, |name| scanner::FILES.contains(&name))?;
+            Backup::load(&scanner_folder(unpacked).with_context(|| format!("looking in {}", picked.display()))?)
+        });
     }
     Backup::load(&scanner_folder(picked)?)
 }
@@ -180,30 +182,22 @@ pub(crate) fn seconds(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// An unpacked zip's folder, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Self> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!(
-            "glassdeck-backup-{}-{}-{}",
-            std::process::id(),
-            seconds(SystemTime::now()),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir(&path).with_context(|| format!("creating {}", path.display()))?;
-        Ok(Self(path))
+/// Gives `work` a new folder, and deletes the folder afterwards. One that can't be deleted is only a note.
+fn in_temporary_folder<T>(notes: Notes, work: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let name = format!(
+        "glassdeck-backup-{}-{}-{}",
+        std::process::id(),
+        seconds(SystemTime::now()),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let folder = std::env::temp_dir().join(name);
+    fs::create_dir(&folder).with_context(|| format!("creating {}", folder.display()))?;
+    let done = work(&folder);
+    if let Err(e) = fs::remove_dir_all(&folder) {
+        said(notes, format!("couldn't delete {}: {e}", folder.display()));
     }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Err(e) = fs::remove_dir_all(&self.0) {
-            eprintln!("error: couldn't remove {}: {e}", self.0.display());
-        }
-    }
+    done
 }
 
 #[cfg(test)]
@@ -215,6 +209,42 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     const SERIAL: &str = scanner::tests::SERIAL;
+
+    /// A test's folder, deleted when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Result<Self> {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let name = format!(
+                "glassdeck-backup-test-{}-{}-{}",
+                std::process::id(),
+                seconds(SystemTime::now()),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            );
+            let path = std::env::temp_dir().join(name);
+            fs::create_dir(&path).with_context(|| format!("creating {}", path.display()))?;
+            Ok(Self(path))
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn no_notes() -> Notes<'static> {
+        Box::leak(Box::new(|_| {}))
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_deleted_is_a_note_beside_the_result() {
+        let mut said = Vec::new();
+        let done = in_temporary_folder(&mut |note| said.push(note), |folder| Ok(fs::remove_dir(folder).map(|()| 3)?));
+        assert_eq!(done.unwrap(), 3);
+        assert!(matches!(&said[..], [Note::Said(text)] if text.starts_with("couldn't delete ")));
+    }
 
     /// A whole backup: a key scanner's, and a Linux side's with one small partition.
     fn whole_backup(scratch: &Scratch) -> PathBuf {
@@ -251,15 +281,15 @@ mod tests {
         let by_hand = scratch.0.join("copy.ZIP");
         zip_by_hand(&folder, &by_hand);
 
-        let first = import(&scratch.0.join("a"), &folder, Some(SERIAL)).unwrap();
-        let second = import(&scratch.0.join("b"), &first.file, None).unwrap();
+        let first = import(&scratch.0.join("a"), &folder, Some(SERIAL), no_notes()).unwrap();
+        let second = import(&scratch.0.join("b"), &first.file, None, no_notes()).unwrap();
         assert_eq!(first.contents, second.contents);
-        let third = import(&scratch.0.join("c"), &by_hand, None).unwrap();
+        let third = import(&scratch.0.join("c"), &by_hand, None, no_notes()).unwrap();
         assert_eq!(Contents { created: first.contents.created, ..third.contents }, first.contents);
 
         for picked in [&folder, &by_hand, &first.file, &second.file, &third.file] {
-            assert_eq!(check(picked).unwrap().serial.as_str(), SERIAL);
-            assert_eq!(scanner_part(picked).unwrap().usb_serial().map(Serial::as_str), Some(SERIAL));
+            assert_eq!(check(picked, no_notes()).unwrap().serial.as_str(), SERIAL);
+            assert_eq!(scanner_part(picked, no_notes()).unwrap().usb_serial().map(Serial::as_str), Some(SERIAL));
         }
         assert_eq!(list(&scratch.0.join("a")).unwrap().saved, [first]);
     }
@@ -268,7 +298,7 @@ mod tests {
     fn another_keyboards_backup_is_not_imported() {
         let scratch = Scratch::new().unwrap();
         let store = scratch.0.join("store");
-        assert!(import(&store, &whole_backup(&scratch), Some("F123")).is_err());
+        assert!(import(&store, &whole_backup(&scratch), Some("F123"), no_notes()).is_err());
         assert!(list(&store).unwrap().saved.is_empty());
         let serial = Serial::parse(SERIAL).unwrap();
         assert!(belongs(&serial, Some(SERIAL)).is_ok());
@@ -297,14 +327,14 @@ mod tests {
     fn a_damaged_linux_file_in_a_zip_does_not_stop_the_scanner_part() {
         let scratch = Scratch::new().unwrap();
         let store = scratch.0.join("store");
-        let saved = import(&store, &whole_backup(&scratch), None).unwrap();
+        let saved = import(&store, &whole_backup(&scratch), None, no_notes()).unwrap();
         let mut zip = fs::read(&saved.file).unwrap();
         let stored = fs::read(scratch.0.join(SERIAL).join("linux").join("mmcblk0p1.img.gz.000")).unwrap();
         let at = zip.windows(stored.len()).position(|w| w == stored).unwrap();
         zip[at + stored.len() / 2] ^= 1;
         fs::write(&saved.file, zip).unwrap();
-        assert!(check(&saved.file).is_err());
-        assert!(scanner_part(&saved.file).is_ok());
+        assert!(check(&saved.file, no_notes()).is_err());
+        assert!(scanner_part(&saved.file, no_notes()).is_ok());
     }
 
     #[test]
@@ -315,7 +345,7 @@ mod tests {
         let text = fs::read_to_string(&manifest).unwrap();
         fs::write(&manifest, text.replace(SERIAL, "..\\..\\elsewhere")).unwrap();
         let store = scratch.0.join("store");
-        assert!(import(&store, &folder, None).is_err());
+        assert!(import(&store, &folder, None, no_notes()).is_err());
         assert!(!store.exists());
     }
 
@@ -323,15 +353,15 @@ mod tests {
     fn a_damaged_linux_side_fails_the_check_but_not_the_scanner_part() {
         let scratch = Scratch::new().unwrap();
         let folder = whole_backup(&scratch);
-        let saved = import(&scratch.0.join("store"), &folder, None).unwrap();
+        let saved = import(&scratch.0.join("store"), &folder, None, no_notes()).unwrap();
         fs::remove_file(folder.join("linux").join("SHA256SUMS")).unwrap();
         let by_hand = scratch.0.join("damaged.zip");
         zip_by_hand(&folder, &by_hand);
         for damaged in [&folder, &by_hand] {
-            assert!(check(damaged).is_err());
-            assert!(scanner_part(damaged).is_ok());
+            assert!(check(damaged, no_notes()).is_err());
+            assert!(scanner_part(damaged, no_notes()).is_ok());
         }
-        assert!(check(&saved.file).is_ok());
+        assert!(check(&saved.file, no_notes()).is_ok());
     }
 
     #[test]
@@ -341,21 +371,21 @@ mod tests {
         let by_hand = scratch.0.join("scanner.zip");
         zip_by_hand(&folder, &by_hand);
         for only in [&folder, &by_hand] {
-            assert!(check(only).is_err());
-            assert!(scanner_part(only).is_ok());
+            assert!(check(only, no_notes()).is_err());
+            assert!(scanner_part(only, no_notes()).is_ok());
         }
-        assert!(scanner_part(&scratch.0.join("missing")).is_err());
+        assert!(scanner_part(&scratch.0.join("missing"), no_notes()).is_err());
     }
 
     #[test]
     fn a_folder_with_two_keyboards_is_refused() {
         let scratch = Scratch::new().unwrap();
         let folder = whole_backup(&scratch);
-        assert!(scanner_part(&scratch.0).is_ok());
+        assert!(scanner_part(&scratch.0, no_notes()).is_ok());
         let other = scratch.0.join("other");
         fs::create_dir(&other).unwrap();
         fs::copy(folder.join("scanner").join("manifest.txt"), other.join("manifest.txt")).unwrap();
-        assert!(scanner_part(&scratch.0).is_err());
+        assert!(scanner_part(&scratch.0, no_notes()).is_err());
     }
 
     #[test]

@@ -28,8 +28,7 @@ pub struct CanvasState {
 pub struct ScriptSetup {
     /// Places `script.keys`
     pub layout: Variant,
-    /// Where `print` goes, instead of the process's own output
-    pub print: Option<Print>,
+    pub print: Print,
 }
 
 /// Which inputs a frame carries.
@@ -57,9 +56,8 @@ fn in_script(error: anyhow::Error) -> anyhow::Error {
 }
 
 impl CanvasState {
-    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output. `layout`
-    /// places `script.keys`.
-    pub fn new(files: &CanvasFiles, print: Option<Print>, layout: Variant) -> Result<Self> {
+    /// `layout` places `script.keys`.
+    pub fn new(files: &CanvasFiles, print: Print, layout: Variant) -> Result<Self> {
         let feedback = files.canvas.targets.iter().any(|target| target.feedback);
         let animated = feedback || files.passes.iter().chain([&files.fragment]).any(|essl| may_read_clock(essl));
         Self::with(files.canvas.clone(), animated, files.script.as_deref(), files.messages.as_deref(), print, layout)
@@ -67,12 +65,12 @@ impl CanvasState {
 
     /// A shader effect's script and inputs, which it writes as a canvas's script does. It draws a
     /// frame whenever a press is live, so it always counts as animated.
-    pub fn for_effect(files: &EffectShaderFiles, print: Option<Print>, layout: Variant) -> Result<Self> {
+    pub fn for_effect(files: &EffectShaderFiles, print: Print, layout: Variant) -> Result<Self> {
         let canvas = Canvas { scale: crate::key_effects::EFFECT_SCALE, frame_rate: 60, inputs: files.inputs.clone(), targets: Vec::new(), passes: Vec::new() };
         Self::with(canvas, true, files.script.as_deref(), files.messages.as_deref(), print, layout)
     }
 
-    fn with(canvas: Canvas, animated: bool, script: Option<&str>, messages: Option<&str>, print: Option<Print>, layout: Variant) -> Result<Self> {
+    fn with(canvas: Canvas, animated: bool, script: Option<&str>, messages: Option<&str>, print: Print, layout: Variant) -> Result<Self> {
         let script = match script {
             Some(source) => Some(CanvasScript::load(source, messages, &canvas.inputs, print, layout).map_err(in_script)?),
             None => None,
@@ -199,6 +197,8 @@ mod tests {
     use glassdeck_draw::InputValue;
     use glassdeck_package::{InputField, InputKind};
 
+    use glassdeck_luau::no_print;
+
     use super::*;
 
     const DECLARED: &str = "struct Frame_std140_0\n{\n    float time_0;\n};\nstruct GlobalParams_std140_0\n{\n    Frame_std140_0 frame_0;\n};\nuniform Frame_std140_0 frame_0;\n";
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_still_canvas_is_only_drawn_once() {
-        let mut state = CanvasState::new(&files("", None), None, Variant::Ansi).unwrap();
+        let mut state = CanvasState::new(&files("", None), no_print(), Variant::Ansi).unwrap();
         let first = state.step(5.0).unwrap().unwrap();
         assert_eq!(first, Step { clock: Clock { seconds: 5.0, delta: 0.0, index: 0 }, changes: BTreeMap::new() });
         assert_eq!(state.step(6.0).unwrap(), None);
@@ -241,10 +241,10 @@ mod tests {
     #[test]
     fn a_still_canvas_waits_for_its_script_to_hear_something() {
         let due = Instant::now();
-        let state = CanvasState::new(&files("", None), None, Variant::Ansi).unwrap();
+        let state = CanvasState::new(&files("", None), no_print(), Variant::Ansi).unwrap();
         assert_eq!((state.next_draw(due, false), state.next_draw(due, true)), (None, Some(due)));
 
-        let state = CanvasState::new(&files("", Some("inputs.level = 0\nscript.every(60, function() inputs.level = 1 end)")), None, Variant::Ansi).unwrap();
+        let state = CanvasState::new(&files("", Some("inputs.level = 0\nscript.every(60, function() inputs.level = 1 end)")), no_print(), Variant::Ansi).unwrap();
         let timer = state.next_timer().unwrap();
         assert!(timer > due);
         assert_eq!(state.next_draw(due, false), Some(timer));
@@ -254,9 +254,9 @@ mod tests {
     #[test]
     fn a_canvas_that_moves_draws_at_its_frame_rate() {
         let due = Instant::now();
-        let clock = CanvasState::new(&files("frame_0.time_0", None), None, Variant::Ansi).unwrap();
-        let frames = CanvasState::new(&files("", Some("inputs.level = 0\nscript.on_frame(function() end)")), None, Variant::Ansi).unwrap();
-        let later = CanvasState::new(&files("", Some("inputs.level = 0\nscript.every(60, function() script.on_frame(function() end) end)")), None, Variant::Ansi).unwrap();
+        let clock = CanvasState::new(&files("frame_0.time_0", None), no_print(), Variant::Ansi).unwrap();
+        let frames = CanvasState::new(&files("", Some("inputs.level = 0\nscript.on_frame(function() end)")), no_print(), Variant::Ansi).unwrap();
+        let later = CanvasState::new(&files("", Some("inputs.level = 0\nscript.every(60, function() script.on_frame(function() end) end)")), no_print(), Variant::Ansi).unwrap();
         assert_eq!((clock.next_draw(due, false), frames.next_draw(due, false)), (Some(due), Some(due)));
         assert_ne!(later.next_draw(due, false), Some(due));
         later.run_due_timers(later.next_timer().unwrap()).unwrap();
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_canvas_that_reads_the_clock_is_always_drawn() {
-        let mut state = CanvasState::new(&files("frame_0.time_0", None), None, Variant::Ansi).unwrap();
+        let mut state = CanvasState::new(&files("frame_0.time_0", None), no_print(), Variant::Ansi).unwrap();
         state.step(5.0).unwrap().unwrap();
         assert_eq!(state.step(5.5).unwrap().unwrap().clock, Clock { seconds: 5.5, delta: 0.5, index: 1 });
     }
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn inputs_are_kept_after_the_frame_that_changed_them() {
         let script = "inputs.level = 0.5\nscript.on_frame(function(frame) if frame.index == 1 then inputs.level = 0.75 end end)";
-        let mut state = CanvasState::new(&files("", Some(script)), None, Variant::Ansi).unwrap();
+        let mut state = CanvasState::new(&files("", Some(script)), no_print(), Variant::Ansi).unwrap();
         let level = |value| Values::from([("level".to_owned(), InputValue::Float(vec![value]))]);
         assert_eq!(state.step(0.0).unwrap().unwrap().changes, level(0.5));
         assert_eq!(state.step(1.0).unwrap().unwrap().changes, level(0.75));
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn a_frame_with_everything_carries_inputs_that_didnt_change() {
         let script = "inputs.level = 0.5\nscript.on_frame(function() end)";
-        let mut state = CanvasState::new(&files("", Some(script)), None, Variant::Ansi).unwrap();
+        let mut state = CanvasState::new(&files("", Some(script)), no_print(), Variant::Ansi).unwrap();
         state.step(0.0).unwrap().unwrap();
         assert_eq!(state.step(1.0).unwrap(), None);
         let everything = state.step_with_everything(2.0).unwrap();
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn every_input_must_be_written_by_the_first_frame() {
-        let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), None, Variant::Ansi).unwrap();
+        let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), no_print(), Variant::Ansi).unwrap();
         assert!(state.step(0.0).unwrap_err().to_string().contains("never wrote these inputs: level"));
     }
 }

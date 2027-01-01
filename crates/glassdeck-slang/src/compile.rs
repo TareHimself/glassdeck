@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
+use crate::warning::Warning;
 use crate::pack::{CANVAS_SOURCE, compile_arm, compile_effect_arm, compile_effect_murrine, compile_murrine};
 use crate::shaderc::Shaderc;
 use crate::{Slang, Source};
@@ -29,7 +30,7 @@ pub trait ShaderCompiler {
     /// format, or for Murrine, glassdeck-shaderc or its options change. `code_fingerprints_are_recorded`
     /// says when it has to be recorded again.
     const CODE: u32;
-    fn compile(&self, source: &Self::Source) -> Result<Self::Code>;
+    fn compile(&self, source: &Self::Source, warnings: &mut Vec<Warning>) -> Result<Self::Code>;
 }
 
 /// What decides a shader's code: its text, and whether a script writes its inputs.
@@ -67,7 +68,7 @@ impl ShaderCompiler for ArmCompiler<'_> {
     const NAME: &'static str = "arm";
     const CODE: u32 = 0xc34e_a708;
 
-    fn compile(&self, source: &CanvasSource) -> Result<ArmCode> {
+    fn compile(&self, source: &CanvasSource, _warnings: &mut Vec<Warning>) -> Result<ArmCode> {
         compile_arm(self.slang, source, CANVAS_SOURCE)
     }
 }
@@ -84,11 +85,11 @@ impl ShaderCompiler for MurrineCompiler<'_> {
     const NAME: &'static str = "murrine";
     const CODE: u32 = glassdeck_package::MURRINE_CANVAS_CODE;
 
-    fn compile(&self, source: &CanvasSource) -> Result<MurrineCode> {
+    fn compile(&self, source: &CanvasSource, warnings: &mut Vec<Warning>) -> Result<MurrineCode> {
         let shader = Source { name: "canvas", path: CANVAS_SOURCE, text: &source.shader };
         let functions = compile_murrine(self.slang, shader, source.scripted)?
             .iter()
-            .map(|function| self.shaderc.compile(function).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
+            .map(|function| self.shaderc.compile(function, warnings).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
             .collect::<Result<_>>()?;
         Ok(MurrineCode::new(functions))
     }
@@ -105,7 +106,7 @@ impl ShaderCompiler for ArmEffectCompiler<'_> {
     const NAME: &'static str = "arm-effect";
     const CODE: u32 = 0x81af_8f06;
 
-    fn compile(&self, source: &EffectSource) -> Result<EffectArmCode> {
+    fn compile(&self, source: &EffectSource, _warnings: &mut Vec<Warning>) -> Result<EffectArmCode> {
         compile_effect_arm(self.slang, source, EFFECT_SOURCE)
     }
 }
@@ -122,10 +123,10 @@ impl ShaderCompiler for MurrineEffectCompiler<'_> {
     const NAME: &'static str = "murrine-effect";
     const CODE: u32 = glassdeck_package::MURRINE_EFFECT_CODE;
 
-    fn compile(&self, source: &EffectSource) -> Result<MurrineFunction> {
+    fn compile(&self, source: &EffectSource, warnings: &mut Vec<Warning>) -> Result<MurrineFunction> {
         let shader = Source { name: "effect", path: EFFECT_SOURCE, text: &source.shader };
         let function = compile_effect_murrine(self.slang, shader, source.scripted)?;
-        self.shaderc.compile(&function).with_context(|| format!("compiling {} for the keyboard's GPU", function.name))
+        self.shaderc.compile(&function, warnings).with_context(|| format!("compiling {} for the keyboard's GPU", function.name))
     }
 }
 
@@ -139,16 +140,16 @@ struct SavedCode {
 
 impl SavedCode {
     /// The code `compiler` made for `source`, compiled now if it isn't saved.
-    fn get<C: ShaderCompiler>(&self, compiler: &C, source: &C::Source) -> Result<C::Code> {
+    fn get<C: ShaderCompiler>(&self, compiler: &C, source: &C::Source, warnings: &mut Vec<Warning>) -> Result<C::Code> {
         let path = self.folder.join(format!("{}-{:08x}-{}.json", C::NAME, C::CODE, source_hash(source)));
         match read_saved(&path) {
             Ok(Some(code)) => return Ok(code),
             Ok(None) => {}
-            Err(e) => eprintln!("error: compiling again, as the saved code can't be used: {e:#}"),
+            Err(e) => warnings.push(Warning::SavedCodeUnusable(e)),
         }
-        let code = compiler.compile(source)?;
+        let code = compiler.compile(source, warnings)?;
         if let Err(e) = self.save(&path, &code) {
-            eprintln!("error: keeping compiled code: {e:#}");
+            warnings.push(Warning::CodeNotSaved(e));
         }
         Ok(code)
     }
@@ -211,42 +212,49 @@ impl Compilers {
         Ok(Self { slang: Slang::load(native)?, shaderc: Shaderc::in_folder(native), saved: SavedCode { folder } })
     }
 
-    pub fn arm(&self, source: &CanvasSource) -> Result<ArmCode> {
-        self.saved.get(&ArmCompiler { slang: &self.slang }, source)
+    pub fn arm(&self, source: &CanvasSource, warnings: &mut Vec<Warning>) -> Result<ArmCode> {
+        self.saved.get(&ArmCompiler { slang: &self.slang }, source, warnings)
     }
 
-    pub fn murrine(&self, source: &CanvasSource) -> Result<MurrineCode> {
-        self.saved.get(&MurrineCompiler { slang: &self.slang, shaderc: &self.shaderc }, source)
+    fn murrine(&self, source: &CanvasSource, warnings: &mut Vec<Warning>) -> Result<MurrineCode> {
+        self.saved.get(&MurrineCompiler { slang: &self.slang, shaderc: &self.shaderc }, source, warnings)
     }
 
-    pub fn effect_arm(&self, source: &EffectSource) -> Result<EffectArmCode> {
-        self.saved.get(&ArmEffectCompiler { slang: &self.slang }, source)
+    pub fn effect_arm(&self, source: &EffectSource, warnings: &mut Vec<Warning>) -> Result<EffectArmCode> {
+        self.saved.get(&ArmEffectCompiler { slang: &self.slang }, source, warnings)
     }
 
-    pub fn effect_murrine(&self, source: &EffectSource) -> Result<MurrineFunction> {
-        self.saved.get(&MurrineEffectCompiler { slang: &self.slang, shaderc: &self.shaderc }, source)
+    fn effect_murrine(&self, source: &EffectSource, warnings: &mut Vec<Warning>) -> Result<MurrineFunction> {
+        self.saved.get(&MurrineEffectCompiler { slang: &self.slang, shaderc: &self.shaderc }, source, warnings)
     }
 
     /// A canvas's code for both drivers. A canvas the host draws goes without Murrine code when Murrine
     /// can't compile it, as the keyboard never draws it.
-    pub fn canvas(&self, source: &CanvasSource, runs_on: RunsOn) -> Result<CanvasCode> {
-        let arm = self.arm(source).context("compiling the canvas for ARM's driver")?;
-        let murrine = match (self.murrine(source).context("compiling the canvas for Murrine"), runs_on) {
+    fn canvas(&self, source: &CanvasSource, runs_on: RunsOn, warnings: &mut Vec<Warning>) -> Result<CanvasCode> {
+        let arm = self.arm(source, warnings).context("compiling the canvas for ARM's driver")?;
+        let murrine = match (self.murrine(source, warnings).context("compiling the canvas for Murrine"), runs_on) {
             (Ok(murrine), _) => Some(murrine),
             (Err(e), RunsOn::Keyboard) => return Err(e),
             (Err(e), RunsOn::Host) => {
-                eprintln!("warning: only the host can draw this canvas: {e:#}");
+                warnings.push(Warning::HostOnly(e));
                 None
             }
         };
         Ok(CanvasCode { arm, murrine })
     }
+
+    /// A shader effect's code for both drivers.
+    fn effect(&self, source: &EffectSource, warnings: &mut Vec<Warning>) -> Result<EffectCode> {
+        let arm = self.effect_arm(source, warnings).context("compiling the effect for GL")?;
+        let murrine = self.effect_murrine(source, warnings).context("compiling the effect for Murrine")?;
+        Ok(EffectCode { arm, murrine })
+    }
 }
 
 /// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas or a shader
 /// effect, which are compiled for both drivers. `runs_on` says who draws a canvas.
-pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures, runs_on: RunsOn) -> Result<Board, PackageError> {
-    deck.write_board(out, LoadWhenNeeded::new(compilers, runs_on), BoardPictures::ForTheKeyboard(pictures))
+pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures, runs_on: RunsOn, warnings: &mut Vec<Warning>) -> Result<Board, PackageError> {
+    deck.write_board(out, LoadWhenNeeded::new(compilers, runs_on, warnings), BoardPictures::ForTheKeyboard(pictures))
 }
 
 /// A board's pictures as the keyboard's GPU reads them: an ASTC 4x4 `.astc` file, squeezed by zstd.
@@ -271,41 +279,29 @@ impl PictureEncoder for AstcPictures {
     }
 }
 
-/// A canvas's or shader effect's code for both drivers, for a canvas the keyboard draws.
-impl BoardCompiler for &Compilers {
-    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode, OtherError> {
-        Ok(self.canvas(source, RunsOn::Keyboard)?)
-    }
-
-    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode, OtherError> {
-        let arm = self.effect_arm(source).context("compiling the effect for GL")?;
-        let murrine = self.effect_murrine(source).context("compiling the effect for Murrine")?;
-        Ok(EffectCode { arm, murrine })
-    }
-}
-
 /// Compilers that `load` loads only if the deck has code to compile, for a canvas drawn where `runs_on` says.
-pub struct LoadWhenNeeded<F> {
+pub struct LoadWhenNeeded<'a, F> {
     load: F,
     runs_on: RunsOn,
+    warnings: &'a mut Vec<Warning>,
 }
 
-impl<F> LoadWhenNeeded<F> {
-    pub fn new<C: Borrow<Compilers>>(load: F, runs_on: RunsOn) -> Self
+impl<'a, F> LoadWhenNeeded<'a, F> {
+    pub fn new<C: Borrow<Compilers>>(load: F, runs_on: RunsOn, warnings: &'a mut Vec<Warning>) -> Self
     where
         F: FnOnce() -> Result<C>,
     {
-        Self { load, runs_on }
+        Self { load, runs_on, warnings }
     }
 }
 
-impl<F: FnOnce() -> Result<C>, C: Borrow<Compilers>> BoardCompiler for LoadWhenNeeded<F> {
+impl<F: FnOnce() -> Result<C>, C: Borrow<Compilers>> BoardCompiler for LoadWhenNeeded<'_, F> {
     fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode, OtherError> {
-        Ok((self.load)()?.borrow().canvas(source, self.runs_on)?)
+        Ok((self.load)()?.borrow().canvas(source, self.runs_on, self.warnings)?)
     }
 
     fn compile_effect(self, source: &EffectSource) -> Result<EffectCode, OtherError> {
-        (self.load)()?.borrow().compile_effect(source)
+        Ok((self.load)()?.borrow().effect(source, self.warnings)?)
     }
 }
 
@@ -352,7 +348,7 @@ mod tests {
         const NAME: &'static str = "counting";
         const CODE: u32 = VERSION;
 
-        fn compile(&self, source: &CanvasSource) -> Result<String> {
+        fn compile(&self, source: &CanvasSource, _warnings: &mut Vec<Warning>) -> Result<String> {
             self.0.set(self.0.get() + 1);
             ensure!(!source.shader.is_empty(), "there's no shader");
             Ok(format!("{VERSION}: {}", source.shader))
@@ -370,12 +366,12 @@ mod tests {
         let first = Counting::<1>(Cell::new(0));
         for (n, (shader, scripted)) in [("a", false), ("a", true), ("b", false)].into_iter().enumerate() {
             for _ in 0..2 {
-                assert_eq!(saved.get(&first, &source(shader, scripted)).unwrap(), format!("1: {shader}"));
+                assert_eq!(saved.get(&first, &source(shader, scripted), &mut Vec::new()).unwrap(), format!("1: {shader}"));
                 assert_eq!(first.0.get(), n as u32 + 1);
             }
         }
         let second = Counting::<2>(Cell::new(0));
-        assert_eq!(saved.get(&second, &source("a", false)).unwrap(), "2: a");
+        assert_eq!(saved.get(&second, &source("a", false), &mut Vec::new()).unwrap(), "2: a");
         assert_eq!((first.0.get(), second.0.get()), (3, 1));
         assert_eq!(scratch.files().len(), 4);
     }
@@ -384,25 +380,39 @@ mod tests {
     fn damaged_code_is_compiled_again_and_replaced() {
         let scratch = Scratch::new("damaged");
         let (saved, compiler) = (scratch.saved(), Counting::<1>(Cell::new(0)));
-        saved.get(&compiler, &source("a", false)).unwrap();
+        drop(saved.get(&compiler, &source("a", false), &mut Vec::new()).unwrap());
         let path = scratch.files().remove(0);
         let good = fs::read(&path).unwrap();
         let mut changed = good.clone();
         *changed.last_mut().unwrap() ^= 1;
         for (n, bad) in [changed, good[..good.len() / 2].to_vec(), Vec::new(), vec![0xFF; 8]].into_iter().enumerate() {
             fs::write(&path, bad).unwrap();
-            assert_eq!(saved.get(&compiler, &source("a", false)).unwrap(), "1: a");
+            let mut warnings = Vec::new();
+            assert_eq!(saved.get(&compiler, &source("a", false), &mut warnings).unwrap(), "1: a");
+            assert!(matches!(warnings[..], [Warning::SavedCodeUnusable(_)]), "{warnings:?}");
             assert_eq!(compiler.0.get(), n as u32 + 2);
             assert_eq!(fs::read(&path).unwrap(), good);
         }
     }
 
     #[test]
+    fn damaged_code_is_a_warning_even_when_compiling_it_again_fails() {
+        let scratch = Scratch::new("damaged-failed");
+        let (saved, compiler) = (scratch.saved(), Counting::<1>(Cell::new(0)));
+        drop(saved.get(&compiler, &source("a", false), &mut Vec::new()).unwrap());
+        fs::rename(scratch.files().remove(0), scratch.0.join(format!("counting-00000001-{}.json", source_hash(&source("", false))))).unwrap();
+        fs::write(scratch.files().remove(0), "damaged").unwrap();
+        let mut warnings = Vec::new();
+        assert!(saved.get(&compiler, &source("", false), &mut warnings).is_err());
+        assert!(matches!(warnings[..], [Warning::SavedCodeUnusable(_)]), "{warnings:?}");
+    }
+
+    #[test]
     fn failures_arent_saved() {
         let scratch = Scratch::new("failed");
         let (saved, compiler) = (scratch.saved(), Counting::<1>(Cell::new(0)));
-        assert!(saved.get(&compiler, &source("", false)).is_err());
-        assert!(saved.get(&compiler, &source("", false)).is_err());
+        assert!(saved.get(&compiler, &source("", false), &mut Vec::new()).is_err());
+        assert!(saved.get(&compiler, &source("", false), &mut Vec::new()).is_err());
         assert_eq!(compiler.0.get(), 2);
         assert!(!scratch.0.exists());
     }
@@ -412,11 +422,11 @@ mod tests {
         let scratch = Scratch::new("oldest");
         let (saved, compiler) = (scratch.saved(), Counting::<1>(Cell::new(0)));
         for n in 0..MAX_SAVED + 3 {
-            saved.get(&compiler, &source(&n.to_string(), false)).unwrap();
+            drop(saved.get(&compiler, &source(&n.to_string(), false), &mut Vec::new()).unwrap());
         }
         assert_eq!(scratch.files().len(), MAX_SAVED);
         let before = compiler.0.get();
-        saved.get(&compiler, &source(&(MAX_SAVED + 2).to_string(), false)).unwrap();
+        drop(saved.get(&compiler, &source(&(MAX_SAVED + 2).to_string(), false), &mut Vec::new()).unwrap());
         assert_eq!(compiler.0.get(), before, "the newest is kept");
     }
 
@@ -558,14 +568,14 @@ mod tests {
         let native = crate::test_native();
         let scratch = Scratch::new("gradient");
         let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck")).unwrap();
-        let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native), &AstcPictures::load(&native).unwrap(), RunsOn::Keyboard).unwrap();
+        let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native), &AstcPictures::load(&native).unwrap(), RunsOn::Keyboard, &mut Vec::new()).unwrap();
         let now = fs::read(board.path().unwrap()).unwrap();
         let before = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../glassdeck-gpu/builtin/gradient.board")).unwrap();
         assert!(now == before, "build it again: glassdeck board content/canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
     }
 
     fn check_code<C: ShaderCompiler>(compiler: &C, sources: &[C::Source]) {
-        let codes: Vec<_> = sources.iter().map(|source| compiler.compile(source).unwrap()).collect();
+        let codes: Vec<_> = sources.iter().map(|source| compiler.compile(source, &mut Vec::new()).unwrap()).collect();
         let now = fingerprint(&serde_json::to_vec(&codes).unwrap());
         assert_eq!(C::CODE, now, "{}'s code changed: set its CODE to {now:#010x}", C::NAME);
     }
@@ -583,13 +593,13 @@ mod tests {
         check_code(&ArmEffectCompiler { slang: &slang }, &effects);
         let murrine_effects = MurrineEffectCompiler { slang: &slang, shaderc: &shaderc };
         check_code(&murrine_effects, &effects);
-        assert!(effects.iter().any(|effect| murrine_effects.compile(effect).unwrap().pilot.is_some()), "they should cover pilots");
+        assert!(effects.iter().any(|effect| murrine_effects.compile(effect, &mut Vec::new()).unwrap().pilot.is_some()), "they should cover pilots");
         for effect in &effects {
-            let info: serde_json::Value = serde_json::from_str(&murrine_effects.compile(effect).unwrap().json).unwrap();
+            let info: serde_json::Value = serde_json::from_str(&murrine_effects.compile(effect, &mut Vec::new()).unwrap().json).unwrap();
             assert_eq!(info["root_bytes"], 4 * glassdeck_package::EFFECT_ROOT_WORDS, "the keyboard's root is the size the program reads");
         }
         let has_pilot = |&(shader, scripted): &(&str, bool)| {
-            murrine.compile(&source(shader, scripted)).unwrap().functions().iter().any(|function| function.pilot.is_some())
+            murrine.compile(&source(shader, scripted), &mut Vec::new()).unwrap().functions().iter().any(|function| function.pilot.is_some())
         };
         assert!(CANVASES.iter().any(has_pilot), "they should cover pilots");
     }
@@ -600,10 +610,10 @@ mod tests {
         let native = crate::test_native();
         let (slang, shaderc) = (Slang::load(&native).unwrap(), Shaderc::in_folder(&native));
         let canvas = MurrineCompiler { slang: &slang, shaderc: &shaderc }
-            .compile(&source("import glassdeck;\n[Canvas] float4 draw(Pixel p) { return float4(0.2, 0.4, 0.6, 1.0); }", false))
+            .compile(&source("import glassdeck;\n[Canvas] float4 draw(Pixel p) { return float4(0.2, 0.4, 0.6, 1.0); }", false), &mut Vec::new())
             .unwrap();
         let effect = EffectSource { shader: "import glassdeck;\n[Effect] half4 glow(Press press, float2 local) { return half4(0.1h, 0.2h, 0.3h, 0.5h); }".into(), scripted: false };
-        let effect = MurrineEffectCompiler { slang: &slang, shaderc: &shaderc }.compile(&effect).unwrap();
+        let effect = MurrineEffectCompiler { slang: &slang, shaderc: &shaderc }.compile(&effect, &mut Vec::new()).unwrap();
         for (function, words) in [(&canvas.functions()[0], glassdeck_package::CANVAS_ROOT_WORDS), (&effect, glassdeck_package::EFFECT_ROOT_WORDS)] {
             let program = Program::parse_with_pilot(&function.json, &function.vertex, &function.fragment, function.pilot.as_deref()).unwrap();
             assert_eq!(program.info.root_bytes, 0, "Slang leaves out a root nothing reads");
@@ -622,7 +632,7 @@ mod tests {
         let path = scratch.0.join("secret").to_string_lossy().replace('\\', "/");
         let canvas = |start: &str, value: &str| {
             let shader = format!("import glassdeck;\n{start}\n[Canvas] float4 draw(Pixel p) {{ return float4(p.uv, {value}, 1.0); }}");
-            ArmCompiler { slang: &slang }.compile(&source(&shader, false))
+            ArmCompiler { slang: &slang }.compile(&source(&shader, false), &mut Vec::new())
         };
         assert!(canvas("", "0.125").is_ok());
         for load in [format!("#include \"{path}.slang\""), format!("import \"{path}\";"), format!("__include \"{path}\";")] {

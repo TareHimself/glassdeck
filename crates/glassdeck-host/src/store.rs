@@ -4,13 +4,14 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use glassdeck_package::QualifiedId;
 use serde_json::{Map, Value};
 
@@ -24,6 +25,22 @@ pub struct Stores {
     /// `None` keeps them in memory
     folder: Option<PathBuf>,
     open: RefCell<BTreeMap<QualifiedId, Rc<RefCell<Store>>>>,
+    /// What `take_damaged` hasn't given yet
+    damaged: RefCell<Vec<DamagedStore>>,
+}
+
+/// A file that isn't a store any more. It's moved aside, and its package's store starts empty.
+#[derive(Debug)]
+pub struct DamagedStore {
+    pub file: PathBuf,
+    pub moved_to: PathBuf,
+    pub why: String,
+}
+
+impl fmt::Display for DamagedStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} isn't a store ({}); it's moved to {} and the store starts empty", self.file.display(), self.why, self.moved_to.display())
+    }
 }
 
 pub struct Store {
@@ -35,11 +52,11 @@ pub struct Store {
 
 impl Stores {
     pub fn kept_in(folder: PathBuf) -> Self {
-        Self { folder: Some(folder), open: RefCell::default() }
+        Self { folder: Some(folder), open: RefCell::default(), damaged: RefCell::default() }
     }
 
     pub fn in_memory() -> Self {
-        Self { folder: None, open: RefCell::default() }
+        Self { folder: None, open: RefCell::default(), damaged: RefCell::default() }
     }
 
     /// `package`'s store, or a store of its own for a host side with no package.
@@ -49,12 +66,21 @@ impl Stores {
             return Ok(Rc::clone(open));
         }
         let store = match &self.folder {
-            Some(folder) => Store::read(folder.join(format!("{package}.json")))?,
+            Some(folder) => {
+                let (store, damaged) = Store::read(folder.join(format!("{package}.json")))?;
+                self.damaged.borrow_mut().extend(damaged);
+                store
+            }
             None => Store::empty(None),
         };
         let store = Rc::new(RefCell::new(store));
         self.open.borrow_mut().insert(package.clone(), Rc::clone(&store));
         Ok(store)
+    }
+
+    /// The stores that were opened since the last call and turned out to be damaged.
+    pub fn take_damaged(&self) -> Vec<DamagedStore> {
+        self.damaged.take()
     }
 
     /// When the next store is due to be written.
@@ -67,26 +93,23 @@ impl Stores {
         self.write_where(|since| since + SETTLE <= now)
     }
 
+    /// Call it before the stores go, or what changed just before is lost.
     pub fn write_all(&self) -> Result<()> {
         self.write_where(|_| true)
     }
 
     fn write_where(&self, due: impl Fn(Instant) -> bool) -> Result<()> {
-        for store in self.open.borrow().values() {
+        let mut failed = Vec::new();
+        for (package, store) in self.open.borrow().iter() {
             let mut store = store.borrow_mut();
-            if store.unwritten_since.is_some_and(&due) {
-                store.write()?;
+            if store.unwritten_since.is_some_and(&due)
+                && let Err(e) = store.write()
+            {
+                failed.push(format!("{package}: {e:#}"));
             }
         }
+        ensure!(failed.is_empty(), "{}", failed.join("; "));
         Ok(())
-    }
-}
-
-impl Drop for Stores {
-    fn drop(&mut self) {
-        if let Err(e) = self.write_all() {
-            eprintln!("error: saving a store: {e:#}");
-        }
     }
 }
 
@@ -96,19 +119,18 @@ impl Store {
     }
 
     /// A file that isn't a store any more is moved aside to `.bad`, and the store starts empty.
-    fn read(file: PathBuf) -> Result<Self> {
+    fn read(file: PathBuf) -> Result<(Self, Option<DamagedStore>)> {
         let text = match fs::read_to_string(&file) {
             Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::empty(Some(file))),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Self::empty(Some(file)), None)),
             Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
         };
         match serde_json::from_str::<Map<String, Value>>(&text) {
-            Ok(values) => Ok(Self { file: Some(file), values, unwritten_since: None }),
+            Ok(values) => Ok((Self { file: Some(file), values, unwritten_since: None }, None)),
             Err(e) => {
-                let aside = file.with_extension("json.bad");
-                fs::rename(&file, &aside).with_context(|| format!("moving {} aside", file.display()))?;
-                eprintln!("error: {} isn't a store ({e}); it's moved to {} and the store starts empty", file.display(), aside.display());
-                Ok(Self::empty(Some(file)))
+                let moved_to = file.with_extension("json.bad");
+                fs::rename(&file, &moved_to).with_context(|| format!("moving {} aside", file.display()))?;
+                Ok((Self::empty(Some(file.clone())), Some(DamagedStore { file, moved_to, why: e.to_string() })))
             }
         }
     }
@@ -197,7 +219,6 @@ mod tests {
         assert!(!dir.join("widget.local.user.counter.json").exists(), "not settled yet");
         stores.write_settled(start + SETTLE).unwrap();
         assert_eq!(stores.next_write(), None);
-        drop(stores);
         let again = Stores::kept_in(dir.clone());
         assert_eq!(again.open(Some(&id("widget.local.user.counter"))).unwrap().borrow().get("count"), Some(&json!(4)));
         fs::remove_dir_all(dir).unwrap();
@@ -217,6 +238,20 @@ mod tests {
     }
 
     #[test]
+    fn one_store_that_cant_be_written_doesnt_stop_the_others() {
+        let dir = folder("one-fails");
+        let stores = Stores::kept_in(dir.clone());
+        for name in ["widget.local.user.a", "widget.local.user.b"] {
+            stores.open(Some(&id(name))).unwrap().borrow_mut().set("x", Some(json!(1)), Instant::now()).unwrap();
+        }
+        fs::create_dir_all(dir.join("widget.local.user.a.json")).unwrap();
+        let error = stores.write_all().unwrap_err().to_string();
+        assert!(error.starts_with("widget.local.user.a: ") && !error.contains("user.b"), "{error}");
+        assert!(dir.join("widget.local.user.b.json").is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_damaged_store_is_moved_aside_and_starts_empty() {
         let dir = folder("bad");
         fs::create_dir_all(&dir).unwrap();
@@ -224,7 +259,9 @@ mod tests {
         let stores = Stores::kept_in(dir.clone());
         assert_eq!(stores.open(Some(&id("widget.local.user.small"))).unwrap().borrow().get("x"), None);
         assert_eq!(fs::read_to_string(dir.join("widget.local.user.small.json.bad")).unwrap(), "not json");
-        drop(stores);
+        let damaged = stores.take_damaged();
+        assert!(damaged.len() == 1 && damaged[0].to_string().contains("widget.local.user.small.json isn't a store"), "{damaged:?}");
+        assert!(stores.take_damaged().is_empty(), "given once");
         fs::remove_dir_all(dir).unwrap();
     }
 }

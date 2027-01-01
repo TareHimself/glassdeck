@@ -269,7 +269,8 @@ fn announce(app: &AppHandle, id: &str, state: Option<ConversionState>) {
 fn convert(conversion: &Conversion, progress: &dyn Fn(f32)) -> Result<()> {
     let Conversion { folder, source, cut, .. } = conversion;
     let partial = folder.join("video.converting.mp4");
-    glassdeck_convert::spec_video(source, &partial, EncodeSettings { bitrate: BITRATE }, *cut, progress)?;
+    let video = glassdeck_convert::spec_video(source, &partial, EncodeSettings { bitrate: BITRATE }, *cut, progress)?;
+    println!("{}: {video}", folder.display());
     let done = folder.join(VIDEO_FILE);
     fs::rename(&partial, &done).with_context(|| format!("moving {} into place", done.display()))?;
     crate::stills::draw_video(folder).map(drop)

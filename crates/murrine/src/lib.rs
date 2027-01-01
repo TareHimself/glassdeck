@@ -26,6 +26,8 @@ pub mod frame;
 mod kbase;
 #[cfg(target_os = "linux")]
 pub mod pass;
+#[cfg(target_os = "linux")]
+mod unfreed;
 
 #[cfg(target_os = "linux")]
 pub use counter_reader::CounterReader;
@@ -37,3 +39,5 @@ pub use frame::Frame;
 pub use kbase::{Code, Imported, Kbase, Memory, Running};
 pub use linked::{Ended, LinkedWork, Work};
 pub use ptr::GpuPtr;
+#[cfg(target_os = "linux")]
+pub use unfreed::{Unfreed, take_unfreed};

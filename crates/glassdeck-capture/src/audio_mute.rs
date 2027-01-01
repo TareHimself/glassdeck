@@ -5,13 +5,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use windows::Win32::Media::Audio::{
     DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
     MMDeviceEnumerator, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::core::Interface;
+
+use crate::both;
 
 /// A process can open new audio sessions at any time (a scene starts its sound after loading), so keep looking.
 const RESCAN: Duration = Duration::from_millis(250);
@@ -28,16 +30,26 @@ impl ProcessMuted {
         let thread = thread::spawn(move || keep_muted(pid, &watching));
         Self { stop, thread: Some(thread) }
     }
-}
 
-impl Drop for ProcessMuted {
-    fn drop(&mut self) {
+    /// Puts the volume back, and says what went wrong since the start.
+    pub fn stop(mut self) -> Result<()> {
+        self.join()
+    }
+
+    fn join(&mut self) -> Result<()> {
         self.stop.store(true, Ordering::Relaxed);
         match self.thread.take().map(JoinHandle::join) {
-            Some(Ok(Ok(()))) | None => {}
-            Some(Ok(Err(e))) => eprintln!("error: muting Wallpaper Engine: {e:#}"),
-            Some(Err(_)) => eprintln!("error: the mute thread panicked"),
+            Some(Ok(result)) => result,
+            Some(Err(_)) => bail!("the mute thread panicked"),
+            None => Ok(()),
         }
+    }
+}
+
+/// Only stops it if `stop` wasn't called, as nobody hears the error here.
+impl Drop for ProcessMuted {
+    fn drop(&mut self) {
+        drop(self.join());
     }
 }
 
@@ -58,12 +70,11 @@ fn keep_muted(pid: u32, stop: &AtomicBool) -> Result<()> {
         }
         Ok(())
     })();
+    let mut unmuted = Ok(());
     for volume in muted_by_us {
-        if let Err(e) = unsafe { volume.SetMute(false, std::ptr::null()) } {
-            eprintln!("error: unmuting an audio session: {e}");
-        }
+        unmuted = unmuted.and(unsafe { volume.SetMute(false, std::ptr::null()) });
     }
-    result
+    both(result, unmuted.context("unmuting an audio session"))
 }
 
 fn sessions_of(enumerator: &IMMDeviceEnumerator, pid: u32) -> Result<Vec<ISimpleAudioVolume>> {

@@ -11,7 +11,7 @@ use glassdeck_widget::PackageScript;
 use glassdeck_widget::key_set::KeySet;
 use glassdeck_widget::keys::KeySend;
 
-use super::installed;
+use super::{installed, log_stop};
 use super::outside::Outside;
 use crate::key_caps::ShownScripts;
 
@@ -32,7 +32,8 @@ impl KeySets {
     pub fn show(&mut self, shown: ShownScripts, packages: &Path, outside: &dyn Outside) {
         let gone: Vec<String> = self.running.keys().filter(|set| !shown.contains_key(*set)).cloned().collect();
         for set in gone {
-            let stopped = self.running.remove(&set).expect("listed from running");
+            let mut stopped = self.running.remove(&set).expect("listed from running");
+            log_stop(&mut stopped, outside);
             send(stopped.unload(), outside);
         }
         for (set, keys) in &shown {
@@ -41,18 +42,18 @@ impl KeySets {
                     Ok(installed) => {
                         let started = match outside.blocked_error(&installed.package) {
                             Some(error) => KeySet::blocked(installed, &error),
-                            None => KeySet::start(installed, Some(outside.script_log(set).printer())),
+                            None => KeySet::start(installed, outside.script_log(set).printer()),
                         };
                         self.running.insert(set.clone(), started);
                     }
                     Err(e) => {
-                        eprintln!("error: key set {set}: {e:#}");
-                        outside.script_log(set).error(format!("{e:#}"));
+                        outside.script_log(set).stopped(format!("{e:#}"));
                         continue;
                     }
                 }
             }
-            self.running.get_mut(set).expect("started above").show(keys.clone());
+            let dropped = self.running.get_mut(set).expect("started above").show(keys.clone());
+            outside.script_log(set).dropped_options(&dropped);
         }
         self.shown = shown;
     }
@@ -62,7 +63,8 @@ impl KeySets {
         let replaced = |(set, running): &(&String, &KeySet)| installed::modified(set, packages) != Some(running.installed().modified);
         let replaced: Vec<String> = self.running.iter().filter(replaced).map(|(set, _)| set.clone()).collect();
         for set in replaced {
-            let stopped = self.running.remove(&set).expect("listed from running");
+            let mut stopped = self.running.remove(&set).expect("listed from running");
+            log_stop(&mut stopped, outside);
             send(stopped.unload(), outside);
         }
         self.show(self.shown.clone(), packages, outside);

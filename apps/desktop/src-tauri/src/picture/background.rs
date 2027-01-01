@@ -28,6 +28,7 @@ use crate::canvas_preview::compile;
 use crate::effect_preview::LAYOUT;
 use crate::host_half::{HostStart, start_host, step_host};
 use crate::library::{SourceFile, read_sources};
+use crate::script_log;
 
 pub struct Background {
     id: String,
@@ -149,7 +150,7 @@ impl Canvas {
         let files = read_sources(&package.folder, &CANVAS_FILES).map_err(|e| anyhow!("reading {}: {e:?}", package.folder.display()))?;
         let id = package.id.to_string();
         let print = studio.log.printer(&id);
-        let mut canvas = Self::start(slang, &files, Some(Rc::clone(&print)), Duration::ZERO).map_err(|e| package.unbuildable(&e))?;
+        let mut canvas = Self::start(slang, &files, Rc::clone(&print), Duration::ZERO).map_err(|e| package.unbuildable(&e))?;
         let services = Services::silent(studio.internet);
         let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: None, options };
         canvas.host = start_host(deck, start).unwrap_or_else(|e| {
@@ -160,7 +161,7 @@ impl Canvas {
     }
 
     fn built_in(slang: &Slang, started_at: Duration) -> Result<Self> {
-        let canvas = Self::start(slang, &canvas_template(), None, started_at)?;
+        let canvas = Self::start(slang, &canvas_template(), script_log::printer("the built-in background"), started_at)?;
         match canvas.stopped {
             Some(error) => Err(error.context("starting Glassdeck's own background")),
             None => Ok(canvas),
@@ -168,7 +169,7 @@ impl Canvas {
     }
 
     /// Fails for a shader that doesn't compile. One whose script stops at once is started, and stopped.
-    fn start(slang: &Slang, files: &[SourceFile], print: Option<glassdeck_luau::Print>, started_at: Duration) -> Result<Self> {
+    fn start(slang: &Slang, files: &[SourceFile], print: glassdeck_luau::Print, started_at: Duration) -> Result<Self> {
         let files = compile(slang, files)?.files;
         let offscreen = Offscreen::new(render_size(files.canvas.scale))?;
         let frame = Duration::from_secs(1) / files.canvas.frame_rate.max(1);

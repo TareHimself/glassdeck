@@ -137,7 +137,6 @@ fn a_bigger_set_also_matches_mesa() {
     let golden = Golden::parse(&text);
     assert!(!golden.cases.is_empty());
     check_cases(&golden.cases);
-    println!("{} cases match", golden.cases.len());
 }
 
 #[test]

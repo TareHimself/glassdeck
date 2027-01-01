@@ -10,7 +10,7 @@ use glassdeck_package::PackageType;
 use glassdeck_widget::PackageScript;
 use glassdeck_widget::controller::Controller;
 
-use super::installed;
+use super::{installed, log_stop};
 use super::outside::Outside;
 use crate::key_caps::ControllerWanted;
 
@@ -82,13 +82,15 @@ impl Controllers {
 
     /// A controller that starts turns on only what it turns on itself; one that can't start turns nothing on.
     fn start(&mut self, packages: &Path, outside: &dyn Outside) {
-        self.running = None;
+        if let Some(mut before) = self.running.take() {
+            log_stop(&mut before, outside);
+        }
         if let Some(package) = &self.wanted.package {
             match installed::open(package, PackageType::Controller, packages) {
                 Ok(installed) => {
                     let mut running = match outside.blocked_error(&installed.package) {
                         Some(error) => Controller::blocked(installed, &error),
-                        None => Controller::start(installed, self.wanted.names.clone(), Some(outside.script_log(package).printer())),
+                        None => Controller::start(installed, self.wanted.names.clone(), outside.script_log(package).printer()),
                     };
                     for (&message, payload) in &self.states {
                         running.deliver_message(message, payload);
@@ -96,8 +98,7 @@ impl Controllers {
                     self.running = Some(running);
                 }
                 Err(e) => {
-                    eprintln!("error: controller {package}: {e:#}");
-                    outside.script_log(package).error(format!("{e:#}"));
+                    outside.script_log(package).stopped(format!("{e:#}"));
                 }
             }
         }

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use rustix::fs::{Mode, OFlags, open};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 
+use crate::unfreed::{Unfreed, remember};
 use crate::abi::{self, CounterCommand, CounterRequest, CounterSample, CounterSetup, CounterSetupIn};
 use crate::counters::{Block, ITEM_BYTES, Sample};
 use crate::kbase::{DEVICE, call};
@@ -78,7 +79,7 @@ impl Drop for CounterReader {
     fn drop(&mut self) {
         // SAFETY: the mapping is ours, and nothing borrows from it.
         if let Err(e) = unsafe { munmap(self.address.as_ptr(), self.len) } {
-            eprintln!("unmapping the GPU's counters failed: {e}");
+            remember(Unfreed::Counters(e));
         }
     }
 }

@@ -45,7 +45,7 @@ impl Effect {
         let board = boards.make("effect", EffectSource::Folder { folder: package.folder.clone(), edit: None }).map_err(|e| package.unbuildable(&e))?.context("a package's effect has a board")?;
         let canvas = Canvas::new()?;
         let print = log.printer(&id);
-        let effect = open(Some(&board), &canvas, Some(print.clone())).inspect_err(|e| log.error(&id, e)).ok();
+        let effect = open(Some(&board), &canvas, print.clone()).inspect_err(|e| log.error(&id, e)).ok();
         let running = effect.map(|effect| {
             let services = Services::silent(studio.internet);
             let start = HostStart { services: &services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: None, options };
@@ -61,7 +61,7 @@ impl Effect {
     /// Glassdeck's own, the ring.
     pub fn built_in(studio: &Studio) -> Result<Self> {
         let canvas = Canvas::new()?;
-        let effect = open(None, &canvas, None)?;
+        let effect = open(None, &canvas, glassdeck_luau::no_print())?;
         Ok(Self::running(BUILT_IN_EFFECT.to_owned(), canvas, Some(Running { effect, host: None }), studio.log.clone()))
     }
 

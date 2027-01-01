@@ -177,6 +177,15 @@
       ],
       "instead": "ScriptLog::of_board in crates/glassdeck-receiver/src/script_log.rs",
       "why": "A background or key effect can have no keyboard.luau. Its problems would be told to an AI as errors of a script that is not there"
+    },
+    {
+      "name": "message tests always run",
+      "pattern": "#\\[ignore",
+      "in": [
+        "crates/glassdeck-messages"
+      ],
+      "instead": "return early only when target/native is missing, as the tests in crates/glassdeck-messages/tests/luau.rs do",
+      "why": "No check runs ignored tests, so the message types could break without anybody noticing"
     }
   ]
 }

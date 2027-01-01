@@ -305,7 +305,7 @@ pub fn keep_key_actuations(running: &Running, kept: &KeyActuations) -> Result<()
 }
 
 fn take_turn() -> Result<Turn, KeyboardError> {
-    Turn::try_take().map_err(failed("taking the keyboard's turn"))?.ok_or(KeyboardError::InUse)
+    Turn::try_take().map_err(failed("checking that no other program uses the keyboard"))?.ok_or(KeyboardError::InUse)
 }
 
 /// Setup's steps as the frontend names them.
@@ -613,13 +613,19 @@ pub fn list(store: &Path) -> Result<Vec<BackupSummary>, KeyboardError> {
     Ok(listing.saved.into_iter().map(BackupSummary::from).collect())
 }
 
+/// What checking a backup has to say is only about its own temporary folder.
+fn log_note(note: Note) {
+    let (Note::Said(text) | Note::Progress(text)) = note;
+    eprintln!("{text}");
+}
+
 pub fn import(store: &Path, picked: &Path, keyboard_serial: Option<&str>) -> Result<BackupSummary, KeyboardError> {
-    backups::import(store, picked, keyboard_serial).map(BackupSummary::from).map_err(failed("importing a backup"))
+    backups::import(store, picked, keyboard_serial, &mut log_note).map(BackupSummary::from).map_err(failed("importing a backup"))
 }
 
 /// Checks the backup a restore would use.
 pub fn check_for_restore(backup: &Path) -> Result<Contents, KeyboardError> {
-    backups::check(backup).map_err(failed("checking the backup for a restore"))
+    backups::check(backup, &mut log_note).map_err(failed("checking the backup for a restore"))
 }
 
 #[cfg(test)]

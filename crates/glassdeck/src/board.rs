@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use glassdeck_luau_check::LuauChecker;
 use glassdeck_package::{Board, Deck, ScriptFile, pack_folder};
 use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
+use glassdeck_slang::warning::Warning;
 use glassdeck_slang::pack::{is_canvas_folder, is_shader_effect_folder, pack_canvas, pack_shader_effect};
 
 use crate::{native_libraries, native_missing};
@@ -22,13 +23,14 @@ pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
         LuauChecker::load(&native).with_context(|| native_missing(&native))
     };
     if is_canvas_folder(folder) {
-        return pack_canvas(&compilers()?, &checker()?, folder, out);
+        return logging_warnings(|warnings| pack_canvas(&compilers()?, &checker()?, folder, out, warnings));
     }
     if is_shader_effect_folder(folder) {
-        return pack_shader_effect(&compilers()?, &checker()?, folder, out);
+        return logging_warnings(|warnings| pack_shader_effect(&compilers()?, &checker()?, folder, out, warnings));
     }
-    if ScriptFile::ALL.iter().any(|script| folder.join(script.name()).is_file()) {
-        glassdeck_slang::pack::check_package_scripts(&checker()?, folder)?;
+    let scripted = ScriptFile::ALL.iter().any(|script| folder.join(script.name()).is_file());
+    if scripted && let Some(warning) = glassdeck_slang::pack::check_package_scripts(&checker()?, folder)? {
+        eprintln!("warning: {warning}");
     }
     Ok(pack_folder(folder, out)?)
 }
@@ -36,7 +38,16 @@ pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
 pub fn build(deck: &Deck, out: &Path) -> Result<Board> {
     let native = native_libraries()?;
     let pictures = AstcPictures::load(&native).with_context(|| native_missing(&native))?;
-    Ok(build_board(deck, out, compilers, &pictures, glassdeck_proto::RunsOn::Keyboard)?)
+    logging_warnings(|warnings| Ok(build_board(deck, out, compilers, &pictures, glassdeck_proto::RunsOn::Keyboard, warnings)?))
+}
+
+fn logging_warnings<T>(make: impl FnOnce(&mut Vec<Warning>) -> Result<T>) -> Result<T> {
+    let mut warnings = Vec::new();
+    let made = make(&mut warnings);
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
+    }
+    made
 }
 
 /// `glassdeck board`: for what's built into programs and for tests, as nothing imports a board.

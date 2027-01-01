@@ -53,7 +53,8 @@ fn run(command: Command) -> Result<()> {
                 Some(out) => out,
                 None => we::package_path(std::path::Path::new("."), &item)?,
             };
-            we::convert(&item, &project, &out, EncodeSettings { bitrate: mbps * 1_000_000 })?;
+            let converted = we::convert(&item, &project, &out, EncodeSettings { bitrate: mbps * 1_000_000 })?;
+            println!("Video: {}", converted.video);
             println!("Wrote {}; show it with `glassdeck bg {}`", out.display(), out.display());
             Ok(())
         }

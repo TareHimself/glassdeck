@@ -13,9 +13,10 @@ use windows_capture::settings::{
     MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
 };
 
+use crate::both;
 use crate::gpu::GpuEncoder;
 use crate::monitors::FoundMonitor;
-use crate::pipeline::{EncodedFrame, EncoderSettings, FrameSource, Timing, VideoFormat, stop_requested};
+use crate::pipeline::{EncoderSettings, FrameSource, Produced, Timing, VideoFormat, stop_requested};
 
 const POLL: Duration = Duration::from_millis(50);
 use crate::software::SoftwareEncoder;
@@ -58,7 +59,7 @@ impl FrameSource for DesktopSource {
         Timing::Live
     }
 
-    fn run(self: Box<Self>, out: SyncSender<EncodedFrame>) -> Result<()> {
+    fn run(self: Box<Self>, out: SyncSender<Produced>) -> Result<()> {
         let captured = (self.monitor.info.width, self.monitor.info.height);
         capture_live(self.monitor.monitor, captured, self.encoder, self.settings, self.duration, out)
     }
@@ -72,7 +73,7 @@ pub fn capture_live<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
     encoder: EncoderKind,
     settings: EncoderSettings,
     duration: Option<Duration>,
-    out: SyncSender<EncodedFrame>,
+    out: SyncSender<Produced>,
 ) -> Result<()> {
     let interval = capture_interval(settings.fps);
     let flags = Flags { tx: out, kind: encoder, settings, captured };
@@ -88,14 +89,14 @@ pub fn capture_live<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
     );
     // Stopped from here rather than from the frame callback: a still picture delivers no frames.
     let control = Capture::start_free_threaded(settings).map_err(|e| anyhow!("starting capture: {e}"))?;
+    let capture = control.callback();
     let begun = Instant::now();
-    while !control.is_finished() {
-        if stop_requested() || duration.is_some_and(|d| begun.elapsed() >= d) {
-            return control.stop().map_err(|e| anyhow!("capture failed: {e}"));
-        }
+    while !control.is_finished() && !stop_requested() && duration.is_none_or(|d| begun.elapsed() < d) {
         thread::sleep(POLL);
     }
-    control.wait().map_err(|e| anyhow!("capture failed: {e}"))
+    let captured = if control.is_finished() { control.wait() } else { control.stop() };
+    let encoded = capture.lock().backend.take().map_or(Ok(()), Backend::finish);
+    both(captured.map_err(|e| anyhow!("capture failed: {e}")), encoded)
 }
 
 /// A little under one frame at `fps`, so a fast monitor's refresh ticks that land just short of a
@@ -105,7 +106,7 @@ fn capture_interval(fps: u32) -> Duration {
 }
 
 struct Flags {
-    tx: SyncSender<EncodedFrame>,
+    tx: SyncSender<Produced>,
     kind: EncoderKind,
     settings: EncoderSettings,
     captured: (u32, u32),
@@ -116,8 +117,18 @@ enum Backend {
     Software(Box<SoftwareEncoder>),
 }
 
+impl Backend {
+    fn finish(self) -> Result<()> {
+        match self {
+            Self::Gpu(encoder) => encoder.finish(),
+            Self::Software(_) => Ok(()),
+        }
+    }
+}
+
 struct Capture {
-    backend: Backend,
+    /// `None` once the capture ended and its last frames are encoded
+    backend: Option<Backend>,
     size: (u32, u32),
 }
 
@@ -130,17 +141,10 @@ impl GraphicsCaptureApiHandler for Capture {
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
         let Flags { tx, kind, settings, captured } = ctx.flags;
         let backend = match kind {
-            EncoderKind::Gpu => {
-                let encoder = GpuEncoder::start(&ctx.device, &ctx.device_context, settings, captured, tx)?;
-                println!("Encoder: {}", encoder.name);
-                Backend::Gpu(encoder)
-            }
-            EncoderKind::Software => {
-                println!("Encoder: openh264 (software)");
-                Backend::Software(Box::new(SoftwareEncoder::new(settings, tx)?))
-            }
+            EncoderKind::Gpu => Backend::Gpu(GpuEncoder::start(&ctx.device, &ctx.device_context, settings, captured, tx)?),
+            EncoderKind::Software => Backend::Software(Box::new(SoftwareEncoder::new(settings, tx)?)),
         };
-        Ok(Self { backend, size: captured })
+        Ok(Self { backend: Some(backend), size: captured })
     }
 
     fn on_frame_arrived(
@@ -153,8 +157,9 @@ impl GraphicsCaptureApiHandler for Capture {
         }
         let capture_us = unix_micros();
         match &mut self.backend {
-            Backend::Gpu(encoder) => encoder.submit(frame.as_raw_texture(), capture_us)?,
-            Backend::Software(encoder) => encoder.submit(frame, capture_us)?,
+            Some(Backend::Gpu(encoder)) => encoder.submit(frame.as_raw_texture(), capture_us)?,
+            Some(Backend::Software(encoder)) => encoder.submit(frame, capture_us)?,
+            None => {}
         }
         Ok(())
     }

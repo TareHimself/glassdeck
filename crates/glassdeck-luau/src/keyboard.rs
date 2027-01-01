@@ -17,8 +17,7 @@ pub struct KeyboardStart<'a> {
     /// Its package's `bridge.luau`
     pub bridge: Option<&'a str>,
     pub sending: Sending,
-    /// Where its `print` goes, instead of the process's own output
-    pub print: Option<Print>,
+    pub print: Print,
     /// Whether it has `live` resources, as widgets do
     pub live: bool,
 }
@@ -35,13 +34,11 @@ pub struct KeyboardVm<T> {
 /// with the keys' ids, whatever `install` adds to those, its `bridge`, then its first run.
 pub fn start_keyboard<T>(start: KeyboardStart, events: &[&Event], install: impl FnOnce(&Vm, &Table) -> Result<T>) -> Result<KeyboardVm<T>> {
     let vm = Vm::new()?;
-    if let Some(print) = start.print {
-        vm.install_print(print)?;
-    }
+    vm.install_print(std::rc::Rc::clone(&start.print))?;
     if start.live {
         vm.install_live_resources()?;
     }
-    install_keyboard_globals(&vm)?;
+    install_keyboard_globals(&vm, start.print)?;
     vm.seal()?;
     let script = keyboard_script(&vm)?;
     install_events(vm.lua(), &script, events)?;
@@ -84,11 +81,11 @@ pub fn key_id_definitions() -> String {
 }
 
 /// `color`, `format`, `ease`, `locale`, `system` and `drift`, which every `keyboard.luau` has. Before `seal`.
-fn install_keyboard_globals(vm: &Vm) -> Result<()> {
+fn install_keyboard_globals(vm: &Vm, print: Print) -> Result<()> {
     let lua = vm.lua();
     install_shared(lua)?;
     let globals = lua.globals();
-    globals.set("system", system_api(lua)?).lua_context("installing system")?;
+    globals.set("system", system_api(lua, print)?).lua_context("installing system")?;
     let drift_of = lua.create_function(|_, (t, centre, amount, speed, phase): (f32, Vector, Vector, Vector, Option<Vector>)| {
         Ok(drift(t, centre, amount, speed, phase.unwrap_or_default()))
     });
@@ -168,7 +165,7 @@ mod tests {
     #[test]
     fn on_key_gets_the_same_table_as_script_keys_in_panel_pixels() {
         let vm = Vm::new().unwrap();
-        install_keyboard_globals(&vm).unwrap();
+        install_keyboard_globals(&vm, crate::no_print()).unwrap();
         let script = keyboard_script(&vm).unwrap();
         let on_key = Keys::event();
         install_events(vm.lua(), &script, &[&on_key]).unwrap();
@@ -186,7 +183,7 @@ mod tests {
     #[test]
     fn every_keyboard_script_has_system_drift_and_timers() {
         let source = "script.every(1, function() end) at = drift(0, vector.zero, vector.one, vector.one) cores = system.cpu().cores";
-        let start = KeyboardStart { source, bridge: None, sending: Sending::Nothing, print: None, live: false };
+        let start = KeyboardStart { source, bridge: None, sending: Sending::Nothing, print: crate::no_print(), live: false };
         let KeyboardVm { vm, .. } = start_keyboard(start, &[], |_, _| Ok(())).unwrap();
         assert!(vm.next_timer().is_some());
         let at: Vector = vm.lua().globals().get("at").unwrap();
@@ -196,11 +193,11 @@ mod tests {
     #[test]
     fn a_keyboard_script_has_its_events_and_what_its_caller_installs() {
         let draw = Event::new("draw");
-        let start = KeyboardStart { source: "script.on_draw(function() end) script.ready = script.extra", bridge: None, sending: Sending::Nothing, print: None, live: false };
+        let start = KeyboardStart { source: "script.on_draw(function() end) script.ready = script.extra", bridge: None, sending: Sending::Nothing, print: crate::no_print(), live: false };
         let started = start_keyboard(start, &[&draw], |vm, script| script.raw_set("extra", true).lua_context("test").map(|()| vm.used_memory())).unwrap();
         assert!(started.installed > 0);
         assert!(draw.callback().is_some());
-        let with_live = |live| start_keyboard(KeyboardStart { source: "local photo = live.resource('photo')", bridge: None, sending: Sending::Nothing, print: None, live }, &[], |_, _| Ok(()));
+        let with_live = |live| start_keyboard(KeyboardStart { source: "local photo = live.resource('photo')", bridge: None, sending: Sending::Nothing, print: crate::no_print(), live }, &[], |_, _| Ok(()));
         assert!(with_live(true).is_ok());
         let error = format!("{:#}", with_live(false).err().unwrap());
         assert!(error.contains("attempt to index nil with 'resource'"), "only widgets have live resources: {error}");

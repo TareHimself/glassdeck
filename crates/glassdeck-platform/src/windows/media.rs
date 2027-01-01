@@ -12,45 +12,38 @@ use windows::Media::Control::{
 use windows::Storage::Streams::DataReader;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
-use crate::media::{MediaAction, NowPlaying, Snapshot, Timeline, Track};
+use crate::media::{Asked, MediaAction, NowPlaying, Snapshot, Timeline, Track};
 
 const POLL: Duration = Duration::from_secs(1);
 
 /// Until `wanted` says nothing reads any more.
-pub fn watch(snapshot: &Snapshot, actions: &Receiver<MediaAction>, wanted: &dyn Fn() -> bool) -> Result<()> {
+pub fn watch(snapshot: &Snapshot, actions: &Receiver<Asked>, wanted: &dyn Fn() -> bool) -> Result<()> {
     // SAFETY: once, on this thread, before any WinRT call.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().context("starting COM")?;
     let manager = SessionManager::RequestAsync()?.join().context("opening the media controls")?;
     let mut last: Option<NowPlaying> = None;
     let mut next_number = 0;
     loop {
-        last = match read(&manager) {
-            Ok(Some((track, playing, session))) => Some(match last {
+        let now = read(&manager).map(|playing| {
+            playing.map(|(track, playing, session)| match last.take() {
                 Some(same) if same.track == track => NowPlaying { playing, timeline: timeline_of(&session, playing), ..same },
                 _ => {
                     next_number += 1;
-                    let cover = cover_of(&session).unwrap_or_else(|e| {
-                        eprintln!("error: media: reading the cover of {:?}: {e:#}", track.title);
-                        None
-                    });
+                    let cover = cover_of(&session).map_err(|e| format!("reading the cover of {:?}: {e:#}", track.title));
                     let timeline = timeline_of(&session, playing);
                     NowPlaying { track, playing, cover, track_number: next_number, timeline }
                 }
-            }),
-            Ok(None) => None,
-            Err(e) => {
-                eprintln!("error: media: {e:#}");
-                None
-            }
-        };
-        snapshot.lock().expect("media poisoned").clone_from(&last);
+            })
+        });
+        last = now.as_ref().ok().cloned().flatten();
+        *snapshot.lock().expect("media poisoned") = now.map_err(|e| format!("{e:#}"));
         if !wanted() {
             return Ok(());
         }
         match actions.recv_timeout(POLL) {
-            Ok(action) => {
+            Ok(Asked { action, refused }) => {
                 if let Err(e) = perform(&manager, action) {
-                    eprintln!("error: media: {action:?}: {e:#}");
+                    refused(format!("{e:#}"));
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}

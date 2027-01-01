@@ -285,6 +285,8 @@ mod tests {
             }
             Ok(())
         }
+
+        fn note(&mut self, _: &glassdeck_capture::pipeline::StreamNote) {}
     }
 
     /// Serves monitor 1 over WHEP at http://127.0.0.1:8899 for a browser to check by hand (e2e/whep-probe.mjs):
@@ -308,7 +310,7 @@ mod tests {
         let viewers = Arc::new(Mutex::new(Vec::new()));
         let out = ToViewers(Arc::clone(&viewers));
         std::thread::spawn(move || {
-            let source = glassdeck_capture::sources::build(SourceRequest { play, seconds: Some(120) }).unwrap();
+            let source = glassdeck_capture::sources::build(SourceRequest { play, seconds: Some(120) }, &mut Vec::new()).unwrap();
             glassdeck_capture::pipeline::run(source, Box::new(out)).unwrap();
         });
         let sessions = Arc::new(Sessions::default());

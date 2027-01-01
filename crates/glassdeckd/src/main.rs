@@ -146,7 +146,12 @@ fn follow_monitors(api: &api::Api) {
 
 /// Tells host scripts which app is in front.
 fn follow_focused_app(module_host: mpsc::Sender<HostCommand>) {
-    if let Err(e) = glassdeck_platform::watch_focused_app(Box::new(move |app| drop(module_host.send(HostCommand::FocusedApp(app))))) {
+    let heard = move |app: Result<Option<String>>| match app {
+        // Only fails once the module host is gone, at shutdown.
+        Ok(app) => drop(module_host.send(HostCommand::FocusedApp(app))),
+        Err(e) => eprintln!("error: reading which app is in front: {e:#}"),
+    };
+    if let Err(e) = glassdeck_platform::watch_focused_app(Box::new(heard)) {
         eprintln!("error: host scripts won't hear which app is in front: {e:#}");
     }
 }

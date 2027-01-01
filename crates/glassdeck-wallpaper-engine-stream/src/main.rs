@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use glassdeck_capture::pipeline::{self, EncoderSettings, Source, StreamOut, clear_stop_request, request_keyframe, request_stop};
+use glassdeck_capture::pipeline::{self, EncoderSettings, Source, StreamNote, StreamOut, clear_stop_request, request_keyframe, request_stop};
 use glassdeck_proto::Message;
 use glassdeck_stream::{Codec, Control, Frame, Mode, Sender, StreamFormat, ToHost};
 use glassdeck_wallpaper_engine::engine::{self, Install};
@@ -294,6 +294,10 @@ impl StreamOut for Out {
             other => bail!("the encoder sent {other:?}, which a stream doesn't carry"),
         };
         self.0.send(&message).context("sending to glassdeckd")
+    }
+
+    fn note(&mut self, note: &StreamNote) {
+        println!("{note}");
     }
 }
 

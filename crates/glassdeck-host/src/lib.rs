@@ -26,10 +26,10 @@ use glassdeck_platform::audio as platform;
 use glassdeck_package::{QualifiedId, ResourceKind};
 use mlua::{Function, Lua, Table, Value};
 
-use api::{LiveOutbox, image_api, live_api, media_api};
+use api::{LiveOutbox, MediaRefusals, image_api, live_api, media_api};
 use audio::Audio;
 pub use glassdeck_platform::media::Media;
-pub use store::{MAX_STORE_BYTES, Stores};
+pub use store::{DamagedStore, MAX_STORE_BYTES, Stores};
 pub use net::{Internet, Wake};
 use net::{Net, net_api};
 
@@ -61,6 +61,8 @@ struct HostVm {
     messages: ScriptMessages,
     net: Rc<Net>,
     sockets: Rc<websocket::Sockets>,
+    refusals: MediaRefusals,
+    print: Print,
     waits: Waits,
     vm: Vm,
     live: LiveOutbox,
@@ -99,11 +101,7 @@ impl Scrub {
         result.map_err(|error| if self.0.borrow().is_empty() { error } else { anyhow::anyhow!(self.text(&format!("{error:#}"))) })
     }
 
-    fn print(&self, print: Option<Print>) -> Print {
-        let to: Print = match print {
-            Some(print) => print,
-            None => Rc::new(|line: String| println!("{line}")),
-        };
+    fn print(&self, to: Print) -> Print {
         let scrub = self.clone();
         Rc::new(move |line: String| to(scrub.text(&line)))
     }
@@ -161,8 +159,7 @@ pub struct Sources {
     pub live: bool,
     /// The most one message's packed values may be
     pub message_limit: Option<usize>,
-    /// Where `print` goes, instead of the process's own output
-    pub print: Option<Print>,
+    pub print: Print,
     /// `bridge.luau`: what `host.luau` and the keyboard half send each other
     pub messages: Option<String>,
     /// Called from another thread when a `net` answer is ready for `run_answers`
@@ -188,10 +185,11 @@ impl HostSide {
         let host = match host {
             Some(script) => {
                 let sockets = websocket::Sockets::new(services.internet, wake.clone());
-                let print = Some(scrub.print(print));
-                let net = Net::new(services.internet, wake, print.clone());
+                let print = scrub.print(print);
+                let refusals = MediaRefusals::new(wake.clone());
+                let net = Net::new(services.internet, wake, Some(Rc::clone(&print)));
                 let package = HostPackage { messages: messages.as_deref(), resources, live, message_limit, print, id: package.as_ref() };
-                Some(HostVm::start(&script, package, net, sockets, services)?)
+                Some(HostVm::start(&script, package, Inbound { net, sockets, refusals }, services)?)
             }
             None => None,
         };
@@ -220,21 +218,18 @@ impl HostSide {
     }
 
     /// Each half's `script.on_options(options, changed)`. Only `host.luau` gets `secrets`; the keyboard
-    /// half's options wait in `take_options`, and a change to secrets alone leaves them be.
-    pub fn apply_options(&self, chosen: &Values, secrets: &Secrets, changed: Option<&BTreeSet<String>>) -> Result<()> {
+    /// half's options wait in `take_options`, and a change to secrets alone leaves them be. `values` are
+    /// resolved by `first`.
+    pub fn apply_options(&self, values: &Values, secrets: &Secrets, changed: Option<&BTreeSet<String>>) -> Result<()> {
         let first = self.first();
-        let resolved = first.resolve(chosen);
-        for why in &resolved.dropped {
-            eprintln!("Options: {}: {why}; the default applies", self.label);
-        }
         if let Some(options) = &self.options {
-            options.apply(&resolved.values, changed)?;
+            options.apply(values, changed)?;
         }
         let Some(host) = &self.host else { return Ok(()) };
         self.scrub.hide(secrets);
         let Some(on_options) = host.on_options.callback() else { return Ok(()) };
         let lua = host.vm.lua();
-        let args = (options_table(lua, first, &resolved.values, secrets)?, changed_table(lua, first, changed)?);
+        let args = (options_table(lua, first, values, secrets)?, changed_table(lua, first, changed)?);
         self.scrub.result(host.vm.run(&on_options, args).context("in script.on_options"))
     }
 
@@ -284,35 +279,42 @@ struct HostPackage<'a> {
     live: bool,
     /// The most bytes one message holds
     message_limit: Option<usize>,
-    print: Option<Print>,
+    print: Print,
     id: Option<&'a QualifiedId>,
+}
+
+/// What reaches `host.luau` from other threads.
+struct Inbound {
+    net: Rc<Net>,
+    sockets: Rc<websocket::Sockets>,
+    refusals: MediaRefusals,
 }
 
 impl HostVm {
     fn run_answers(&self) -> Result<()> {
+        self.refusals.print_arrived(&self.print);
         self.net.deliver(self.vm.lua(), &self.waits)?;
         self.sockets.deliver(&self.vm)?;
         self.vm.resume_answered()
     }
 
-    fn start(script: &str, package: HostPackage, net: Rc<Net>, sockets: Rc<websocket::Sockets>, services: &Services) -> Result<Self> {
+    fn start(script: &str, package: HostPackage, inbound: Inbound, services: &Services) -> Result<Self> {
         let HostPackage { messages, resources, live: has_live, message_limit, print, id } = package;
+        let Inbound { net, sockets, refusals } = inbound;
         let mut vm = Vm::new()?;
-        if let Some(print) = print {
-            vm.install_print(print)?;
-        }
+        vm.install_print(Rc::clone(&print))?;
         let (waits, wait) = vm.allow_waiting()?;
         let lua = vm.lua();
         globals_set_net(lua, &net, &sockets, &waits, wait)?;
         let globals = lua.globals();
-        globals.set("system", system_api(lua)?).lua_context("installing system")?;
+        globals.set("system", system_api(lua, Rc::clone(&print))?).lua_context("installing system")?;
         globals.set("store", store::store_api(lua, services.stores.open(id)?)?).lua_context("installing store")?;
         let live: LiveOutbox = Rc::default();
         if has_live {
             globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
         }
         globals.set("image", image_api(lua)?).lua_context("installing image")?;
-        globals.set("media", media_api(lua, &services.media)?).lua_context("installing media")?;
+        globals.set("media", media_api(lua, &services.media, &refusals, Rc::clone(&print))?).lua_context("installing media")?;
         globals.set("audio", audio_api(lua, &services.audio)?).lua_context("installing audio")?;
         glassdeck_luau::install_shared(lua)?;
         globals.set("any", any_function(lua)?).lua_context("installing any")?;
@@ -328,7 +330,7 @@ impl HostVm {
         install_connected(lua, &keyboard)?;
         vm.seal()?;
         vm.load::<()>(script, "host.luau")?;
-        Ok(Self { messages, net, sockets, waits, vm, live, on_options, keyboard, on_keyboard, on_focused_app })
+        Ok(Self { messages, net, sockets, refusals, print, waits, vm, live, on_options, keyboard, on_keyboard, on_focused_app })
     }
 }
 
@@ -388,6 +390,8 @@ fn failed(call: &str, e: anyhow::Error) -> mlua::Error {
 
 #[cfg(test)]
 mod tests {
+    use glassdeck_luau::no_print;
+
     use super::*;
 
     #[test]
@@ -404,7 +408,7 @@ mod tests {
 
     const WEATHER_OPTIONS: &str = r#"option("city", field.text("London")) secret("token")"#;
 
-    fn weather(host: Option<&str>, print: Option<Print>) -> Result<Option<HostSide>> {
+    fn weather(host: Option<&str>, print: Print) -> Result<Option<HostSide>> {
         let sources = Sources {
             label: "weather".into(),
             options: Some(WEATHER_OPTIONS.into()),
@@ -420,24 +424,28 @@ mod tests {
         HostSide::start(sources, &Services::new(Media::nothing(), Stores::in_memory()))
     }
 
+    fn defaults(side: &HostSide) -> Values {
+        side.first().resolve(&Values::new()).values
+    }
+
     fn token(value: &str) -> Secrets {
         Secrets::from([("token".to_owned(), glassdeck_platform::secrets::Secret::new(value.into()).unwrap())])
     }
 
     #[test]
     fn host_luau_gets_its_secrets_and_hears_when_one_changes() {
-        let side = weather(Some("script.on_options(function(options, changed) heard, token_changed, city_changed = options.token, changed.token, changed.city end)"), None).unwrap().unwrap();
-        side.apply_options(&Values::new(), &Secrets::new(), None).unwrap();
+        let side = weather(Some("script.on_options(function(options, changed) heard, token_changed, city_changed = options.token, changed.token, changed.city end)"), no_print()).unwrap().unwrap();
+        side.apply_options(&defaults(&side), &Secrets::new(), None).unwrap();
         assert_eq!(global::<Option<String>>(&side, "heard"), None);
-        side.apply_options(&Values::new(), &token("hunter2"), Some(&BTreeSet::from(["token".to_owned()]))).unwrap();
+        side.apply_options(&defaults(&side), &token("hunter2"), Some(&BTreeSet::from(["token".to_owned()]))).unwrap();
         assert_eq!(global::<Option<String>>(&side, "heard").as_deref(), Some("hunter2"));
         assert!(global::<bool>(&side, "token_changed") && !global::<bool>(&side, "city_changed"));
     }
 
     #[test]
     fn the_keyboard_half_gets_the_options_without_secrets_even_with_a_host_luau() {
-        let side = weather(Some("script.on_options(function() end)"), None).unwrap().unwrap();
-        side.apply_options(&Values::new(), &token("hunter2"), None).unwrap();
+        let side = weather(Some("script.on_options(function() end)"), no_print()).unwrap().unwrap();
+        side.apply_options(&defaults(&side), &token("hunter2"), None).unwrap();
         let vm = Vm::new().unwrap();
         let Value::Table(sent) = glassdeck_luau::decode(vm.lua(), &side.take_options().expect("the keyboard's options")).unwrap() else { panic!("a table") };
         let (options, changed): (Table, Table) = (sent.get("options").unwrap(), sent.get("changed").unwrap());
@@ -446,15 +454,15 @@ mod tests {
         assert!(options.get::<Value>("token").unwrap().is_nil() && changed.get::<Value>("token").unwrap().is_nil(), "no secret reaches the keyboard");
         assert!(side.take_options().is_none(), "taken once");
 
-        side.apply_options(&Values::new(), &token("swordfish"), Some(&BTreeSet::from(["token".to_owned()]))).unwrap();
+        side.apply_options(&defaults(&side), &token("swordfish"), Some(&BTreeSet::from(["token".to_owned()]))).unwrap();
         assert!(side.take_options().is_none(), "a new secret alone sends the keyboard nothing");
-        side.apply_options(&Values::from([("city".to_owned(), glassdeck_luau::options::OptionValue::Text("Lagos".into()))]), &token("swordfish"), Some(&BTreeSet::from(["city".to_owned()]))).unwrap();
+        side.apply_options(&side.first().resolve(&Values::from([("city".to_owned(), glassdeck_luau::options::OptionValue::Text("Lagos".into()))])).values, &token("swordfish"), Some(&BTreeSet::from(["city".to_owned()]))).unwrap();
         assert!(side.take_options().is_some());
     }
 
     #[test]
     fn a_secret_without_a_host_luau_is_refused() {
-        let error = weather(None, None).err().expect("refused").to_string();
+        let error = weather(None, no_print()).err().expect("refused").to_string();
         assert!(error.contains("only host.luau can read secrets"), "{error}");
     }
 
@@ -463,8 +471,8 @@ mod tests {
         let printed = Rc::new(RefCell::new(Vec::new()));
         let lines = Rc::clone(&printed);
         let print: Print = Rc::new(move |line| lines.borrow_mut().push(line));
-        let side = weather(Some("script.on_options(function(options) print('asking with ' .. options.token) error('refused: ' .. options.token) end)"), Some(print)).unwrap().unwrap();
-        let error = format!("{:#}", side.apply_options(&Values::new(), &token("hunter2"), None).unwrap_err());
+        let side = weather(Some("script.on_options(function(options) print('asking with ' .. options.token) error('refused: ' .. options.token) end)"), print).unwrap().unwrap();
+        let error = format!("{:#}", side.apply_options(&defaults(&side), &token("hunter2"), None).unwrap_err());
         assert!(error.contains("refused: ***") && !error.contains("hunter2"), "{error}");
         assert_eq!(printed.borrow().as_slice(), ["asking with ***"]);
     }
@@ -477,7 +485,7 @@ mod tests {
             resources: None,
             live: true,
             message_limit: None,
-            print: None,
+            print: no_print(),
             messages: None,
             wake: None,
             package: Some(QualifiedId::parse("widget.local.user.test").unwrap()),
@@ -533,7 +541,7 @@ mod tests {
             resources: None,
             live: true,
             message_limit: None,
-            print: Some(Rc::new(move |line| heard.borrow_mut().push(line))),
+            print: Rc::new(move |line| heard.borrow_mut().push(line)),
             messages: None,
             wake: None,
             package: None,

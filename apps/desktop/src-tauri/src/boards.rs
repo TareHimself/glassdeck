@@ -91,7 +91,10 @@ impl Workshop {
                 None => self.pictures.insert(AstcPictures::load(&self.native).map_err(failed)?),
             };
             let packed = export(&package, &deck, &self.native)?;
-            build_board(&packed, &board, || Compilers::load(&self.native), pictures, runs_on).map_err(|error| BuildError::Board { id: id.to_owned(), error })?;
+            let mut warnings = Vec::new();
+            let made = build_board(&packed, &board, || Compilers::load(&self.native), pictures, runs_on, &mut warnings);
+            crate::script_log::warnings(id, &warnings);
+            drop(made.map_err(|error| BuildError::Board { id: id.to_owned(), error })?);
             self.outbox.record(id, inputs, &deck, &board).map_err(failed)?;
         }
         Ok(PushedPackage { deck: deck.display().to_string(), board: board.display().to_string() })

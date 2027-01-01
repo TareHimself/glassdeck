@@ -901,7 +901,12 @@ impl Session {
         };
         let on_end = {
             let (uplink, ended) = (Arc::clone(uplink), Arc::clone(&ended));
-            move || uplink.session_ended(&ended)
+            move |read: Result<()>| {
+                if let Err(e) = read {
+                    eprintln!("Link: {e:#}; closing the connection");
+                }
+                uplink.session_ended(&ended);
+            }
         };
         let link = Link::open(connection, on_message, on_end)?;
         Ok(Self { link, ended, streaming: false, checked: Instant::now(), check_every: CHECK_EVERY, check_answer: CHECK_ANSWER })

@@ -254,8 +254,7 @@ impl Panel {
         let mut dropped = Vec::new();
         for (path, value) in chosen {
             match options.get(path.as_str()) {
-                None if self.is_secret(path) => dropped.push(format!("{path}: it's a secret, which a theme can't hold")),
-                None => dropped.push(format!("{path}: there's no such option any more")),
+                None => dropped.push(self.why_gone(path)),
                 Some(option) => match option.kind.refuses(value) {
                     Some(why) => dropped.push(format!("{path}: {why}")),
                     None => {
@@ -265,6 +264,28 @@ impl Panel {
             }
         }
         Resolved { values, dropped }
+    }
+
+    /// Values as a theme stores them, by path, over the defaults; one that no longer fits is dropped, with why.
+    pub fn resolve_stored<'a>(&self, stored: impl IntoIterator<Item = (&'a String, &'a serde_json::Value)>) -> Resolved {
+        let options: BTreeMap<&str, &OptionItem> = self.options().into_iter().map(|o| (o.path.as_str(), o)).collect();
+        let mut chosen = Values::new();
+        let mut unread = Vec::new();
+        for (path, json) in stored {
+            match options.get(path.as_str()).map(|option| OptionValue::from_json(&option.kind, json)) {
+                None => unread.push(self.why_gone(path)),
+                Some(Err(e)) => unread.push(format!("{path}: {e:#}")),
+                Some(Ok(value)) => {
+                    chosen.insert(path.clone(), value);
+                }
+            }
+        }
+        let Resolved { values, dropped } = self.resolve(&chosen);
+        Resolved { values, dropped: unread.into_iter().chain(dropped).collect() }
+    }
+
+    fn why_gone(&self, path: &str) -> String {
+        if self.is_secret(path) { format!("{path}: it's a secret, which a theme can't hold") } else { format!("{path}: there's no such option any more") }
     }
 
     /// Which options and secrets exist, and the options' kinds: what every run must keep the same.
@@ -493,30 +514,6 @@ impl OptionValue {
             Self::Text(t) => serde_json::Value::String(t.clone()),
         }
     }
-}
-
-/// Stored values by path (from a theme entry), read for each option's kind. One that doesn't read is
-/// left out with a warning naming `owner`, so its default applies.
-pub fn read_values<'a>(owner: &str, panel: &Panel, stored: impl Iterator<Item = (&'a String, &'a serde_json::Value)>) -> Values {
-    let kinds: BTreeMap<&str, &Kind> = panel.options().into_iter().map(|o| (o.path.as_str(), &o.kind)).collect();
-    let mut values = Values::new();
-    for (path, json) in stored {
-        let Some(kind) = kinds.get(path.as_str()) else {
-            if panel.is_secret(path) {
-                eprintln!("Options: {owner} {path} is a secret, so its stored value is ignored");
-            } else {
-                eprintln!("Options: {owner} has no option {path} any more; its stored value is ignored");
-            }
-            continue;
-        };
-        match OptionValue::from_json(kind, json) {
-            Ok(value) => {
-                values.insert(path.clone(), value);
-            }
-            Err(e) => eprintln!("Options: {owner} {path}: {e:#}; the default applies"),
-        }
-    }
-    values
 }
 
 /// `options` for `host.luau`: the values, nested by section like the panel. A secret that isn't in
@@ -1422,7 +1419,7 @@ mod tests {
         assert_eq!(resolved.dropped, ["account.token: it's a secret, which a theme can't hold"]);
         assert!(!resolved.values.contains_key("account.token"));
         let stored = serde_json::Map::from_iter([("account.token".to_owned(), serde_json::json!("hunter2"))]);
-        assert!(read_values("test", &panel, stored.iter()).is_empty());
+        assert_eq!(panel.resolve_stored(&stored), resolved);
     }
 
     #[test]

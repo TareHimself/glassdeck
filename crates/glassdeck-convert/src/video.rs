@@ -1,9 +1,10 @@
 //! Reading and converting videos, with Media Foundation on Windows. Other platforms fail every call for now.
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Result;
-use glassdeck_package::{FrameRate, ProbedVideo};
+use glassdeck_package::ProbedVideo;
 
 #[cfg(windows)]
 mod media_foundation;
@@ -20,6 +21,13 @@ pub(crate) use platform::picture_samples;
 #[derive(Clone, Copy, Debug)]
 pub struct EncodeSettings {
     pub bitrate: u32,
+}
+
+/// What encoding a video took.
+#[derive(Clone, Copy, Debug)]
+pub struct Encoded {
+    pub frames: u64,
+    pub took: Duration,
 }
 
 /// Which part of a video to keep: where the panel-shaped crop sits along the side that overflows, from
@@ -83,7 +91,7 @@ pub fn frame_at(path: &Path, seconds: f64) -> Result<(u32, u32, Vec<u8>)> {
 
 /// Decodes `src`, keeps `cut` of it, crops and scales that to fill the panel, and encodes HEVC into the
 /// MP4 `dst`. `progress` hears how far it is, 0 to 1, as frames are written.
-pub fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: Cut, progress: &dyn Fn(f32)) -> Result<FrameRate> {
+pub fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: Cut, progress: &dyn Fn(f32)) -> Result<Encoded> {
     platform::transcode(src, dst, settings, cut, progress)
 }
 

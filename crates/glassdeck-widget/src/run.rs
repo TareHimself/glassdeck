@@ -18,7 +18,6 @@ pub(crate) fn contained<T>(act: impl FnOnce() -> Result<T>) -> Result<T> {
 
 /// A running `T`, or why it stopped.
 pub struct ScriptRun<T> {
-    label: String,
     state: State<T>,
 }
 
@@ -42,19 +41,18 @@ impl Stopped {
 }
 
 impl<T> ScriptRun<T> {
-    /// Never fails: one that can't start is stopped from the beginning, and logs why.
-    pub(crate) fn start(label: String, start: impl FnOnce() -> Result<T>) -> Self {
+    /// Never fails: one that can't start is stopped from the beginning.
+    pub(crate) fn start(start: impl FnOnce() -> Result<T>) -> Self {
         let state = match contained(start) {
             Ok(running) => State::Running(Box::new(running)),
-            Err(e) => State::Stopped(stopped(&label, &e)),
+            Err(e) => State::Stopped(stopped(&e)),
         };
-        Self { label, state }
+        Self { state }
     }
 
     /// One that isn't run, because its package is blocked.
-    pub(crate) fn blocked(label: String, error: &str) -> Self {
-        println!("{label}: not run, because it crashed before: {error}");
-        Self { label, state: State::Stopped(Stopped::blocked(error)) }
+    pub(crate) fn blocked(error: &str) -> Self {
+        Self { state: State::Stopped(Stopped::blocked(error)) }
     }
 
     /// Stops it, because its package is blocked now.
@@ -68,7 +66,7 @@ impl<T> ScriptRun<T> {
         match contained(|| act(running)) {
             Ok(done) => Some(done),
             Err(e) => {
-                self.state = State::Stopped(stopped(&self.label, &e));
+                self.state = State::Stopped(stopped(&e));
                 None
             }
         }
@@ -111,8 +109,7 @@ impl<T> ScriptRun<T> {
     }
 }
 
-fn stopped(label: &str, error: &anyhow::Error) -> Stopped {
-    eprintln!("error: {label}: {error:#}");
+fn stopped(error: &anyhow::Error) -> Stopped {
     Stopped { error: ScriptError::of(error), crashed: is_crash(error), told: false }
 }
 
@@ -138,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_script_that_fails_never_runs_again() {
-        let mut run = ScriptRun::start("test".into(), || Ok(1));
+        let mut run = ScriptRun::start(|| Ok(1));
         assert_eq!((run.with(|n| Ok(*n + 1)), run.error()), (Some(2), None));
         assert_eq!(run.with(|_| -> Result<()> { Err(anyhow!("broke")) }), None);
         assert_eq!(run.error().map(|e| e.message.as_str()), Some("broke"));

@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use glassdeck_key_layers::Options;
@@ -22,7 +21,7 @@ use glassdeck_package::{Board, Kind};
 use mlua::{Table, UserData, UserDataFields, UserDataMethods, Value};
 
 use crate::Installed;
-use crate::keys::{KeySend, Keys, KeysScript, KeyKinds, SharedPresses, ShownKey, read_config};
+use crate::keys::{DroppedOptions, KeySend, Keys, KeysScript, KeyKinds, SharedPresses, ShownKey, read_config};
 use crate::run::PackageScript;
 
 /// A layer's running script. Field order matters: the Lua values drop before the VM in `keys` that owns them.
@@ -54,26 +53,24 @@ pub type LayerScript = KeysScript<RunningLayer>;
 /// What a layer's script leaves when it's unloaded.
 pub struct Unloaded {
     pub sends: Vec<KeySend>,
-    /// Why its `script.on_unload` failed, if it did
+    /// The error that stopped it, before or in `script.on_unload`, unless `take_stop` gave it already
     pub error: Option<ScriptError>,
 }
 
 impl LayerScript {
-    /// Never fails: a layer whose script can't start has stopped from the beginning, and logs why. `print`
-    /// takes what the script prints, instead of the process's own output.
-    pub fn start(installed: Installed, keyboard: Variant, print: Option<Print>) -> Self {
-        let label = label(&installed);
-        let began = Instant::now();
-        let script = Self::start_as(label.clone(), installed, |package, presses| RunningLayer::start(package, keyboard, presses, print));
-        if let Some(running) = script.run.running() {
-            println!("{label}: started in {:.2} ms, VM {} KB", began.elapsed().as_secs_f64() * 1000.0, running.keys.vm().used_memory() / 1024);
-        }
-        script
+    /// Never fails: a layer whose script can't start has stopped from the beginning, and `error` says why.
+    pub fn start(installed: Installed, keyboard: Variant, print: Print) -> Self {
+        Self::start_as(installed, |package, presses| RunningLayer::start(package, keyboard, presses, print))
+    }
+
+    /// The memory the script's VM uses, in bytes. None once it has stopped.
+    pub fn used_memory(&self) -> Option<usize> {
+        self.run.running().map(|running| running.keys.vm().used_memory())
     }
 
     /// One that isn't run, because its package is blocked.
     pub fn blocked(installed: Installed, error: &str) -> Self {
-        Self::blocked_as(label(&installed), installed, error)
+        Self::blocked_as(installed, error)
     }
 
     pub fn deliver_message(&mut self, message: u16, payload: &[u8]) {
@@ -81,8 +78,10 @@ impl LayerScript {
     }
 
     /// Starts the script's own keys that are newly shown, and stops the ones no longer shown.
-    pub fn show(&mut self, keys: Vec<ShownKey>) {
-        self.run.with(|running| running.keys.show(keys));
+    pub fn show(&mut self, keys: Vec<ShownKey>) -> DroppedOptions {
+        let mut dropped = DroppedOptions::default();
+        self.run.with(|running| running.keys.show(keys, &mut dropped));
+        dropped
     }
 
     /// The sub-layers as the script has them, if that changed since the last call. A script that stopped has none.
@@ -92,31 +91,27 @@ impl LayerScript {
         (running.taken.as_ref() != Some(&now)).then(|| running.taken.insert(now).clone())
     }
 
-    /// Runs `script.on_unload`, unless the script stopped before, and lets go of the keys it holds.
+    /// Runs `script.on_unload`, unless the script stopped before, and lets go of the keys it holds. The error
+    /// is why the script stopped, if `take_stop` hasn't given that yet.
     pub fn unload(mut self) -> Unloaded {
-        let was_running = self.error().is_none();
         self.run.with(|running| match running.unload.callback() {
             Some(callback) => running.keys.vm().call::<()>(&callback, ()).context("in script.on_unload"),
             None => Ok(()),
         });
-        let error = self.error().filter(|_| was_running).cloned();
+        let error = self.take_stop();
         Unloaded { error, sends: self.let_go() }
     }
 }
 
-fn label(installed: &Installed) -> String {
-    format!("layer {}", installed.package.id())
-}
-
 impl RunningLayer {
-    fn start(package: &Rc<Board>, keyboard: Variant, presses: &SharedPresses, print: Option<Print>) -> Result<Self> {
+    fn start(package: &Rc<Board>, keyboard: Variant, presses: &SharedPresses, print: Print) -> Result<Self> {
         let Kind::Layer(details) = &package.manifest().kind else { bail!("{} isn't a layer", package.id()) };
         let config = Rc::new(read_config(package)?);
         config.check_for_layer()?;
         let on = details.sub_layers().iter().filter(|sub_layer| sub_layer.on_by_default).map(|sub_layer| sub_layer.name.clone()).collect();
         let sub_layers: SharedSubLayers = Rc::new(RefCell::new(SubLayersNow { on, ..SubLayersNow::default() }));
         let unload = Event::new("unload");
-        let filling = Rc::new(Filling { config: Rc::clone(&config), keyboard, skipped: RefCell::default(), log: print.clone().unwrap_or_else(|| Rc::new(|text| println!("{text}"))) });
+        let filling = Rc::new(Filling { config: Rc::clone(&config), keyboard, skipped: RefCell::default(), log: Rc::clone(&print) });
         let (keys, messages) = Keys::start(package, KeyKinds::new(&config, []), presses, print, &[&unload], |vm, _| install_sub_layers(vm, details, &sub_layers, &filling))?;
         Ok(Self { messages, unload, sub_layers, taken: None, keys })
     }
@@ -251,6 +246,10 @@ mod tests {
     use glassdeck_package::{BoardPictures, NothingToCompile, pack_folder};
     use serde_json::json;
 
+    use glassdeck_luau::no_print;
+
+    use std::time::Instant;
+
     use super::*;
     use crate::keys::NamedKey;
 
@@ -295,7 +294,7 @@ mod tests {
 
     fn started(name: &str, script: &str) -> (Scratch, LayerScript) {
         let (scratch, installed) = layer(name, script);
-        (scratch, LayerScript::start(installed, Variant::Ansi, None))
+        (scratch, LayerScript::start(installed, Variant::Ansi, no_print()))
     }
 
     fn mode(to: &str) -> Vec<u8> {
@@ -344,7 +343,7 @@ mod tests {
         "#);
         let printed = Rc::new(RefCell::new(Vec::new()));
         let lines = Rc::clone(&printed);
-        let mut layer = LayerScript::start(installed, Variant::Ansi, Some(Rc::new(move |line| lines.borrow_mut().push(line))));
+        let mut layer = LayerScript::start(installed, Variant::Ansi, Rc::new(move |line| lines.borrow_mut().push(line)));
         assert_eq!(layer.take_sub_layers().unwrap().filled.into_values().next().unwrap().len(), 1);
         let mut printed = printed.borrow().clone();
         printed.sort();
@@ -378,7 +377,7 @@ mod tests {
     #[test]
     fn a_layer_has_no_options_of_its_own() {
         let (_scratch, installed) = layer_with("options", "option('speed', field.number(1))", "");
-        let layer = LayerScript::start(installed, Variant::Ansi, None);
+        let layer = LayerScript::start(installed, Variant::Ansi, no_print());
         assert!(layer.error().is_some_and(|error| error.message.contains("the option speed is outside an action")), "{:?}", layer.error());
     }
 
@@ -394,7 +393,7 @@ mod tests {
             script.actions.label.on_pressed(function() keyboard.hold(keyboard.keys.LeftShift) end)
             script.on_unload(function() keyboard.send(keyboard.keys.F13) end)
         "#);
-        layer.show(vec![shown(7)]);
+        let _ = layer.show(vec![shown(7)]);
         assert_eq!(layer.draw(crate::built_in_font()).len(), 1);
         layer.press(7, true);
         assert_eq!(layer.error(), None);
@@ -413,9 +412,9 @@ mod tests {
         let shift = |down| KeySend { usage: SendUsage::Key(0xe1), down };
         let other = ShownKey { options: Arc::new(Options::from_iter([("text".to_owned(), json!("other"))])), on: NamedKey { label: "Other".into(), ..shown(7).on }, ..shown(7) };
         for then in [vec![], vec![other], vec![shown(8)], vec![shown(7)]] {
-            layer.show(vec![shown(7)]);
+            let _ = layer.show(vec![shown(7)]);
             layer.press(7, true);
-            layer.show(then);
+            let _ = layer.show(then);
             assert_eq!(layer.take_sends(), [shift(true)], "it's still held");
             layer.press(7, false);
             assert_eq!((layer.take_sends(), layer.error()), (vec![shift(false)], None));
@@ -437,21 +436,21 @@ mod tests {
                 layer.tick(Instant::now(), Some(std::time::Duration::from_millis(16)));
                 layer.draw(crate::built_in_font()).into_iter().map(|(_, pixmap)| pixmap.data().to_vec()).collect::<Vec<_>>()
             };
-            layer.show(vec![shown(7)]);
+            let _ = layer.show(vec![shown(7)]);
             let up = look(&mut layer);
             layer.press(7, true);
             let held = look(&mut layer);
             assert_ne!(up, held);
-            layer.show(vec![]);
-            layer.show(vec![shown(7)]);
+            let _ = layer.show(vec![]);
+            let _ = layer.show(vec![shown(7)]);
             assert_eq!(look(&mut layer), held);
             layer.press(7, false);
             assert_eq!(look(&mut layer), up, "let go after it was made again");
 
             layer.press(7, true);
-            layer.show(vec![]);
+            let _ = layer.show(vec![]);
             layer.press(7, false);
-            layer.show(vec![shown(7)]);
+            let _ = layer.show(vec![shown(7)]);
             assert_eq!(look(&mut layer), up, "let go while it wasn't shown");
             assert_eq!(layer.error(), None);
         }
@@ -473,11 +472,11 @@ mod tests {
         };
         for text in ["one", "two", "three"] {
             let options = Arc::new(Options::from_iter([("text".to_owned(), json!(text))]));
-            layer.show(vec![ShownKey { options, ..shown(7) }]);
+            let _ = layer.show(vec![ShownKey { options, ..shown(7) }]);
             frame(&mut layer);
         }
-        layer.show(vec![]);
-        layer.show(vec![shown(7)]);
+        let _ = layer.show(vec![]);
+        let _ = layer.show(vec![shown(7)]);
         frame(&mut layer);
         let Unloaded { sends, error } = layer.unload();
         assert_eq!((sends.len(), error), (4 * 2, None), "one step a frame");
@@ -489,6 +488,7 @@ mod tests {
         assert!(layer.unload().error.is_some_and(|error| error.context == "in script.on_unload"));
         let (_scratch, mut layer) = started("stopped-before", "script.on_unload(function() keyboard.send(keyboard.keys.F13) end) bridge.on_mode(function() error('broke') end)");
         layer.deliver_message(0, &mode("any"));
+        assert!(layer.take_stop().is_some_and(|error| error.message.contains("broke")));
         let Unloaded { sends, error } = layer.unload();
         assert!(sends.is_empty() && error.is_none(), "it stopped for another reason, which was told then");
     }

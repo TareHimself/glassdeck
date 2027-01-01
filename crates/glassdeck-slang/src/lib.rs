@@ -11,6 +11,7 @@ pub mod pack;
 mod shader_error;
 pub mod canvas;
 pub mod effect;
+pub mod warning;
 
 use std::ffi::CString;
 use std::path::Path;

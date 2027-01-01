@@ -93,6 +93,10 @@ class PlantedMistakes(unittest.TestCase):
         self.plant("crates/glassdeck-paths/src/lib.rs", "\npub fn planted(n: u32) -> u32 {\n    return n;\n}\n")
         self.assert_refused("lint", "rust", "needless_return")
 
+    def test_a_library_that_prints_fails(self):
+        self.plant("crates/glassdeck-astc/src/lib.rs", '\npub fn planted() {\n    eprintln!("something failed");\n}\n')
+        self.assert_refused("lint", "rust", "print_stderr")
+
     def test_a_lint_warning_in_the_keyboards_linux_code_fails(self):
         self.plant("crates/glassdeck-receiver/src/linux/mod.rs", "\npub fn planted(n: u32) -> u32 {\n    return n;\n}\n")
         self.assert_refused("lint", "keyboard", "needless_return")

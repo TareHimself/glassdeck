@@ -25,7 +25,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_UI4};
 use windows::core::{GUID, HSTRING, Interface};
 
-use super::{Cut, EncodeSettings, Region, cover};
+use super::{Cut, EncodeSettings, Encoded, Region, cover};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const KEYFRAME_SECONDS: u32 = 2;
@@ -135,7 +135,7 @@ pub(super) fn frame_at(path: &Path, seconds: f64) -> Result<(u32, u32, Vec<u8>)>
     }
 }
 
-pub(super) fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: Cut, progress: &dyn Fn(f32)) -> Result<FrameRate> {
+pub(super) fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: Cut, progress: &dyn Fn(f32)) -> Result<Encoded> {
     start_media_foundation()?;
     unsafe {
         let mut attributes = None;
@@ -201,9 +201,7 @@ pub(super) fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: C
         if frames == 0 {
             bail!("{} decoded to no frames", src.display());
         }
-        println!("Encoded {frames} frames in {:.1}s", started.elapsed().as_secs_f64());
-        let (numerator, denominator) = unpack(rate);
-        Ok(FrameRate { numerator, denominator })
+        Ok(Encoded { frames, took: started.elapsed() })
     }
 }
 

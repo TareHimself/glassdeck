@@ -17,9 +17,8 @@ pub struct CanvasProgram {
 }
 
 impl CanvasProgram {
-    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output. `layout`
-    /// places the script's `script.keys`.
-    pub fn new(gl: &glow::Context, files: CanvasFiles, print: Option<Print>, layout: glassdeck_layout::Variant) -> Result<Self> {
+    /// `layout` places `script.keys`.
+    pub fn new(gl: &glow::Context, files: CanvasFiles, print: Print, layout: glassdeck_layout::Variant) -> Result<Self> {
         Ok(Self { gl: GlCanvas::new(gl, &files)?, state: CanvasState::new(&files, print, layout)? })
     }
 

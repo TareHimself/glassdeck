@@ -67,7 +67,7 @@ impl Watch {
     }
 
     pub(crate) fn clock_mhz(&mut self) -> Result<u32> {
-        let gpu = self.machine.gpu().context("this machine reports no GPU")?;
+        let gpu = self.machine.gpu()?.context("this machine reports no GPU")?;
         Ok(gpu.clock_mhz.context("the GPU's devfreq has no clock")?.round() as u32)
     }
 }
@@ -83,7 +83,7 @@ pub fn run(folder: &Path) -> Result<()> {
     for board in boards(folder)? {
         let name = board.file_stem().context("an effect has no name")?.to_string_lossy().into_owned();
         bench(&gpu, &mut watch, &board, &name, None).with_context(|| format!("timing {name}"))?;
-        if matches!(LayerEffect::open(&board, ScriptSetup { layout: Variant::Ansi, print: None }, 0.5, || Ok(built_in_font()))?, LayerEffect::Shader { .. }) {
+        if matches!(LayerEffect::open(&board, ScriptSetup { layout: Variant::Ansi, print: std::rc::Rc::new(|text| println!("keyboard.luau: {text}")) }, 0.5, || Ok(built_in_font()))?, LayerEffect::Shader { .. }) {
             bench(&gpu, &mut watch, &board, &format!("{name} on the whole board"), Some(EffectArea::Board)).with_context(|| format!("timing {name} on the whole board"))?;
         }
     }
@@ -95,7 +95,7 @@ fn bench(gpu: &Gpu, watch: &mut Watch, board: &Path, name: &str, area: Option<Ef
     for scenario in scenarios(keys.len()) {
         for scale in SCALES {
             let size = ((f32::from(PANEL.0) * scale).round() as u32, (f32::from(PANEL.1) * scale).round() as u32);
-            let mut effect = LayerEffect::open(board, ScriptSetup { layout: Variant::Ansi, print: None }, scale, || Ok(built_in_font()))?;
+            let mut effect = LayerEffect::open(board, ScriptSetup { layout: Variant::Ansi, print: std::rc::Rc::new(|text| println!("keyboard.luau: {text}")) }, scale, || Ok(built_in_font()))?;
             if let (Some(area), LayerEffect::Shader { files, .. }) = (area, &mut effect) {
                 files.details.area = area;
             }

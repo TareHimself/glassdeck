@@ -14,6 +14,7 @@ use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::param::page_size;
 
+use crate::unfreed::{Unfreed, remember};
 use crate::abi::{
     self, Atom, CoreReq, Event, GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, MemImport, MemImportIn,
     SetFlags, StickyResources, mem,
@@ -304,7 +305,7 @@ impl Drop for Reserved {
     fn drop(&mut self) {
         // SAFETY: the mapping is ours, and nothing can borrow from it.
         if let Err(e) = unsafe { munmap(self.address.as_ptr(), self.len) } {
-            eprintln!("unmapping a dma-buf failed: {e}");
+            remember(Unfreed::DmaBuf(e.into()));
         }
     }
 }
@@ -327,7 +328,7 @@ impl Imported<'_> {
 impl Drop for Imported<'_> {
     fn drop(&mut self) {
         if let Err(e) = self.gpu.keep_mapped(abi::STICKY_RESOURCE_UNMAP, &self.reserved) {
-            eprintln!("letting go of a dma-buf failed: {e:#}");
+            remember(Unfreed::DmaBuf(e));
         }
     }
 }
@@ -382,7 +383,7 @@ impl Drop for Memory<'_> {
     fn drop(&mut self) {
         // SAFETY: the mapping is ours, and nothing borrows from it.
         if let Err(e) = unsafe { munmap(self.address.as_ptr().cast(), self.len) } {
-            eprintln!("unmapping GPU memory failed: {e}");
+            remember(Unfreed::Memory(e));
         }
     }
 }

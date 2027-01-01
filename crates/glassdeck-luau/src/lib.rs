@@ -3,6 +3,7 @@
 
 pub mod color;
 pub mod events;
+pub mod failed_reading;
 mod host_time;
 mod locale;
 pub mod json;
@@ -24,8 +25,13 @@ pub use shared::install_shared;
 pub use system::system_api;
 pub use resource::{LiveName, MAX_LIVE_RESOURCE_BYTES, PackageResources, ResourceReader, ResourceRef, resource_of};
 
-/// Where a script's `print` goes, when not to the process's own output.
+/// Where a script's `print` goes.
 pub type Print = std::rc::Rc<dyn Fn(String)>;
+
+/// For a script whose `print` nobody reads.
+pub fn no_print() -> Print {
+    Rc::new(|_| {})
+}
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

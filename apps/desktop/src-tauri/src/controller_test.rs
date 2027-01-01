@@ -21,6 +21,7 @@ use crate::picture::log::Log;
 use crate::picture::messages::{DueMessage, Schedule};
 use crate::picture::{Outcome, Package, STEP, Studio, in_studio, internet_if};
 use crate::projects::RunningApp;
+use crate::script_log;
 use layer::TestedLayer;
 use names::Names;
 
@@ -62,15 +63,14 @@ struct Change {
 struct TestedController {
     id: String,
     controller: Controller,
-    stopped: bool,
     log: Log,
 }
 
 impl TestedController {
     fn start(package: &Package, deck: &Deck, names: BTreeSet<String>, studio: &Studio) -> Result<Self> {
         let id = package.id.to_string();
-        let controller = Controller::start(package.installed(deck, studio.scratch)?, names, Some(studio.log.printer(&id)));
-        Ok(Self { id, controller, stopped: false, log: studio.log.clone() })
+        let controller = Controller::start(package.installed(deck, studio.scratch)?, names, studio.log.printer(&id));
+        Ok(Self { id, controller, log: studio.log.clone() })
     }
 }
 
@@ -91,9 +91,9 @@ impl Tested for TestedController {
     }
 
     fn take_change(&mut self) -> Option<Change> {
-        if !self.stopped && let Some(error) = self.controller.error() {
+        if let Some(error) = self.controller.take_stop() {
+            script_log::stopped(&self.id, &error);
             self.log.add(&self.id, LogKind::Error, error.to_string());
-            self.stopped = true;
         }
         self.controller.take_on().map(|on| Change { on: on.into_iter().collect(), filled: BTreeMap::new() })
     }
