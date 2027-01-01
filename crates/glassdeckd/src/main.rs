@@ -135,7 +135,7 @@ fn follow_monitors(api: &api::Api) {
             }
             Err(e) => {
                 if !failing {
-                    eprintln!("error: listing monitors, which is tried again every {} s: {e:#}", MONITOR_CHECK.as_secs());
+                    eprintln!("error: listing monitors, trying again every {} s: {e:#}", MONITOR_CHECK.as_secs());
                 }
                 failing = true;
             }
@@ -152,7 +152,7 @@ fn follow_focused_app(module_host: mpsc::Sender<HostCommand>) {
         Err(e) => eprintln!("error: reading which app is in front: {e:#}"),
     };
     if let Err(e) = glassdeck_platform::watch_focused_app(Box::new(heard)) {
-        eprintln!("error: host scripts won't hear which app is in front: {e:#}");
+        eprintln!("error: watching which app is in front: {e:#}; host scripts won't get it");
     }
 }
 
@@ -298,7 +298,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         stream_port,
     });
     if let Err(e) = api.restore() {
-        eprintln!("error: restoring the theme: {e:#}; the keyboard keeps its own");
+        eprintln!("error: restoring the theme: {e:#}; the keyboard keeps showing its own");
     }
     start_followers(&api, streams_changed, keyboard_reports)?;
     api.serve(&paths.api)

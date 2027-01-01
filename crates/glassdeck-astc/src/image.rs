@@ -48,7 +48,7 @@ impl AstcHeader {
     pub fn parse(header: &[u8]) -> Result<Self> {
         let header = header.get(..HEADER_BYTES).context("an .astc file is shorter than its header")?;
         if header[..4] != MAGIC {
-            bail!("not an .astc file");
+            bail!("this isn't an .astc file");
         }
         let side = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
         ensure!(header[6] == 1 && side(13) == 1, "3D ASTC pictures aren't supported");

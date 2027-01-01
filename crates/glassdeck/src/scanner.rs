@@ -76,7 +76,7 @@ pub fn run(command: ScannerCommand) -> Result<()> {
                     "profile {}, actuation mode {}, platform {}",
                     s.active_profile, s.actuation_mode, s.platform_code
                 ),
-                (CommandSet::Keyglass, None) => println!("runtime state: not answered"),
+                (CommandSet::Keyglass, None) => println!("runtime state: no answer"),
             }
             if let Some(crash) = identity.last_crash {
                 println!("last crash: {crash}");
@@ -89,7 +89,7 @@ pub fn run(command: ScannerCommand) -> Result<()> {
         ScannerCommand::CheckBackup { backup } => {
             let checked = backups::scanner_part(&backup, notes)?;
             println!(
-                "the key scanner's part of {} checks out: {}",
+                "the key scanner backup in {} is valid: {}",
                 backup.display(),
                 checked.describe()
             );

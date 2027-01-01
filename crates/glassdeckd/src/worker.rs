@@ -145,10 +145,10 @@ fn read_frame(control: &mut TcpStream) -> Result<CanvasFrame> {
     let mut len = [0u8; 4];
     control.read_exact(&mut len).context("reading a canvas frame's length")?;
     let len = u32::from_le_bytes(len) as usize;
-    ensure!(len <= CanvasFrame::MAX_LEN, "a canvas frame of {len} bytes is longer than any canvas takes");
+    ensure!(len <= CanvasFrame::MAX_LEN, "a canvas frame of {len} bytes is too long");
     let mut body = vec![0u8; len];
     control.read_exact(&mut body).context("reading a canvas frame")?;
-    CanvasFrame::read(&body).context("glassdeckd sent a canvas frame that doesn't add up")
+    CanvasFrame::read(&body).context("the length of a canvas frame from glassdeckd doesn't match its data")
 }
 
 /// A control message carrying `frame`.
@@ -221,7 +221,7 @@ impl WorkerProcess {
                     let mut got = vec![0u8; expected.len()];
                     socket.read_exact(&mut got).context("reading the worker's handshake")?;
                     if got != expected.as_bytes() {
-                        bail!("something other than our worker connected");
+                        bail!("another program connected instead of the worker");
                     }
                     *self.socket.lock().expect("worker poisoned") = Some(socket.try_clone()?);
                     return Ok(socket);
@@ -250,7 +250,7 @@ impl WorkerProcess {
         if let Some(socket) = self.socket.lock().expect("worker poisoned").as_mut()
             && let Err(e) = socket.write_all(&[WorkerControl::Keyframe as u8])
         {
-            eprintln!("{}: asking for a keyframe failed: {e}", self.label);
+            eprintln!("{}: couldn't request a keyframe: {e}", self.label);
         }
     }
 
@@ -259,7 +259,7 @@ impl WorkerProcess {
         let mut socket = self.socket.lock().expect("worker poisoned");
         let Some(socket) = socket.as_mut() else { return self.kill() };
         if let Err(e) = socket.write_all(&[WorkerControl::Stop as u8]) {
-            eprintln!("{}: asking it to stop failed ({e}); killing it", self.label);
+            eprintln!("{}: couldn't ask it to stop ({e}); killing it", self.label);
             self.kill();
         }
     }

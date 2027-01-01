@@ -65,7 +65,7 @@ impl Decoder {
         let live = matches!(info.mode, Mode::Live { .. });
         let mut raw = null_mut();
         let ret = unsafe { gd_mpp_open((info.codec == Codec::Hevc) as i32, live as i32, &mut raw) };
-        ensure!(ret == 0, "MPP refused to open a {:?} decoder (error {ret})", info.codec);
+        ensure!(ret == 0, "MPP couldn't open a {:?} decoder (error {ret})", info.codec);
         Ok(Self {
             raw: NonNull::new(raw).context("MPP returned no decoder")?,
             first_wait_ms: if live { LIVE_PICTURE_WAIT_MS } else { NO_WAIT_MS },
@@ -91,7 +91,7 @@ impl Decoder {
                     }
                     thread::sleep(INPUT_FULL_RETRY);
                 }
-                error => bail!("MPP refused the access unit (error {error})"),
+                error => bail!("MPP rejected the access unit (error {error})"),
             }
         }
         let mut wait_ms = self.first_wait_ms;

@@ -43,7 +43,7 @@ pub(super) fn astc(bytes: &[u8], resource: &ResourceRef) -> Result<Image> {
     let expected = across as usize * down as usize * ASTC_BLOCK_BYTES;
     let mut blocks = Vec::new();
     unpacked.take(expected as u64 + 1).read_to_end(&mut blocks).with_context(|| format!("unpacking {resource}"))?;
-    ensure!(blocks.len() <= expected, "{resource} has more after its {width}x{height} picture");
+    ensure!(blocks.len() <= expected, "{resource} has extra data after its {width}x{height} picture");
     let image = glassdeck_astc::AstcImage::new(header.block, width, height, blocks).with_context(|| format!("reading {resource}"))?;
     Ok(Image::Astc { width, height, blocks: image.blocks().to_vec() })
 }
@@ -122,7 +122,7 @@ impl ResourceCache {
         let Some(resource) = chosen else { return Ok((default, &mut self.glyphs)) };
         if !self.fonts.contains_key(resource) {
             let packaged = ResourceRef::Packaged(resource.clone());
-            let bytes = read(&packaged)?.with_context(|| format!("{resource} has no bytes"))?;
+            let bytes = read(&packaged)?.with_context(|| format!("{resource} is empty"))?;
             let font = Font::from_bytes(bytes, FontSettings::default()).map_err(|e| anyhow!("parsing {resource} as a font: {e}"))?;
             self.fonts.insert(resource.clone(), font);
         }
@@ -145,7 +145,7 @@ impl ResourceCache {
                         Some("png") if bytes.starts_with(&ZSTD_MAGIC) => astc(&bytes, resource)?,
                         Some("png") => raster(&bytes, resource)?,
                         Some("svg") => Image::Vector(Box::new(Svg::read(&bytes).with_context(|| format!("reading {resource}"))?)),
-                        _ => bail!("{resource} is not a .png or .svg"),
+                        _ => bail!("{resource} must be a .png or .svg"),
                     }
                 }
             };
@@ -202,7 +202,7 @@ mod tests {
         let file = glassdeck_astc::AstcImage::new(glassdeck_astc::Block::FOUR, 12, 6, blocks).unwrap().to_file();
         assert_eq!(picture_size(&zstd::bulk::compress(&file, 3).unwrap()).unwrap(), (12, 6));
         let not_astc = zstd::bulk::compress(&[7; 32], 3).unwrap();
-        assert!(format!("{:#}", picture_size(&not_astc).unwrap_err()).contains("not an .astc file"));
+        assert!(format!("{:#}", picture_size(&not_astc).unwrap_err()).contains("isn't an .astc file"));
         assert!(format!("{:#}", picture_size(&ZSTD_MAGIC).unwrap_err()).contains("unpacking its header"));
         assert!(format!("{:#}", picture_size(b"GIF89a").unwrap_err()).contains("isn't a PNG"));
     }
@@ -232,7 +232,7 @@ mod tests {
         huge_then_damaged.extend_from_slice(&[0xff; 8]);
         assert!(astc_problem(&huge_then_damaged).contains("60000x60000 is too big to draw"), "{}", astc_problem(&huge_then_damaged));
 
-        assert!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES + 1)).contains("has more after its 12x6 picture"));
+        assert!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES + 1)).contains("has extra data after its 12x6 picture"));
         assert!(astc_problem(&packed_astc(12, 6, 3 * 2 * ASTC_BLOCK_BYTES - 1)).contains("bytes, not 95"));
         assert!(astc_problem(&packed_astc(12, 6, 0)).contains("bytes, not 0"));
     }

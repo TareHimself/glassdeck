@@ -21,7 +21,7 @@ fn call<T: DeserializeOwned>(path: &str, body: Option<&impl Serialize>) -> Resul
         Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
     };
     let api: ApiFile = serde_json::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
-    ensure!(api.format == API_FORMAT_VERSION, "api.json format {} is not the {API_FORMAT_VERSION} this build reads", api.format);
+    ensure!(api.format == API_FORMAT_VERSION, "api.json has format {}, but this build reads format {API_FORMAT_VERSION}", api.format);
 
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
     let url = format!("http://127.0.0.1:{}{path}", api.port);
@@ -41,8 +41,8 @@ fn call<T: DeserializeOwned>(path: &str, body: Option<&impl Serialize>) -> Resul
         Err(e) => return Err(e).context("calling glassdeckd"),
     };
     if !response.status().is_success() {
-        let refused: ApiError = response.body_mut().read_json().context("reading glassdeckd's refusal")?;
+        let refused: ApiError = response.body_mut().read_json().context("reading the error from glassdeckd")?;
         bail!("{}", refused.error);
     }
-    response.body_mut().read_json().context("reading glassdeckd's answer")
+    response.body_mut().read_json().context("reading the answer from glassdeckd")
 }

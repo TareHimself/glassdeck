@@ -88,7 +88,7 @@ pub fn picture(asked: &PictureRequest, folders: &Folders) -> Result<Picture> {
     let PictureRequest { target, width, height, options, keys, messages, seconds } = asked;
     let run_for = request::run_for(*seconds)?;
     let package = Package::find(target, &folders.library)?;
-    ensure!(messages.is_empty() || matches!(package.kind, Kind::Layer(_)), "{} isn't a layer, and only a layer takes `messages`", package.id);
+    ensure!(messages.is_empty() || matches!(package.kind, Kind::Layer(_)), "only a layer can have `messages`, and {} isn't one", package.id);
     let asked = Asked { width: *width, height: *height, options, keys: keys.as_deref(), messages, run_for };
     in_studio(folders, Internet::On, |studio| run_package(&package, &asked, studio)?.picture()).map(seen)
 }

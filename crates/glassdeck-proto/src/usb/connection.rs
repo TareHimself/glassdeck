@@ -10,7 +10,7 @@ use crate::connection::{Connection, ended};
 
 /// How often a waiting thread checks whether the session has ended.
 const LOOK_UP: Duration = Duration::from_millis(50);
-/// With no transfer finishing for this long, the other side has stopped reading. USB doesn't say so.
+/// With no transfer finishing for this long, the other side stopped reading. USB doesn't say so.
 const STUCK: Duration = Duration::from_secs(10);
 
 /// Transfers to the other side, which finish in the order they're submitted.
@@ -106,7 +106,7 @@ impl UsbConnection {
                 Some(Ok(())) => sending.moved = Instant::now(),
                 Some(Err(e)) => return Err(self.failed(e)),
                 None if sending.moved.elapsed() >= self.stuck => {
-                    return Err(self.failed(io::Error::new(io::ErrorKind::TimedOut, "the other side has stopped reading")));
+                    return Err(self.failed(io::Error::new(io::ErrorKind::TimedOut, "the other side stopped reading")));
                 }
                 None if !full => return Ok(()),
                 None => {}

@@ -6,7 +6,7 @@ use crate::{Shape, Value, parse_color};
 
 /// `json` as a value of `shape`. An error names the place in it, starting with `at`, and what goes there.
 pub fn from_json(shape: &Shape, json: &Json, at: &str) -> Result<Value, String> {
-    let wrong = || format!("{at} takes {}, not {json}", described(shape));
+    let wrong = || format!("{at} must be {}, not {json}", described(shape));
     match (shape, json) {
         (Shape::Optional(_), Json::Null) => Ok(Value::Absent),
         (Shape::Optional(inner), present) => from_json(inner, present, at),
@@ -21,12 +21,12 @@ pub fn from_json(shape: &Shape, json: &Json, at: &str) -> Result<Value, String> 
         }
         (Shape::Record(fields), Json::Object(given)) => {
             if let Some(unknown) = given.keys().find(|name| !fields.iter().any(|(field, _)| field == *name)) {
-                return Err(format!("{at} has no field {unknown}: it takes {}", described(shape)));
+                return Err(format!("{at} has no field {unknown}. It must be {}", described(shape)));
             }
             let field = |(name, shape): &(String, Shape)| match (given.get(name), shape) {
                 (Some(json), _) => from_json(shape, json, &format!("{at}.{name}")),
                 (None, Shape::Optional(_)) => Ok(Value::Absent),
-                (None, _) => Err(format!("{at}.{name} is missing: it takes {}", described(shape))),
+                (None, _) => Err(format!("{at}.{name} is missing. It must be {}", described(shape))),
             };
             fields.iter().map(field).collect::<Result<_, _>>().map(Value::Record)
         }
@@ -85,14 +85,14 @@ mod tests {
     fn a_wrong_value_says_where_it_is_and_what_goes_there() {
         let track = "export type track = KeyboardState<{ title: string, tags: {string} }>";
         for (json, error) in [
-            (json!({ "title": 3, "tags": [] }), "track.title takes text, not 3"),
-            (json!({ "title": "a", "tags": ["b", 1] }), "track.tags[2] takes text, not 1"),
-            (json!({ "tags": [] }), "track.title is missing: it takes text"),
-            (json!({ "title": "a", "tags": [], "by": "b" }), "track has no field by: it takes { title: text, tags: a list with, for each item, text }"),
+            (json!({ "title": 3, "tags": [] }), "track.title must be text, not 3"),
+            (json!({ "title": "a", "tags": ["b", 1] }), "track.tags[2] must be text, not 1"),
+            (json!({ "tags": [] }), "track.title is missing. It must be text"),
+            (json!({ "title": "a", "tags": [], "by": "b" }), "track has no field by. It must be { title: text, tags: a list with, for each item, text }"),
         ] {
             assert_eq!(read(track, &json), Err(error.to_owned()));
         }
-        assert_eq!(read("export type at = KeyboardState<vector>", &json!([1])), Err("at takes a vector such as [1, 2, 3], not [1]".to_owned()));
-        assert_eq!(read("export type tint = KeyboardState<Color?>", &json!("red")), Err("tint takes a color such as \"#ff8800\", not \"red\"".to_owned()));
+        assert_eq!(read("export type at = KeyboardState<vector>", &json!([1])), Err("at must be a vector such as [1, 2, 3], not [1]".to_owned()));
+        assert_eq!(read("export type tint = KeyboardState<Color?>", &json!("red")), Err("tint must be a color such as \"#ff8800\", not \"red\"".to_owned()));
     }
 }

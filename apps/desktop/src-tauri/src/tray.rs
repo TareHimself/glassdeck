@@ -39,7 +39,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 /// Brings the window back, from the tray or a second launch, and lets the previews draw again.
 pub fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
-        return eprintln!("there's no main window to show");
+        return eprintln!("the main window is missing");
     };
     if let Err(e) = window.show().and_then(|()| window.unminimize()).and_then(|()| window.set_focus()) {
         eprintln!("showing the window: {e}");

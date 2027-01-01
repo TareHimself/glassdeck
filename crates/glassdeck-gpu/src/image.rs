@@ -29,7 +29,7 @@ impl Picture {
     /// The image background's picture, decoded.
     pub fn read(background: &Board) -> Result<Self> {
         let Kind::Background(Content::Image { file }) = &background.manifest().kind else { bail!("{} isn't an image background", background.id()) };
-        let entry = background.entry(file).with_context(|| format!("{} holds no {file}", background.id()))?;
+        let entry = background.entry(file).with_context(|| format!("{} has no {file}", background.id()))?;
         let bytes = background.read_entry(entry).with_context(|| format!("reading {file}"))?;
         let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).with_context(|| format!("decoding {file}"))?.to_rgb8();
         Ok(Self { width: decoded.width(), height: decoded.height(), rgb: decoded.into_raw() })

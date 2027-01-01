@@ -270,7 +270,7 @@ impl KeyKinds {
         match self.actions.get(id) {
             Some(panel) => Ok(panel.clone()),
             None if self.visuals.contains(id) => Ok(Panel { items: Vec::new() }),
-            None => bail!("there is no action or visual {id}"),
+            None => bail!("unknown action or visual {id}"),
         }
     }
 }

@@ -426,7 +426,7 @@ pub(crate) fn show(
     values: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Running> {
     if let Some(stray) = files.iter().find(|file| !SCRIPTS.contains(&file.name.as_str())) {
-        bail!("{} isn't a file the editor writes", stray.name);
+        bail!("{} can't be edited in the editor", stray.name);
     }
     let source = cx.scratch.join(slot).join("source");
     if source.exists() {
@@ -741,7 +741,7 @@ secret(\"token\", \"Token\")
             let Err(refusal) = show(&cx, "stray", &folder, &[stray], Dims { w: 320, h: 160 }, &serde_json::Map::new()) else {
                 panic!("{name} was written");
             };
-            assert_eq!(refusal.to_string(), format!("{name} isn't a file the editor writes"));
+            assert_eq!(refusal.to_string(), format!("{name} can't be edited in the editor"));
         }
         assert!(!outside.exists());
         assert!(!cx.scratch.join("stray").exists(), "the scratch folder wasn't touched");

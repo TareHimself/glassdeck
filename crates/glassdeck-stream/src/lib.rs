@@ -168,11 +168,11 @@ impl fmt::Display for Error {
         match self {
             Self::UnsupportedVersion(v) => write!(f, "stream protocol version {v}, expected {VERSION}"),
             Self::UnknownKind(k) => write!(f, "unknown message kind {k:#04x}"),
-            Self::WrongDirection(kind) => write!(f, "a {kind:?} message going the wrong way"),
-            Self::BodyTooLarge(len) => write!(f, "a message body of {len} bytes, over {MAX_BODY_LEN}"),
-            Self::BadBody { kind } => write!(f, "a {kind:?} message with a malformed body"),
+            Self::WrongDirection(kind) => write!(f, "received a {kind:?} message, which only this side can send"),
+            Self::BodyTooLarge(len) => write!(f, "a message body is {len} bytes, but it can be up to {MAX_BODY_LEN}"),
+            Self::BadBody { kind } => write!(f, "a {kind:?} message has an invalid body"),
             Self::Refused(reason) => write!(f, "glassdeckd refused the stream: {reason}"),
-            Self::OutOfTurn(what) => write!(f, "{what} out of turn"),
+            Self::OutOfTurn(what) => write!(f, "messages in the wrong order: {what}"),
             Self::Io(e) => write!(f, "{e}"),
         }
     }

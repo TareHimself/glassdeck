@@ -383,7 +383,7 @@ impl Boards {
 
     fn compilers(&mut self) -> Result<&Compilers> {
         if self.compilers.is_none() {
-            let native = self.native.as_ref().context("Slang's native libraries aren't there, so a shader effect can't be compiled")?;
+            let native = self.native.as_ref().context("couldn't compile the shader effect, because Slang's native libraries are missing")?;
             self.compilers = Some(Compilers::load(native)?);
         }
         Ok(self.compilers.as_ref().expect("they were just loaded"))
@@ -537,7 +537,7 @@ impl PreviewThread {
                 let options = serde_json::Map::new();
                 let start = HostStart { services: &self.services, message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN), print, wake: Some(Arc::clone(&self.wake)), options: &options };
                 let host = deck.map(|deck| host_half(&deck, start)).transpose().unwrap_or_else(|e| {
-                    emit(&self.app, run, EffectPreviewChange::Log { text: format!("{e:#}; host.luau didn't start") });
+                    emit(&self.app, run, EffectPreviewChange::Log { text: format!("{e:#}; couldn't start host.luau") });
                     None
                 });
                 self.running = Some(Running::new(run, effect, host.flatten()));

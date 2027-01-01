@@ -202,7 +202,7 @@ impl Api {
         let active = match &*guard {
             Current::Shown { active, .. } => active,
             Current::Unusable { problem, .. } => {
-                eprintln!("error: the kept theme can't be shown, so the keyboard is left as it is until one is pushed: {problem}");
+                eprintln!("error: couldn't load the saved theme, so the keyboard stays as it is until a theme is applied: {problem}");
                 return Ok(());
             }
         };
@@ -213,7 +213,7 @@ impl Api {
                 Some(stream) => {
                     self.runner.play(stream.playing())?;
                 }
-                None => println!("Theme: {name} isn't there now"),
+                None => println!("Theme: {name} isn't available"),
             }
         }
         println!("Theme: background {}, {} widgets", active.background.package, active.widgets.len());
@@ -283,7 +283,7 @@ impl Api {
         let needed = active.package_ids();
         if let Some(inventory) = self.uplink.inventory() {
             for id in &needed {
-                let (board, digest) = held.board(id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
+                let (board, digest) = held.board(id).with_context(|| format!("glassdeckd has no copy of {id}"))?;
                 let name = Board::file_name(id);
                 if inventory.get(&name) != Some(&digest) {
                     self.upload(id, &board)?;
@@ -335,14 +335,14 @@ impl Api {
         let stream = match self.attached_stream(name)? {
             Stream::Monitor(stream) => stream,
             Stream::Attached { name, .. } => {
-                let still = self.attachments.still(&name).ok_or_else(|| crate::error::not_found(format!("{name} has sent no still yet")))?;
+                let still = self.attachments.still(&name).ok_or_else(|| crate::error::not_found(format!("{name} hasn't sent a picture yet")))?;
                 return Ok(still.to_vec());
             }
         };
         let found = monitors::find(&monitors::MonitorQuery::Index(stream.monitor.index))?;
         let (bgra, (width, height)) = glassdeck_capture::capture_still(found.monitor)?;
         let rgb: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
-        let mut image = image::RgbImage::from_raw(width, height, rgb).context("the frame isn't its size")?;
+        let mut image = image::RgbImage::from_raw(width, height, rgb).context("the frame's data doesn't match its size")?;
         if width > SNAPSHOT_WIDTH {
             image = image::imageops::thumbnail(&image, SNAPSHOT_WIDTH, height * SNAPSHOT_WIDTH / width);
         }
@@ -396,7 +396,7 @@ impl Api {
 
     /// Only with `theme` locked, so this can't start a stream the theme no longer shows.
     fn play_arrived(&self, name: &StreamName, playing: Playing) {
-        println!("Theme: {name} is here; showing it");
+        println!("Theme: {name} is available; showing it");
         if let Err(e) = self.runner.play(playing) {
             eprintln!("error: showing {name}: {e:#}");
         }
@@ -416,7 +416,7 @@ impl Api {
             (None, _) if before.is_none() => Ok(StreamChange::None),
             (None, _) => Ok(StreamChange::Stopping(self.runner.stop()?)),
             (Some(name), None) => {
-                println!("Theme: {name} isn't there now");
+                println!("Theme: {name} isn't available");
                 if !same && before.is_some() {
                     self.runner.stop()?;
                 }
@@ -471,7 +471,7 @@ fn host_canvas(active: &ActiveTheme, held: &ActivePackages) -> Result<Option<Hos
         return Ok(None);
     }
     let id = &active.background.package;
-    let (board, digest) = held.board(id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
+    let (board, digest) = held.board(id).with_context(|| format!("glassdeckd has no copy of {id}"))?;
     Ok(Some(HostCanvas { board, digest }))
 }
 
@@ -493,8 +493,8 @@ fn router(api: Arc<Api>) -> Router {
         .route("/theme", get(get_theme).put(put_theme))
         .route("/script-log", get(script_log))
         .route("/events", get(events))
-        .fallback(|| async { answer(ErrorCode::NotFound, "no such route".to_owned()) })
-        .method_not_allowed_fallback(|| async { answer(ErrorCode::MethodNotAllowed, "that route doesn't take this method".to_owned()) })
+        .fallback(|| async { answer(ErrorCode::NotFound, "route not found".to_owned()) })
+        .method_not_allowed_fallback(|| async { answer(ErrorCode::MethodNotAllowed, "this route doesn't support that method".to_owned()) })
         .layer(middleware::from_fn_with_state(Arc::clone(&api), authorize))
         .with_state(api)
 }
@@ -553,7 +553,7 @@ async fn whep_offer(State(api): State<Arc<Api>>, axum::extract::Path(name): axum
             api.whep.start(offer, feed, move || feeds.watch(request)).await?
         }
         (Stream::Attached { name, codec }, crate::whep::Feed::Preview) => {
-            return Err(crate::error::bad_request(format!("{name} is {codec:?}, which this page can't play")).into());
+            return Err(crate::error::bad_request(format!("this page can't play {codec:?}, which {name} uses")).into());
         }
         (Stream::Attached { name, .. }, feed) => {
             let attachments = Arc::clone(&api.attachments);
@@ -571,7 +571,7 @@ async fn whep_offer(State(api): State<Arc<Api>>, axum::extract::Path(name): axum
 
 async fn whep_end(State(api): State<Arc<Api>>, axum::extract::Path((_name, session)): axum::extract::Path<(String, u64)>) -> Result<Response, Failure> {
     if !api.whep.end(session) {
-        return Err(crate::error::not_found(format!("no WHEP session {session}")).into());
+        return Err(crate::error::not_found(format!("WHEP session {session} not found")).into());
     }
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }

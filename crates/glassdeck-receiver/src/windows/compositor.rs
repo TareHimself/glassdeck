@@ -38,7 +38,7 @@ pub struct Compositor {
 impl Compositor {
     pub fn open(labels: Option<Labels>, rotation: glassdeck_gpu::job::PanelRotation) -> Result<Self> {
         if rotation != glassdeck_gpu::job::PanelRotation::Upright {
-            anyhow::bail!("the desktop window only shows the panel upright");
+            anyhow::bail!("the desktop window can't rotate the panel");
         }
         let options = WindowOptions { resize: true, scale_mode: ScaleMode::AspectRatioStretch, ..WindowOptions::default() };
         let mut window = Window::new("glassdeck-receiver", PANEL.0, PANEL.1, options)?;

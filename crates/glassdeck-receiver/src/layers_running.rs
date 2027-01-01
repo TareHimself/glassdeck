@@ -35,7 +35,7 @@ impl LayersRunning {
         *self.lock() = now;
         // With no host connected, it's told on the next connect.
         if let Err(e) = self.upstream.send(&self.message()) {
-            println!("Key layers: the host isn't told yet: {e:#}");
+            println!("Key layers: couldn't tell the PC yet: {e:#}");
         }
     }
 

@@ -48,9 +48,9 @@ const DEFAULT_LINEAR_ANGLE: f32 = 180.0;
 pub fn colour(name: &str, value: Value) -> Result<Vector, String> {
     match value {
         Value::Vector(vector) => Ok(vector),
-        Value::String(_) => Err(format!("{name}: a colour is a Color, such as color.hex(\"#ffffff\"), not a string")),
-        Value::Integer(_) | Value::Number(_) => Err(format!("{name}: a colour is a Color, not a number")),
-        other => Err(format!("{name}: a colour is a Color, not a {}", other.type_name())),
+        Value::String(_) => Err(format!("{name}: a colour must be a Color, such as color.hex(\"#ffffff\"), not a string")),
+        Value::Integer(_) | Value::Number(_) => Err(format!("{name}: a colour must be a Color, such as color.hex(\"#ffffff\"), not a number")),
+        other => Err(format!("{name}: a colour must be a Color, such as color.hex(\"#ffffff\"), not a {}", other.type_name())),
     }
 }
 

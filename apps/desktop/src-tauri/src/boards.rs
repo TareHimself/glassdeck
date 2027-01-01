@@ -125,7 +125,7 @@ pub fn runs_on(theme: &Theme, id: &str) -> RunsOn {
 /// Builds `packages` ahead of applying `theme`, or says which one can't be built.
 pub fn build_ahead(theme: &Theme, packages: &BTreeSet<String>, mut workshop: Workshop) -> Result<()> {
     for id in packages {
-        workshop.build(id, runs_on(theme, id)).map_err(|e| anyhow!("couldn't build {id} for the keyboard: {e}\nRun `check` on it to find every mistake"))?;
+        workshop.build(id, runs_on(theme, id)).map_err(|e| anyhow!("couldn't build {id} for the keyboard: {e}\nRun `check` on it to find every error"))?;
     }
     workshop.save().map_err(|e| anyhow!("couldn't save the build: {e}"))
 }

@@ -391,7 +391,7 @@ impl Live {
     }
 
     fn draw(&self, measure: &mut dyn Measure) -> Result<Vec<Command>> {
-        let on_draw = self.events.draw.callback().context("script.on_draw was never called")?;
+        let on_draw = self.events.draw.callback().context("script.on_draw wasn't called")?;
         let on_draw = || self.vm.call::<()>(&on_draw, self.ui.clone()).context("in script.on_draw");
         self.ui.run_draw(measure, &|draw, size| self.vm.call::<()>(draw, size), on_draw)
     }
@@ -768,7 +768,7 @@ mod tests {
         let script = r#"script.on_draw(function(ui) ui:sprite(sprite.manual(script.resources.cells), { frame = 1, filter = "smooth" }) end)"#;
         let (_scratch, mut instance) = sprite_instance("sprite-filter", script);
         drop(instance.draw(font(), &LiveCache::default(), Drawing::Gpu));
-        assert!(instance.error().is_some_and(|e| e.message.contains(r#"filter is "linear", "nearest" or "pixel""#)), "{:?}", instance.error());
+        assert!(instance.error().is_some_and(|e| e.message.contains(r#"filter must be "linear", "nearest" or "pixel""#)), "{:?}", instance.error());
     }
 
     #[test]
@@ -818,11 +818,11 @@ mod tests {
         ];
         let when_drawn = [
             ("ui:sprite(script.resources.cells)", "expected a sprite from sprite.auto or sprite.manual"),
-            ("ui:sprite(manual, { frame = 0/0 })", "isn't a number it can use"),
+            ("ui:sprite(manual, { frame = 0/0 })", "frame: NaN isn't a finite number"),
             ("ui:sprite(manual, { time = 2 })", "time"),
             ("ui:sprite(auto, { frame = 2 })", "frame"),
             ("ui:sprite(auto, {})", "needs time = seconds"),
-            ("ui:sprite(auto, { time = 1/0 })", "isn't a number it can use"),
+            ("ui:sprite(auto, { time = 1/0 })", "the time must be a finite number, not inf"),
         ];
         let made = "local auto = sprite.auto(script.resources.cells)
 local manual = sprite.manual(script.resources.cells)";
@@ -1076,7 +1076,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         ] {
             let script = format!("{path} {before} script.on_draw(function(ui) {most} for i = 1, 20000 do {call} end end)");
             for error in errors(name, &script) {
-                assert!(error.contains(&format!("ui:{method}: that's too much to draw at once")), "{name}: {error}");
+                assert!(error.contains(&format!("ui:{method}: too much to draw at once")), "{name}: {error}");
             }
         }
     }
@@ -1216,7 +1216,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             ("{ overflow = 'wrap' }", "overflow needs size"),
             ("{ size = 40, lines = 2 }", "lines only works with overflow = \"wrap\""),
             ("{ size = 40, overflow = 'scroll', min_font_size = 8 }", "min_font_size only works with overflow = \"shrink\""),
-            ("{ size = 40, overflow = 'fade' }", "is not ellipsis, shrink, wrap, scroll or clip"),
+            ("{ size = 40, overflow = 'fade' }", "must be ellipsis, shrink, wrap, scroll or clip"),
         ] {
             let script = format!("script.on_draw(function(ui) ui:text('x', {options}) end)");
             let (_scratch, installed) = module("text-options", &script);

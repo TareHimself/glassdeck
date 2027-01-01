@@ -295,7 +295,7 @@ pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<Key
     let manifest = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::KeySet, Some(details));
     let files = [(MANIFEST, manifest_text(&manifest)), (CONFIG_SCRIPT, starting_config(&new.title)), (KEYBOARD_SCRIPT, starting_script(&new.title))];
     let folder = create_package(root, &new, |folder| write_files(folder, files))?;
-    summarize_key_set(&folder, scratch)?.ok_or_else(|| library::unreadable_files(&folder)(anyhow!("the new key set didn't read back")))
+    summarize_key_set(&folder, scratch)?.ok_or_else(|| library::unreadable_files(&folder)(anyhow!("couldn't read the new key set after creating it")))
 }
 
 fn starting_config(title: &str) -> String {

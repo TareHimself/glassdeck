@@ -64,7 +64,7 @@ impl ActivePackages {
                 Ok(hash) => {
                     active.content_hashes.insert(id, hash);
                 }
-                Err(e) => eprintln!("error: working out the content hash of {id}, so it has to be applied again: {e:#}"),
+                Err(e) => eprintln!("error: hashing {id}: {e:#}; apply it again"),
             }
         }
         Ok(active)
@@ -100,9 +100,9 @@ impl ActivePackages {
 
     /// Whether the keyboard can be given `id`: its board is recorded, and opens.
     pub fn check_board(&self, id: &QualifiedId) -> Result<()> {
-        let (path, _) = self.board(id).context("glassdeckd holds no board for it")?;
+        let (path, _) = self.board(id).context("glassdeckd has no board for it")?;
         let board = Board::open(&path)?;
-        ensure!(*board.id() == *id, "its board holds {}", board.id());
+        ensure!(*board.id() == *id, "its board contains a different package: {}", board.id());
         Ok(())
     }
 
@@ -128,7 +128,7 @@ impl ActivePackages {
         }
         new_board.move_to(&held_board)?;
         new_deck.move_to(&held_deck)?;
-        println!("Active: took in {id} from {}", deck_path.display());
+        println!("Active: added {id} from {}", deck_path.display());
         self.held.insert(id.clone(), Held { deck, board, board_digest });
         self.content_hashes.insert(id.clone(), content_hash);
         self.save()
@@ -148,7 +148,7 @@ impl ActivePackages {
             }
             self.held.remove(&id);
             self.content_hashes.remove(&id);
-            println!("Active: dropped {id}");
+            println!("Active: removed {id}");
         }
         self.save()
     }
@@ -190,7 +190,7 @@ fn check_pair(id: &QualifiedId, (deck_path, deck): (&Path, &Path), (board_path, 
     let board = Board::open(board).map_err(|e| refused(board_path, &e))?;
     for (path, holds) in [(deck_path, deck.id()), (board_path, board.id())] {
         if holds != id {
-            return Err(broken_package(id.as_str(), format!("{} holds {holds}, not {id}", path.display())));
+            return Err(broken_package(id.as_str(), format!("{} contains {holds}, not {id}", path.display())));
         }
     }
     if !board.was_made_from(&deck)? {

@@ -134,12 +134,12 @@ impl Update {
 
 /// Every file in an .ipk, under `control/` and `data/`.
 fn package_files(ipk: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
-    let mut rest = ipk.strip_prefix(AR_START).context("it isn't an ar archive")?;
+    let mut rest = ipk.strip_prefix(AR_START).context("it isn't a valid ar archive")?;
     let mut files = BTreeMap::new();
     while let Some((header, after)) = rest.split_at_checked(AR_HEADER) {
         let name = std::str::from_utf8(&header[..16])?.trim_end().trim_end_matches('/');
-        let size: usize = std::str::from_utf8(&header[48..58])?.trim().parse().context("an unreadable ar member size")?;
-        let (member, after) = after.split_at_checked(size).with_context(|| format!("{name} is cut off"))?;
+        let size: usize = std::str::from_utf8(&header[48..58])?.trim().parse().context("the size of a file in the ar archive isn't a number")?;
+        let (member, after) = after.split_at_checked(size).with_context(|| format!("{name} is incomplete"))?;
         if let Some(folder) = name.strip_suffix(".tar.gz") {
             let mut tar = Vec::new();
             MultiGzDecoder::new(member).take(MAX_UNPACKED).read_to_end(&mut tar).with_context(|| format!("unpacking {name}"))?;
@@ -164,17 +164,17 @@ fn tar_files(mut tar: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
             return Ok(files);
         }
         let (name, prefix) = (text(&header[..100])?, text(&header[345..500])?);
-        let size = usize::from_str_radix(text(&header[124..136])?.trim(), 8).context("an unreadable tar size")?;
-        let (data, _) = after.split_at_checked(size).with_context(|| format!("{name} is cut off"))?;
+        let size = usize::from_str_radix(text(&header[124..136])?.trim(), 8).context("the size of a file in the tar isn't a number")?;
+        let (data, _) = after.split_at_checked(size).with_context(|| format!("{name} is incomplete"))?;
         let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
         match header[156] {
             b'0' => files.push((path.strip_prefix("./").unwrap_or(&path).to_owned(), data.to_owned())),
             b'5' => {}
             other => bail!("{path} is tar type {other}, not a file or folder"),
         }
-        tar = after.get(size.next_multiple_of(TAR_BLOCK)..).context("the tar is cut off")?;
+        tar = after.get(size.next_multiple_of(TAR_BLOCK)..).context("the tar is incomplete")?;
     }
-    bail!("the tar has no end")
+    bail!("the end of the tar is missing")
 }
 
 /// The ID `device/build-ipk.py` gives these files.
@@ -289,7 +289,7 @@ impl Store {
             return Ok(None);
         }
         let update = Update::read(&path)?;
-        ensure!(update.build.id == *id, "{} holds build {}", path.display(), update.build);
+        ensure!(update.build.id == *id, "{} contains build {}", path.display(), update.build);
         Ok(Some(update))
     }
 
@@ -423,13 +423,13 @@ fn try_update(keyboard: &mut impl Keyboard, store: &Store, new: &Update, allow: 
     };
     if !saved && !allow.no_rollback {
         match &running {
-            Some(running) => bail!("build {} is on the keyboard but isn't saved; save its package with `glassdeck keyboard save`, or use --no-rollback", running.build),
-            None => bail!("the build on the keyboard isn't known, so `rollback` can't go back to it. Keep its package, then use --no-rollback"),
+            Some(running) => bail!("build {} on the keyboard isn't saved; save its package with `glassdeck keyboard save`, or use --no-rollback", running.build),
+            None => bail!("the build on the keyboard is unknown, so `rollback` can't go back to it. Keep its package, then use --no-rollback"),
         }
     }
     match &running {
         Some(running) => check_changes(&running.build.versions, &new.build.versions, "update", allow)?,
-        None => run.said("its versions aren't known either, so check whether glassdeckd, the app or the library need updating too"),
+        None => run.said("its versions are unknown too, so check whether glassdeckd, the app or the library need updating too"),
     }
     if new.build.commit.ends_with("-changed") {
         run.said(format!("{} has changes that weren't committed", new.build));
@@ -453,7 +453,7 @@ pub fn update_accepted(
     let mut run = Run::start(Stage::Checking, on_event);
     let still_offered = keyboard.running().and_then(|reported| {
         let now = offer(store, &new.build, &reported, glassdeckd)?;
-        ensure!(now == Offer::Update(accepted.clone()), "the keyboard or its update has changed since you chose to update");
+        ensure!(now == Offer::Update(accepted.clone()), "the keyboard or the update changed after you chose to update");
         Ok(())
     });
     let result = still_offered.and_then(|()| try_update(keyboard, store, new, accepted.allows(), waits, &mut run));
@@ -489,7 +489,7 @@ pub fn check_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, on
 
 fn try_check_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, run: &mut Run) -> Result<()> {
     let history = store.history()?;
-    let trying = history.trying.as_ref().context("there's no update to check")?;
+    let trying = history.trying.as_ref().context("no update to check")?;
     let update = store.load(&trying.build)?.with_context(|| format!("build {} isn't saved any more", trying.build))?;
     finish(keyboard, store, &update.build, history, waits, run)
 }
@@ -503,7 +503,7 @@ pub fn send_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, on_
 
 fn try_send_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, run: &mut Run) -> Result<()> {
     let history = store.history()?;
-    let trying = history.trying.as_ref().context("there's no update to send again")?;
+    let trying = history.trying.as_ref().context("no update to send again")?;
     let update = store.load(&trying.build)?.with_context(|| format!("build {} isn't saved any more", trying.build))?;
     check_backup(keyboard)?;
     install(keyboard, store, &update, history, waits, run)
@@ -639,7 +639,7 @@ fn confirm(keyboard: &mut impl Keyboard, wanted: &Build, run_before: Option<&str
             last = now;
         }
         if start.elapsed() >= waits.confirm {
-            bail!("it wasn't confirmed within {} minutes. The last check said: {why}", waits.confirm.as_secs() / 60);
+            bail!("couldn't confirm that build {wanted} is running within {} minutes. Result of the last check: {why}", waits.confirm.as_secs() / 60);
         }
         sleep(waits.poll);
     }
@@ -945,7 +945,7 @@ mod tests {
 
         let mut changed = Fake::saying([says(&report(&other, "2", RunState::Up))]);
         let failure = update_accepted(&mut changed, &store, &new, &accepted, None, NOW, &mut |_| {}).unwrap_err();
-        assert!(failure.nothing_changed() && text(&failure).contains("has changed"), "{failure:?}");
+        assert!(failure.nothing_changed() && text(&failure).contains("changed after you chose"), "{failure:?}");
         let mut full = Fake { full: true, ..Fake::saying([says(&before)]) };
         assert!(update_accepted(&mut full, &store, &new, &accepted, None, NOW, &mut |_| {}).unwrap_err().nothing_changed());
         assert!(changed.uploads.is_empty() && full.uploads.is_empty() && store.history().unwrap() == History::default());
@@ -978,6 +978,9 @@ mod tests {
 
         let mut cut_off = Fake { upload_fails: true, ..Fake::saying([says(&before)]) };
         assert!(rollback(&mut cut_off, &store, Allow::default(), NOW, &mut |_| {}).is_err());
+        let mut stays_down = Fake::saying([says(&before)]);
+        let error = text(&rollback(&mut stays_down, &store, Allow::default(), NOW, &mut |_| {}).unwrap_err());
+        assert!(error.contains(&format!("couldn't confirm that build {} is running", old.build)), "{error}");
         let mut works = Fake::saying([says(&before), says(&report(&old, "2", RunState::Up))]);
         rollback(&mut works, &store, Allow::default(), NOW, &mut |_| {}).unwrap();
         assert_eq!((works.uploads.len(), store.history().unwrap().worked), (1, vec![old.build.id.clone()]));
@@ -1012,7 +1015,7 @@ mod tests {
         };
         assert!(refused(&store, before.clone(), &new, false).contains("no finished backup"));
         assert!(refused(&store, before.clone(), &new, true).contains("isn't saved"));
-        assert!(refused(&store, Some(Reported::Nothing), &new, true).contains("isn't known"));
+        assert!(refused(&store, Some(Reported::Nothing), &new, true).contains("is unknown"));
         assert!(refused(&store, before, &package("new", other), true).contains("built together"));
         let older = package("older", other);
         store.save(&older).unwrap();

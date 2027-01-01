@@ -57,7 +57,7 @@ impl fmt::Display for ImageProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::CantOpen => "couldn't open the picture",
-            Self::NotAPicture => "the file isn't a picture that Glassdeck reads",
+            Self::NotAPicture => "the file isn't a picture that Glassdeck can read",
         })
     }
 }

@@ -48,7 +48,7 @@ const MAX_INPUT_WORDS: u32 = 16 * 1024;
 /// How many words `input_words` gives for a canvas. An error means Murrine can't draw it.
 /// Must come before anything touches the GPU, as a failed draw counts as a driver failure.
 pub fn input_word_count(canvas: &Canvas, scripted: bool) -> Result<u32> {
-    ensure!(scripted || canvas.inputs.is_empty(), "it has inputs, but no keyboard.luau to write them");
+    ensure!(scripted || canvas.inputs.is_empty(), "it has inputs, but no keyboard.luau to set them");
     canvas
         .inputs
         .iter()

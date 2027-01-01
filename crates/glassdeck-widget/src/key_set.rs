@@ -374,7 +374,7 @@ mod tests {
             ("action('go', 'Go')", "script.keys.go.on_pressed(function() end)", "script.keys is now script.actions"),
             ("action('go', 'Go')", "for id, key in script.keys do end", "script.keys is now script.actions"),
             ("action('go', 'Go')", "for id, key in pairs(script.keys) do end", "script.keys is now script.actions"),
-            ("action('go', 'Go')", "script.on_nothing(function() end)", "on_nothing isn't an event this script has"),
+            ("action('go', 'Go')", "script.on_nothing(function() end)", "unknown event on_nothing"),
             ("action('go', 'Go')", "script.send('KC_F13')", "script.send is now keyboard.send"),
             ("action('go', 'Go')", "script.hold('KC_F13')", "script.hold is now keyboard.hold"),
             ("action('go', 'Go')", "script.release('KC_F13')", "script.release is now keyboard.release"),
@@ -515,7 +515,7 @@ mod tests {
         let (_scratch, installed) = key_set("unknown", CONFIG, PLAY);
         let mut unknown = KeySet::start(installed, no_print());
         let _ = unknown.show(vec![shown(1, "rewind", "#ff0000")]);
-        assert!(unknown.error().is_some_and(|e| e.message.contains("no action or visual rewind")));
+        assert!(unknown.error().is_some_and(|e| e.message.contains("unknown action or visual rewind")));
         let (_scratch, installed) = key_set("undeclared", CONFIG, "script.actions.rewind.on_draw(function() end)");
         assert!(KeySet::start(installed, no_print()).error().is_some_and(|e| e.message.contains("script.actions.rewind isn't an action config.luau declares with action(...) (it declares: play, shift)")));
     }

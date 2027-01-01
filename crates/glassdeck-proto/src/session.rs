@@ -87,11 +87,11 @@ impl fmt::Display for SessionError {
             Self::EndWithoutStream => write!(f, "StreamEnd received with no stream open"),
             Self::WrongStream { current, got } => write!(f, "message for stream {got} while stream {current} is open"),
             Self::ProbeWhileStreaming => write!(f, "clock probe received while a stream is open"),
-            Self::UnexpectedReply => write!(f, "replies only travel from receiver to sender"),
-            Self::HostEventToKeyboard => write!(f, "a HostEvent only travels from the keyboard to the host"),
-            Self::CanvasFrameToKeyboard => write!(f, "a canvas frame only travels from the keyboard to the host"),
-            Self::ScriptLogToKeyboard => write!(f, "a script log only travels from the keyboard to the host"),
-            Self::LayersRunningToKeyboard => write!(f, "which layers run only travels from the keyboard to the host"),
+            Self::UnexpectedReply => write!(f, "only the receiver can send a reply"),
+            Self::HostEventToKeyboard => write!(f, "only the keyboard can send a HostEvent"),
+            Self::CanvasFrameToKeyboard => write!(f, "only the keyboard can send a canvas frame"),
+            Self::ScriptLogToKeyboard => write!(f, "only the keyboard can send a script log"),
+            Self::LayersRunningToKeyboard => write!(f, "only the keyboard can send which layers run"),
         }
     }
 }

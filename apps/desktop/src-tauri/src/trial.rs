@@ -178,12 +178,12 @@ pub fn try_package<'a>(root: &Path, id: &QualifiedId, saved: bool, slang: impl F
             let mut manifest = library::read_manifest(&folder)?;
             manifest.insert("api".into(), serde_json::json!(API.to_string()));
             library::write_manifest(&folder, &manifest)?;
-            println!("{id} works, so it's for API {API} now");
+            println!("{id} works with API {API}, so its manifest.json now has that version");
         }
         Trial::Works => {}
         Trial::Crashed(error) => {
             if let Some(found) = found {
-                println!("Blocked: {id} was made for API {}, and crashed: {error}", found.made_for);
+                println!("Blocked: {id}, made for API {}, crashed: {error}", found.made_for);
                 block(&list_file(root), found.crashed(&error))?;
             }
         }
@@ -194,7 +194,7 @@ pub fn try_package<'a>(root: &Path, id: &QualifiedId, saved: bool, slang: impl F
 
 fn block(file: &Path, blocked: Blocked) -> Result<()> {
     let mut list = BlockList::open(file).unwrap_or_else(|e| {
-        eprintln!("error: forgetting which packages crashed: {e:#}");
+        eprintln!("error: couldn't read the list of crashed packages, so none are blocked: {e:#}");
         BlockList::empty(file.to_owned())
     });
     if list.add(blocked) {

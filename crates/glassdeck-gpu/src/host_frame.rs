@@ -29,7 +29,7 @@ pub fn step_of(fields: &[InputField], frame: &CanvasFrame) -> Result<Step> {
     let mut changes = Values::new();
     for InputWords { input, words } in &frame.inputs {
         let field = fields.get(usize::from(*input)).with_context(|| format!("the keyboard sent input {input} of a canvas with {}", fields.len()))?;
-        ensure!(words.len() == field.kind.words() as usize, "the keyboard sent {} words for {}, which takes {}", words.len(), field.name, field.kind.words());
+        ensure!(words.len() == field.kind.words() as usize, "the keyboard sent {} words for {}, which needs {}", words.len(), field.name, field.kind.words());
         let floats = || words.iter().map(|word| f32::from_bits(*word)).collect();
         let value = match field.kind {
             InputKind::Float { .. } => InputValue::Float(floats()),
@@ -71,7 +71,7 @@ mod tests {
     fn inputs_the_canvas_doesnt_have_are_refused() {
         let frame = |input, words: Vec<u32>| CanvasFrame { seconds: 0.0, delta: 0.0, index: 0, inputs: vec![InputWords { input, words }] };
         assert!(step_of(&fields(), &frame(3, vec![1])).unwrap_err().to_string().contains("input 3 of a canvas with 3"));
-        assert!(step_of(&fields(), &frame(0, vec![1, 2])).unwrap_err().to_string().contains("2 words for tint, which takes 3"));
+        assert!(step_of(&fields(), &frame(0, vec![1, 2])).unwrap_err().to_string().contains("2 words for tint, which needs 3"));
         assert!(step_of(&fields(), &frame(1, vec![])).is_err());
     }
 }

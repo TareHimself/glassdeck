@@ -27,7 +27,7 @@ pub(crate) fn problems_in(text: &str) -> Vec<TypeProblem> {
         match (problem_start(line), problems.last_mut()) {
             (Some(problem), _) => problems.push(problem),
             (None, Some(last)) => last.message.extend(["\n", line]),
-            (None, None) => unreachable!("the wrapper starts with a problem's place, not {line:?}"),
+            (None, None) => unreachable!("the type checker's output must start with a file and line, not {line:?}"),
         }
     }
     for problem in &mut problems {

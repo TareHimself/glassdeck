@@ -117,11 +117,11 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::Versions => {
             let mut bridge = Bridge::open()?;
             print!("{}", bridge::versions(&mut bridge)?.describe());
-            println!("own backup: {}", if bridge::has_backup(&mut bridge)? { "finished" } else { "not there, so glassdeck-bootstrap won't install" });
+            println!("own backup: {}", if bridge::has_backup(&mut bridge)? { "finished" } else { "missing, so glassdeck-bootstrap won't install" });
             match bridge::running(&mut bridge)? {
-                Reported::Nothing => println!("glassdeck: it doesn't say"),
+                Reported::Nothing => println!("glassdeck: unknown"),
                 Reported::Unreadable(why) => println!("glassdeck: unreadable ({why})"),
-                Reported::Running(running) => println!("glassdeck: build {} ({:?} when it last said)", running.build, running.state),
+                Reported::Running(running) => println!("glassdeck: build {} (last reported as {:?})", running.build, running.state),
             }
         }
         KeyboardCommand::Update { package, no_rollback, installing } => {
@@ -142,7 +142,7 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::Logs { lines } => {
             for log in bridge::logs(&mut Bridge::open()?, lines)? {
                 match log.tail {
-                    None => println!("===== {}: not there", log.path),
+                    None => println!("===== {}: missing", log.path),
                     Some((lines, total)) => {
                         println!("===== {} (last {} of {total} lines)", log.path, lines.len());
                         for line in lines {
@@ -155,7 +155,7 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::Install { ipk } => {
             let package = Package::read(&ipk)?;
             if let Pickup::Unknown(_) = bridge::install(&mut Bridge::open()?, &package, notes)? {
-                bail!("the install isn't confirmed; look at `glassdeck keyboard logs`");
+                bail!("couldn't confirm the install; see `glassdeck keyboard logs`");
             }
         }
         KeyboardCommand::Probe { package, out } => {

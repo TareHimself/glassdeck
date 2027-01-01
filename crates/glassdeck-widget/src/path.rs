@@ -28,7 +28,7 @@ struct Reach(f64);
 impl FromLua for Reach {
     fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
         let number = f64::from_lua(value, lua)?;
-        if within_reach(number) { Ok(Self(number)) } else { Err(mlua::Error::runtime(format!("{number} isn't between -{MAX_REACH} and {MAX_REACH}"))) }
+        if within_reach(number) { Ok(Self(number)) } else { Err(mlua::Error::runtime(format!("{number} must be between -{MAX_REACH} and {MAX_REACH}"))) }
     }
 }
 
@@ -204,7 +204,7 @@ impl UserData for LuaPath {
         });
         methods.add_function("arc", |lua, (this, At(centre), Reach(r), Reach(from), Reach(to)): (AnyUserData, At, Reach, Reach, Reach)| {
             if r <= 0.0 {
-                return Err(mlua::Error::runtime(format!("path:arc: radius {r} isn't above 0")));
+                return Err(mlua::Error::runtime(format!("path:arc: the radius must be above 0, not {r}")));
             }
             // kurbo measures from 3 o'clock, turning clockwise on a screen whose y runs down
             let sweep = without_extra_turns(to - from);
@@ -236,7 +236,7 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
     make(
         lua.create_function(|lua, (At(centre), Reach(r)): (At, Reach)| {
             if r <= 0.0 {
-                return Err(mlua::Error::runtime(format!("path.circle: radius {r} isn't above 0")));
+                return Err(mlua::Error::runtime(format!("path.circle: the radius must be above 0, not {r}")));
             }
             LuaPath::new(lua, Circle::new(centre, r).to_path(ARC_TOLERANCE))
         })
@@ -246,7 +246,7 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
     make(
         lua.create_function(|lua, (At(at), Extent(w, h), radius): (At, Extent, Option<Reach>)| {
             if w <= 0.0 || h <= 0.0 {
-                return Err(mlua::Error::runtime(format!("path.rect: {w} by {h} isn't above 0 both ways")));
+                return Err(mlua::Error::runtime(format!("path.rect: width and height must be above 0, not {w} by {h}")));
             }
             let radius = radius.map_or(0.0, |Reach(radius)| radius).clamp(0.0, w.min(h) / 2.0);
             LuaPath::new(lua, RoundedRect::from_rect(Rect::new(at.x, at.y, at.x + w, at.y + h), radius).to_path(ARC_TOLERANCE))
@@ -276,11 +276,11 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
             if data.len() > MAX_SVG_DATA {
                 return Err(mlua::Error::runtime(format!("path.svg: path data can be up to {MAX_SVG_DATA} characters, not {}", data.len())));
             }
-            let too_big = || mlua::Error::runtime(format!("path.svg: the path goes past {MAX_REACH}"));
+            let too_big = || mlua::Error::runtime(format!("path.svg: the path can't go past {MAX_REACH}"));
             if !svg_numbers_fit(&data) {
                 return Err(too_big());
             }
-            let path = BezPath::from_svg(&data).map_err(|e| mlua::Error::runtime(format!("path.svg: that isn't SVG path data: {e}")))?;
+            let path = BezPath::from_svg(&data).map_err(|e| mlua::Error::runtime(format!("path.svg: invalid SVG path data: {e}")))?;
             if is_within_reach(&path) { LuaPath::new(lua, path) } else { Err(too_big()) }
         })
         .lua_context("creating path.svg")?,

@@ -32,7 +32,7 @@ pub struct Offer {
 
 impl Offer {
     pub fn parse(text: &str) -> Result<Self> {
-        let sdp = SdpOffer::from_sdp_string(text).map_err(|e| anyhow!("the offer isn't SDP: {e}"))?;
+        let sdp = SdpOffer::from_sdp_string(text).map_err(|e| anyhow!("the offer isn't valid SDP: {e}"))?;
         let offers = |name: &str| text.lines().any(|line| line.starts_with("a=rtpmap:") && line.to_ascii_uppercase().contains(&format!(" {name}/90000")));
         Ok(Self { sdp, h264: offers("H264"), hevc: offers("H265") })
     }
@@ -162,7 +162,7 @@ impl<W: Watching> Session<W> {
             match self.rtc.poll_output()? {
                 Output::Timeout(at) => return Ok(Some(at)),
                 Output::Transmit(datagram) => {
-                    let socket = sockets.iter().find(|s| s.local_addr().is_ok_and(|a| a == datagram.source)).context("no socket for a datagram's source")?;
+                    let socket = sockets.iter().find(|s| s.local_addr().is_ok_and(|a| a == datagram.source)).context("no socket for the datagram's source address")?;
                     socket.send_to(&datagram.contents, datagram.destination).await?;
                 }
                 Output::Event(Event::MediaAdded(media)) if media.kind == MediaKind::Video => {

@@ -154,7 +154,7 @@ impl Kind {
         match (self, value) {
             (Self::Color { .. }, OptionValue::Color(_)) | (Self::Toggle { .. }, OptionValue::Bool(_)) => None,
             (Self::Range { min, max, .. }, OptionValue::Number(n)) => {
-                (!(min..=max).contains(&n)).then(|| format!("{n} is outside {min} to {max}"))
+                (!(min..=max).contains(&n)).then(|| format!("{n} must be between {min} and {max}"))
             }
             (Self::Number { min, max, .. }, OptionValue::Number(n)) => {
                 let low = min.is_some_and(|min| *n < min);
@@ -285,7 +285,7 @@ impl Panel {
     }
 
     fn why_gone(&self, path: &str) -> String {
-        if self.is_secret(path) { format!("{path}: it's a secret, which a theme can't hold") } else { format!("{path}: there's no such option any more") }
+        if self.is_secret(path) { format!("{path}: it's a secret, which can't be in a theme") } else { format!("{path}: this option doesn't exist any more") }
     }
 
     /// Which options and secrets exist, and the options' kinds: what every run must keep the same.
@@ -465,7 +465,7 @@ fn check_key(key: &str) -> Result<()> {
     let starts = chars.next().is_some_and(|c| c.is_ascii_lowercase() || c == '_');
     ensure!(
         starts && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
-        "{key:?} isn't a key: lowercase letters, digits and _, not starting with a digit"
+        "{key:?} isn't a valid key. Use lowercase letters, digits and _, and don't start with a digit"
     );
     Ok(())
 }
@@ -498,7 +498,7 @@ impl OptionValue {
         Ok(match (kind, json) {
             (Kind::Color { .. }, serde_json::Value::String(s)) => Self::Color(parse_color(s)?),
             (Kind::Range { .. } | Kind::Number { .. }, serde_json::Value::Number(n)) => {
-                Self::Number(n.as_f64().context("a number JSON can't hold")?)
+                Self::Number(n.as_f64().context("this number can't be written as JSON")?)
             }
             (Kind::Toggle { .. }, serde_json::Value::Bool(b)) => Self::Bool(*b),
             (Kind::Text { .. } | Kind::Choice { .. }, serde_json::Value::String(s)) => Self::Text(s.clone()),
@@ -559,7 +559,7 @@ fn read_table(items: &[Item], table: &Table, within: &str, values: &mut Values) 
                 values.insert(path, read);
             }
             (Some(Item::Section { items, .. }), Value::Table(section)) => read_table(items, &section, &format!("{path}."), values)?,
-            (Some(Item::Section { .. }), value) => return Err(format!("the options {path} need a table, not a {}", type_name(&value))),
+            (Some(Item::Section { .. }), value) => return Err(format!("the options {path} must be a table, not a {}", type_name(&value))),
             _ => {
                 let known: Vec<&str> = items.iter().filter_map(Item::key).collect();
                 let known = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
@@ -722,7 +722,7 @@ impl UserData for Field {
                         *alpha = b;
                         Ok(())
                     }
-                    other => Err(format!("takes a boolean, not a {}", other.type_name())),
+                    other => Err(format!("must be a boolean, not a {}", other.type_name())),
                 },
                 other => Err(format!("doesn't apply to a {} option", other.name())),
             }),
@@ -734,19 +734,19 @@ fn number(value: &Value) -> Result<f64, String> {
     match value {
         Value::Number(n) => Ok(*n),
         Value::Integer(n) => Ok(*n as f64),
-        other => Err(format!("takes a number, not a {}", other.type_name())),
+        other => Err(format!("must be a number, not a {}", other.type_name())),
     }
 }
 
 fn positive(value: &Value) -> Result<f64, String> {
     let n = number(value)?;
-    if n > 0.0 { Ok(n) } else { Err(format!("takes a number above 0, not {n}")) }
+    if n > 0.0 { Ok(n) } else { Err(format!("must be a number above 0, not {n}")) }
 }
 
 fn text(value: &Value) -> Result<String, String> {
     match value {
         Value::String(s) => s.to_str().map(|s| s.to_owned()).map_err(|e| e.to_string()),
-        other => Err(format!("takes a string, not a {}", other.type_name())),
+        other => Err(format!("must be a string, not a {}", other.type_name())),
     }
 }
 
@@ -1010,17 +1010,17 @@ fn finish(items: Vec<Built>, state: &State) -> Vec<Item> {
 fn check_kind(option: &OptionItem) -> Result<()> {
     match &option.kind {
         Kind::Range { default, min, max, .. } => {
-            ensure!(min < max, "its range {min} to {max} is empty");
+            ensure!(min < max, "its max {max} must be above its min {min}");
             ensure!((min..=max).contains(&default), "its default {default} is outside {min} to {max}");
         }
         Kind::Number { default, min, max, .. } => {
             if let (Some(min), Some(max)) = (min, max) {
-                ensure!(min <= max, "its limits {min} to {max} are the wrong way round");
+                ensure!(min <= max, "its max {max} can't be below its min {min}");
             }
             ensure!(option.kind.refuses(&option.kind.default_value()).is_none(), "its default {default} is outside its limits");
         }
         Kind::Choice { default, values } => {
-            ensure!(!values.is_empty(), "it has no values to choose from");
+            ensure!(!values.is_empty(), "it needs at least one value to choose from");
             let unique: BTreeSet<&String> = values.iter().collect();
             ensure!(unique.len() == values.len(), "a value is listed twice");
             ensure!(values.contains(default), "its default {default:?} isn't one of {}", values.join(", "));
@@ -1324,10 +1324,10 @@ mod tests {
         assert!(error(r#"option("a", field.range(5, 0, 1))"#).contains("default 5 is outside 0 to 1"));
         assert!(error(r#"option("a", field.toggle(true):step(1))"#).contains(":step: doesn't apply to a toggle option"));
         assert!(error(r#"option("a", field.toggle(true)) option("a", field.toggle(false))"#).contains("a is declared twice"));
-        assert!(error(r#"option("Bad", field.toggle(true))"#).contains("isn't a key"));
+        assert!(error(r#"option("Bad", field.toggle(true))"#).contains("isn't a valid key"));
         assert!(error(r#"option("a", field.toggle(current.b))"#).contains("current.b isn't declared yet"));
         assert!(error(r#"option("c", field.choice("x", { "y" }))"#).contains("isn't one of y"));
-        assert!(error(r#"option("c", field.color("red"))"#).contains("field.color: a colour is a Color"));
+        assert!(error(r#"option("c", field.color("red"))"#).contains("field.color: a colour must be a Color"));
         assert!(error(r#"option("c", color("red"))"#).contains("attempt to call a table value"));
         let clock = error("local t = os.clock()");
         assert!(clock.contains("attempt to index nil"), "the VM has no clock: {clock}");
@@ -1390,7 +1390,7 @@ mod tests {
         let read = error(r#"section("a", function() secret("token") end) option("x", field.toggle(current.a.token ~= nil))"#);
         assert!(read.contains("current.a.token is a secret"), "{read}");
         assert!(error(r#"secret("token", "Token", "hunter2")"#).contains("a secret has no default"));
-        assert!(error(r#"secret("token", field.text("hunter2"))"#).contains("secret token: the label takes a string"));
+        assert!(error(r#"secret("token", field.text("hunter2"))"#).contains("secret token: the label must be a string"));
         assert!(error(r#"option("token", field.toggle(true)) secret("token")"#).contains("token is declared twice"));
     }
 
@@ -1416,7 +1416,7 @@ mod tests {
     fn a_stored_value_at_a_secrets_path_is_dropped_without_showing_it() {
         let panel = OptionsScript::new(WEATHER).first_pass().unwrap();
         let resolved = panel.resolve(&Values::from([("account.token".to_owned(), OptionValue::Text("hunter2".into()))]));
-        assert_eq!(resolved.dropped, ["account.token: it's a secret, which a theme can't hold"]);
+        assert_eq!(resolved.dropped, ["account.token: it's a secret, which can't be in a theme"]);
         assert!(!resolved.values.contains_key("account.token"));
         let stored = serde_json::Map::from_iter([("account.token".to_owned(), serde_json::json!("hunter2"))]);
         assert_eq!(panel.resolve_stored(&stored), resolved);
@@ -1521,7 +1521,7 @@ mod tests {
         assert!(refused("action('a', 'A', nil, function() secret('token') end)").contains("can't have secrets"));
         assert!(refused("action('a', 'A') action('a', 'A')").contains("declared twice"));
         assert!(refused("section('s', function() action('a', 'A') end)").contains("inside a section"));
-        assert!(refused("action('vol-up', 'Up')").contains("isn't a key"));
+        assert!(refused("action('vol-up', 'Up')").contains("isn't a valid key"));
         assert!(OptionsScript::new("action('a', 'A')").first_pass().is_err(), "only key sets have actions");
     }
 

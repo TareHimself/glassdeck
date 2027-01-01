@@ -23,14 +23,14 @@ const RANDOM_ID: &str = "/proc/sys/kernel/random/uuid";
 /// The PC opened the Link over USB, so this build's USB works.
 pub fn report_pc_connected() {
     if let Err(e) = fs::write(PC_CONNECTED, "") {
-        eprintln!("error: can't say the PC connected, so a build that was just installed isn't confirmed: {e}");
+        eprintln!("error: recording that the PC connected: {e}; a new build stays unconfirmed");
     }
 }
 
 /// Without this, an update can't be confirmed, but everything else works.
 pub fn report() {
     if let Err(e) = start() {
-        eprintln!("error: can't say which build is running: {e:#}");
+        eprintln!("error: recording which build is running: {e:#}");
     }
 }
 
@@ -54,7 +54,7 @@ fn start() -> Result<()> {
     thread::Builder::new().name("running".into()).spawn(move || {
         thread::sleep(UP_AFTER);
         if let Err(e) = write(&Running { state: RunState::Up, ..running }) {
-            eprintln!("error: can't say this build is up: {e:#}");
+            eprintln!("error: recording that this build is running: {e:#}");
         }
     })?;
     Ok(())

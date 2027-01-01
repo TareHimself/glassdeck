@@ -50,7 +50,7 @@ pub fn start_usb_link(function: &Path) -> Result<Arc<UsbSessions>> {
 fn write_whole(ep0: &mut File, blob: &[u8], what: &str) -> Result<()> {
     let written = ep0.write(blob).with_context(|| format!("writing {what}"))?;
     if written != blob.len() {
-        bail!("FunctionFS took {written} of the {} bytes of {what}", blob.len());
+        bail!("FunctionFS accepted {written} of the {} bytes of {what}", blob.len());
     }
     Ok(())
 }

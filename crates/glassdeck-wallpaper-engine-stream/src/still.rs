@@ -11,7 +11,7 @@ const QUALITY: u8 = 80;
 /// The item's preview (JPEG, PNG or the first frame of a GIF) as a JPEG at most `WIDTH` wide.
 pub fn of(item: &Item) -> Result<Vec<u8>> {
     let project = item.project()?;
-    let name = project.preview.context("its project.json names no preview")?;
+    let name = project.preview.context("its project.json has no preview")?;
     let path = item.dir.join(name);
     let picture = image::ImageReader::open(&path)
         .with_context(|| format!("opening {}", path.display()))?

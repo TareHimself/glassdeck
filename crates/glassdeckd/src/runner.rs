@@ -90,7 +90,7 @@ impl Outcome {
         match self {
             Self::Finished => "finished".to_owned(),
             Self::Failed(why) => format!("failed: {why}"),
-            Self::LinkLost => "cut off: the keyboard disconnected; it starts again when it's back".to_owned(),
+            Self::LinkLost => "stopped because the keyboard disconnected; it starts again when the keyboard is back".to_owned(),
         }
     }
 }
@@ -496,7 +496,7 @@ impl Loop {
                 RunnerEffect::BackgroundEnded { worker, outcome } => match outcome {
                     Outcome::Finished => println!("Background {worker} finished"),
                     Outcome::Failed(why) => eprintln!("error: background {worker} failed: {why}"),
-                    Outcome::LinkLost => println!("Background {worker} cut off: it starts again when the keyboard is back"),
+                    Outcome::LinkLost => println!("Background {worker} stopped because the keyboard disconnected; it starts again when the keyboard is back"),
                 },
             }
         }
@@ -530,7 +530,7 @@ impl Loop {
     }
 
     fn relay_attached(&mut self, id: u64, name: &StreamName) -> Result<()> {
-        let (tapped, frames) = self.parts.attachments.tap_link(name).with_context(|| format!("no stream {name} is attached"))?;
+        let (tapped, frames) = self.parts.attachments.tap_link(name).with_context(|| format!("stream {name} isn't attached"))?;
         let stopped = Arc::new(AtomicBool::new(false));
         let (uplink, events, ending) = (Arc::clone(&self.parts.uplink), self.events.clone(), Arc::clone(&stopped));
         let cut = self.parts.attachments.cut_reasons(&tapped);
@@ -580,7 +580,7 @@ fn forward_attached(
     }
     match stopped.load(Ordering::Relaxed) {
         true => Outcome::Finished,
-        false => Outcome::Failed(cut_reason().unwrap_or_else(|| "it stopped feeding the keyboard".to_owned())),
+        false => Outcome::Failed(cut_reason().unwrap_or_else(|| "it stopped sending to the keyboard".to_owned())),
     }
 }
 

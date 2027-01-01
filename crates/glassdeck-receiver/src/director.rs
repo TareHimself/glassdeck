@@ -147,7 +147,7 @@ impl Director {
         fs::create_dir_all(&parts.state).with_context(|| format!("creating the state folder {}", parts.state.display()))?;
         let remembered = match start {
             Start::Remembered => read_recent(&parts.state).unwrap_or_else(|e| {
-                eprintln!("error: forgetting the remembered background: {e:#}");
+                eprintln!("error: reading the saved background: {e:#}; starting with the built-in one");
                 None
             }),
             Start::Bare => None,
@@ -228,7 +228,7 @@ impl Director {
         if let Some(HostScript { name, script, .. }) = &self.script
             && let Err(e) = script.send_everything()
         {
-            eprintln!("error: asking the script of {name} for every input: {e:#}");
+            eprintln!("error: getting every input from the script of {name}: {e:#}");
         }
         self.host_pictures = Some(pictures);
     }
@@ -444,7 +444,7 @@ impl Director {
         let path = self.parts.packages.join(name.file_name());
         let board = Arc::new(Board::open(&path)?);
         if let Some(error) = self.parts.blocked.error(&board) {
-            bail!("it isn't run, because it crashed before: {error}");
+            bail!("it doesn't run, because it crashed before: {error}");
         }
         let mailbox = self.parts.mailboxes.open();
         let feed = mailbox.feed();
@@ -455,11 +455,11 @@ impl Director {
         if let Some(payload) = &self.background_data
             && let Err(e) = background.deliver(payload)
         {
-            eprintln!("error: handing {} its data: {e:#}", board.id());
+            eprintln!("error: sending {} its data: {e:#}", board.id());
         }
         for (message, payload) in &self.background_states {
             if let Err(e) = background.deliver_message(*message, payload) {
-                eprintln!("error: handing {} message {message}: {e:#}", board.id());
+                eprintln!("error: sending {} message {message}: {e:#}", board.id());
             }
         }
         self.follow(handover::Event::Expect(Playing {
@@ -509,7 +509,7 @@ impl Director {
         let board = Board::open(&path)?;
         ensure!(matches!(board.manifest().kind, glassdeck_package::Kind::Background(Content::Canvas(_))), "only a canvas can be drawn on the host");
         if let Some(error) = self.parts.blocked.error(&board) {
-            bail!("it isn't run, because it crashed before: {error}");
+            bail!("it doesn't run, because it crashed before: {error}");
         }
         self.script_runs += 1;
         let run = self.script_runs;
@@ -520,11 +520,11 @@ impl Director {
         if let Some(payload) = &self.background_data
             && let Err(e) = script.deliver(payload)
         {
-            eprintln!("error: handing {} its data: {e:#}", board.id());
+            eprintln!("error: sending {} its data: {e:#}", board.id());
         }
         for (message, payload) in &self.background_states {
             if let Err(e) = script.deliver_message(*message, payload) {
-                eprintln!("error: handing {} message {message}: {e:#}", board.id());
+                eprintln!("error: sending {} message {message}: {e:#}", board.id());
             }
         }
         self.script = Some(HostScript { run, name: name.clone(), script, board });
@@ -611,11 +611,11 @@ fn read_recent(state: &Path) -> Result<Option<Selection>> {
     match fs::read_to_string(state.join(RECENT_FILE)) {
         Ok(text) => Selection::read_remembered(&text).map(Some),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).context("reading the remembered background"),
+        Err(e) => Err(e).context("reading the saved background"),
     }
 }
 
 fn write_recent(state: &Path, selection: &Selection) -> Result<()> {
-    whole_file::write(&state.join(RECENT_FILE), selection.remembered().as_bytes()).context("remembering the background")
+    whole_file::write(&state.join(RECENT_FILE), selection.remembered().as_bytes()).context("saving the background")
 }
 

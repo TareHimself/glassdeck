@@ -125,7 +125,7 @@ impl Session {
             let event = match events.recv_timeout(LOOK_EVERY) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => Event::Look,
-                Err(RecvTimeoutError::Disconnected) => bail!("lost glassdeckd's requests"),
+                Err(RecvTimeoutError::Disconnected) => bail!("lost the connection to glassdeckd"),
             };
             match event {
                 Event::Control(Control::Activate) => self.active = true,
@@ -155,7 +155,7 @@ impl Session {
                 println!("Showing {}", item.dir.display());
                 match still::of(item) {
                     Ok(jpeg) => self.sender.still(jpeg)?,
-                    Err(e) => eprintln!("error: no still for {}: {e:#}", item.id),
+                    Err(e) => eprintln!("error: couldn't make a picture of {}: {e:#}", item.id),
                 }
             }
             self.shown = shown;
@@ -277,7 +277,7 @@ impl Drop for HeldProcess {
     fn drop(&mut self) {
         // SAFETY: opened by `open` and closed only here.
         if let Err(e) = unsafe { CloseHandle(self.0) } {
-            eprintln!("error: letting go of Wallpaper Engine's process: {e}");
+            eprintln!("error: closing the handle of Wallpaper Engine's process: {e}");
         }
     }
 }
@@ -291,7 +291,7 @@ impl StreamOut for Out {
             Message::StreamStart(info) => ToHost::StreamStart(StreamFormat { codec: wire_codec(info.codec), width: info.width, height: info.height }),
             Message::Frame(frame) => ToHost::Frame(Frame { seq: frame.seq, time_us: frame.time_us, keyframe: frame.keyframe, payload: frame.payload.clone() }),
             Message::StreamEnd { .. } => ToHost::StreamEnd,
-            other => bail!("the encoder sent {other:?}, which a stream doesn't carry"),
+            other => bail!("the encoder sent {other:?}, which can't go in a stream"),
         };
         self.0.send(&message).context("sending to glassdeckd")
     }

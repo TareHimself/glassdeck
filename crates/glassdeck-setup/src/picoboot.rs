@@ -53,7 +53,7 @@ pub enum Area {
 fn check_rewrite(area: Area, offset: u32, len: usize) -> Result<()> {
     ensure!(
         offset.is_multiple_of(SECTOR) && len == SECTOR as usize && offset <= FLASH_SIZE - SECTOR,
-        "a sector rewrite must be one whole 4 KiB sector inside the 16 MiB chip"
+        "a sector to write must be one whole 4 KiB sector inside the 16 MiB chip"
     );
     let found = if offset < PARTITION_OFFSET as u32 { Area::Firmware } else { Area::Settings };
     ensure!(found == area, "the sector at {offset:#08x} is in the {found:?} part of flash, and this write is only for {area:?}");
@@ -120,7 +120,7 @@ impl BootRom {
                 .endpoints()
                 .find(|e| e.transfer_type() == TransferType::Bulk && e.direction() == dir)
                 .map(|e| e.address())
-                .context("the PICOBOOT interface lacks a bulk endpoint")
+                .context("the PICOBOOT interface has no bulk endpoint")
         };
         let (out_addr, in_addr) = (bulk(Direction::Out)?, bulk(Direction::In)?);
         Ok(Self {
@@ -238,7 +238,7 @@ impl BootRom {
             .with_context(|| format!("the write at {offset:#08x} wasn't acknowledged"))?;
         let back = self.read_flash(offset, SECTOR, |_| {})?;
         if back != data {
-            bail!("the sector at {offset:#08x} reads back differently after writing it");
+            bail!("the sector at {offset:#08x} has different data after writing it");
         }
         Ok(())
     }

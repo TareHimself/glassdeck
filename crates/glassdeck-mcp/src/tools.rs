@@ -88,7 +88,7 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "list",
             description: "List every package in the user's Glassdeck library: widgets, key effects, backgrounds, key sets, controllers and layers. \
-                          One that can't be read says why.",
+                          A package that can't be read comes with the reason.",
             arguments: arguments(&json!({}), &[]),
             writes: Writes::Nothing,
             internet: false,
@@ -110,8 +110,8 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "check",
-            description: "Find mistakes in a package, each with its file and line, or with its key in a layer. Checks one from the library, or a project folder: \
-                          one package, or a folder with packages in it. Nothing is changed.",
+            description: "Find errors in a package, each with its file and line, or with its key in a layer. Checks one from the library, or a project folder: \
+                          one package, or a folder with packages in it. Changes nothing.",
             arguments: arguments(
                 &json!({ "target": { "type": "string", "description": "A library id, such as widget.local.user.clock, or a folder's full path, such as C:\\projects\\my-keys" } }),
                 &["target"],
@@ -121,14 +121,14 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "make",
-            description: "Start a package in a project folder: writes the same starter as the app's New button, which passes `check`. The folder is made if it isn't there. \
-                          Nothing is written over, and the user's library isn't changed.",
+            description: "Start a package in a project folder: writes the same starter as the app's New button, which passes `check`. Creates the folder if it doesn't exist. \
+                          It overwrites nothing and doesn't change the user's library.",
             arguments: arguments(
                 &json!({
                     "folder": folder_argument(),
                     "kind": { "type": "string", "enum": ApiKind::ALL },
                     "title": { "type": "string", "description": "The name the user sees" },
-                    "id": { "type": "string", "description": "A package's id, such as local.user.clock. Left out, it's made from the title" }
+                    "id": { "type": "string", "description": "A package's id, such as local.user.clock. Default: made from the title" }
                 }),
                 &["folder", "kind", "title"],
             ),
@@ -137,8 +137,8 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "copy",
-            description: "Copy packages from the user's library to a project folder with all their files, to change them there. The folder is made if it isn't there. \
-                          If one is in the folder already, nothing is written. The library isn't changed.",
+            description: "Copy packages from the user's library to a project folder with all their files, to change them there. Creates the folder if it doesn't exist. \
+                          If the folder already has one of them, nothing is written. The library isn't changed.",
             arguments: arguments(
                 &json!({ "folder": folder_argument(), "ids": { "type": "array", "items": { "type": "string" }, "description": "Ids from `list`" } }),
                 &["folder", "ids"],
@@ -149,15 +149,15 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "import",
             description: "Put a project folder's packages in the user's library, all or none. The folder is one package, or has packages in it. \
-                          The keyboard only changes once the user applies it, which `ask_to_apply` asks for. If `check` finds mistakes, nothing is imported and you get them. If the user changed or \
-                          deleted something since this folder last had it, nothing is imported and you get what differs: put it in your files, then import again with `replace`.",
+                          The keyboard only changes once the user applies it, which `ask_to_apply` asks for. If `check` finds errors, nothing is imported and you get the errors. If the library's \
+                          version of a package was changed, deleted, or never copied to the folder, nothing is imported and you get the differences: put them in your files, then import again with `replace`.",
             arguments: arguments(
                 &json!({
                     "folder": folder_argument(),
                     "replace": {
                         "type": "object",
                         "additionalProperties": { "type": "string" },
-                        "description": "Only after an import that stopped: the ids it named, each with the revision it gave, to import over that version of the user's"
+                        "description": "Only after an import refused to replace packages: each id it named, with the revision it gave"
                     }
                 }),
                 &["folder"],
@@ -196,11 +196,11 @@ fn picture() -> Tool {
             &json!({
                 "target": package_argument("widget.local.user.clock"),
                 "width": width_argument(),
-                "height": { "type": "integer", "description": "As width" },
+                "height": { "type": "integer", "description": "Same as width" },
                 "options": options_argument(),
                 "keys": keys_argument(PACKAGE_KEYS),
-                "messages": messages_argument("Only for a layer, which is drawn alone on the whole key area: what its keyboard.luau hears, in place of its host.luau. Without any, its host.luau runs"),
-                "seconds": seconds_argument("How long it runs, in real time, before the picture is taken. Left out, 0.2")
+                "messages": messages_argument("Only for a layer, which is drawn alone on the whole key area: the messages to send to its keyboard.luau instead of running its host.luau. Default: none, and its host.luau runs"),
+                "seconds": seconds_argument("How long it runs, in real time, before the picture is taken. Default: 0.2")
             }),
             &["target"],
         ),
@@ -217,16 +217,16 @@ fn keyboard_picture() -> Tool {
                       user last applied, and each part you name replaces that part, in the picture only. Use it to judge looks; `keyboard` gives the same setup as text. Nothing is playing, no script gets secrets, and scripts may use the internet.",
         arguments: arguments(
             &json!({
-                "start_from": { "type": "string", "enum": ["keyboard", "empty"], "description": "keyboard: what the user last applied. empty: a dark background and the plain keys. Left out, keyboard" },
+                "start_from": { "type": "string", "enum": ["keyboard", "empty"], "description": "keyboard: what the user last applied. empty: a dark background and the plain keys. Default: keyboard" },
                 "folder": { "type": "string", "description": "A project folder's full path. Its packages are used before the library's" },
                 "background": chosen_background("Instead of the background", "Where it would run. The picture is the same either way"),
                 "effect": chosen_package("Instead of the key effect"),
                 "widgets": chosen_widgets("Instead of all the widgets, the topmost last. Places and sizes are in keyboard pixels"),
                 "layers": layer_ids("Layer ids, such as layer.local.user.music, top first, all on, instead of the user's stack"),
-                "fn_layers": layer_ids("The same for while Fn is held"),
+                "fn_layers": layer_ids("The same, while Fn is held"),
                 "controlled_on": layer_ids("The user's Controlled layers to turn on, by layer id. They are off otherwise"),
                 "keys": keys_argument("Holding Fn or a Shift changes the keys as on the keyboard"),
-                "seconds": seconds_argument("How long it runs, in real time, before the picture is taken. Left out, 0.2"),
+                "seconds": seconds_argument("How long it runs, in real time, before the picture is taken. Default: 0.2"),
                 "area": {
                     "type": "object",
                     "description": "Only this part, in keyboard pixels, to see it in full detail",
@@ -251,11 +251,11 @@ fn run() -> Tool {
             &json!({
                 "target": package_argument("widget.local.user.clock"),
                 "width": width_argument(),
-                "height": { "type": "integer", "description": "As width" },
+                "height": { "type": "integer", "description": "Same as width" },
                 "options": options_argument(),
                 "keys": keys_argument(PACKAGE_KEYS),
-                "seconds": seconds_argument("How long it runs, in real time. Left out, 1"),
-                "internet": { "type": "boolean", "description": "Whether its scripts can use the internet. Left out, every request fails and says that the internet is off" }
+                "seconds": seconds_argument("How long it runs, in real time. Default: 1"),
+                "internet": { "type": "boolean", "description": "Whether its scripts can use the internet. Default: false, and every request fails" }
             }),
             &["target"],
         ),
@@ -268,15 +268,15 @@ fn test_controller() -> Tool {
     Tool {
         name: "test_controller",
         description: "Test which Controlled key layers a controller turns on, or which of its own sub-layers a layer does: runs its keyboard.luau, sends it the messages you give in place of its host.luau, and says which are on at the start, \
-                      after each message, and when a timer changes them. For a layer, `filled` has the new keys of each dynamic sub-layer that got other ones, with option values by path such as look.size. A layer's keys are drawn and its key sets run, so their mistakes show too. Also gives what it printed and the error that stopped it. Works in a project folder. Nothing on the keyboard changes.",
+                      after each message, and when a timer changes them. For a layer, `filled` has the new keys of each dynamic sub-layer that got other ones, with option values by path such as look.size. A layer's keys are drawn and its key sets run, so their errors show too. Also gives what it printed and the error that stopped it. Works in a project folder. Nothing on the keyboard changes.",
         arguments: arguments(
             &json!({
                 "target": package_argument("controller.local.user.my-keys"),
-                "layers": { "type": "array", "items": { "type": "string" }, "description": "The names of the Controlled layers it can switch, such as Music. Left out, those of the setup the user last applied. Not for a layer" },
-                "messages": messages_argument("In the order it hears them"),
-                "seconds": seconds_argument("How long it runs, in real time. Left out, until right after the last message"),
+                "layers": { "type": "array", "items": { "type": "string" }, "description": "The names of the Controlled layers it can switch, such as Music. Default: those of the setup the user last applied. Not for a layer" },
+                "messages": messages_argument("In the order it gets them"),
+                "seconds": seconds_argument("How long it runs, in real time. Default: until right after the last message"),
                 "host": { "type": "boolean", "description": "Runs its real host.luau too, which sees the app that is in front on the user's PC" },
-                "internet": { "type": "boolean", "description": "Only with host: whether host.luau can use the internet. Left out, every request fails and says that the internet is off" }
+                "internet": { "type": "boolean", "description": "Only with host: whether host.luau can use the internet. Default: false, and every request fails" }
             }),
             &["target"],
         ),
@@ -315,9 +315,9 @@ fn ask_to_apply() -> Tool {
         arguments: arguments(
             &json!({
                 "layers": stack("The whole stack of key layers, topmost first. [] for none"),
-                "fn_layers": stack("The same for while Fn is held"),
+                "fn_layers": stack("The same, while Fn is held"),
                 "controller": { "type": ["string", "null"], "description": "A controller's id, or null for none" },
-                "background": chosen_background("Instead of the background", "Where it runs. Left out, a canvas stays where the user's background runs now, and a picture or video goes on the keyboard. Only a canvas from the library can run on the pc"),
+                "background": chosen_background("Instead of the background", "Where it runs. Default: where the user's background runs now for a canvas, and the keyboard for a picture or video. Only a canvas from the library can run on the pc"),
                 "effect": or_null(chosen_package("Instead of the key effect, or null for none")),
                 "widgets": chosen_widgets("Instead of all the widgets. Places and sizes are in keyboard pixels, and widgets can't overlap. [] for none")
             }),
@@ -358,7 +358,7 @@ fn or_null(mut schema: Value) -> Value {
     schema
 }
 
-const PACKAGE_KEYS: &str = "For a key set, a key's id in that set, such as play. For a layer, the keyboard's keys. Left out, a key effect gets J held";
+const PACKAGE_KEYS: &str = "For a key set, a key's id in that set, such as play. For a layer, the keyboard's keys. Default: J held, for a key effect";
 
 fn package_argument(example: &str) -> Value {
     json!({ "type": "string", "description": format!("A library id, such as {example}, or the full path of one package's folder") })
@@ -369,8 +369,8 @@ fn messages_argument(description: &str) -> Value {
         "type": "object",
         "properties": {
             "message": { "type": "string", "description": "Its name in bridge.luau, such as focus" },
-            "value": { "description": "What it carries, as bridge.luau says. null for an optional value that isn't there, \"#ff8800\" for a Color, [1, 2, 3] for a vector" },
-            "at": { "type": "number", "minimum": 0, "maximum": 10, "description": "In seconds from the start. Left out, right after the message before it" }
+            "value": { "description": "Its value, with the type from bridge.luau. null for a missing optional value, \"#ff8800\" for a Color, [1, 2, 3] for a vector" },
+            "at": { "type": "number", "minimum": 0, "maximum": 10, "description": "In seconds from the start. Default: right after the previous message" }
         },
         "required": ["message", "value"],
         "additionalProperties": false
@@ -379,11 +379,11 @@ fn messages_argument(description: &str) -> Value {
 }
 
 fn width_argument() -> Value {
-    json!({ "type": "integer", "description": "Only for a widget: a size it allows, in keyboard pixels. Left out, its own" })
+    json!({ "type": "integer", "description": "Only for a widget: a size it allows, in keyboard pixels. Default: the widget's own size" })
 }
 
 fn options_argument() -> Value {
-    json!({ "type": "object", "description": "Option values by name, as in the package's config.luau, such as {\"color\": \"#ff0000ff\"}. The rest have their defaults" })
+    json!({ "type": "object", "description": "Option values by name, as in the package's config.luau, such as {\"color\": \"#ff0000ff\"}. The others keep their defaults" })
 }
 
 fn seconds_argument(description: &str) -> Value {
@@ -399,8 +399,8 @@ fn keys_argument(more: &str) -> Value {
             "type": "object",
             "properties": {
                 "key": { "type": "string", "description": format!("A key id, such as F7, Digit1, PageUp, LeftShift or LeftFn. {more}") },
-                "down_at": time("In seconds from the start. Left out, 0"),
-                "up_at": time("Left out, it's still held")
+                "down_at": time("In seconds from the start. Default: 0"),
+                "up_at": time("Default: held until the end")
             },
             "required": ["key"],
             "additionalProperties": false

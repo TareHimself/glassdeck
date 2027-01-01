@@ -137,7 +137,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn take(&mut self, n: usize) -> Result<&[u8], Malformed> {
-        let end = self.at.checked_add(n).filter(|end| *end <= self.bytes.len()).ok_or(Malformed("it ends early"))?;
+        let end = self.at.checked_add(n).filter(|end| *end <= self.bytes.len()).ok_or(Malformed("it is incomplete"))?;
         let taken = &self.bytes[self.at..end];
         self.at = end;
         Ok(taken)
@@ -152,7 +152,7 @@ impl Reader<'_> {
                 return Ok(n);
             }
         }
-        Err(Malformed("a number runs on too long"))
+        Err(Malformed("a number has too many bytes"))
     }
 
     fn f32(&mut self) -> Result<f32, Malformed> {
@@ -167,7 +167,7 @@ impl Reader<'_> {
             each => {
                 let fit = (self.bytes.len() - self.at) / each;
                 if count > fit as u64 {
-                    return Err(Malformed("a list says it has more items than there are bytes left"));
+                    return Err(Malformed("a list's length is larger than the data that is left"));
                 }
             }
         }
@@ -248,7 +248,7 @@ pub fn decode(shape: &Shape, bytes: &[u8]) -> Result<Value, Malformed> {
     let mut r = Reader { bytes, at: 0, empty_items_left: MAX_EMPTY_ITEMS };
     let value = decode_from(shape, &mut r)?;
     if r.at != bytes.len() {
-        return Err(Malformed("there's more after it"));
+        return Err(Malformed("there is extra data after it"));
     }
     Ok(value)
 }
@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_list_longer_than_its_bytes_is_refused_before_its_read() {
-        let too_many = Err(Malformed("a list says it has more items than there are bytes left"));
+        let too_many = Err(Malformed("a list's length is larger than the data that is left"));
         let numbers = shape_of("export type m = HostEvent<{ list: { number } }>");
         assert!(decode(&numbers, &counted(2, &[1, 2, 1, 4])).is_ok());
         assert_eq!(decode(&numbers, &counted(3, &[1, 2, 1, 4])), too_many);

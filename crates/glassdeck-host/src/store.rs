@@ -39,7 +39,7 @@ pub struct DamagedStore {
 
 impl fmt::Display for DamagedStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} isn't a store ({}); it's moved to {} and the store starts empty", self.file.display(), self.why, self.moved_to.display())
+        write!(f, "couldn't read the store {} ({}); it's moved to {}, and the store starts empty", self.file.display(), self.why, self.moved_to.display())
     }
 }
 
@@ -151,7 +151,7 @@ impl Store {
                 Some(old) => self.values.insert(key.to_owned(), old),
                 None => self.values.remove(key),
             };
-            bail!("that would make the store {} KB, past its {} KB", size >> 10, MAX_STORE_BYTES >> 10);
+            bail!("the store would be {} KB, but it can be up to {} KB", size.div_ceil(1024), MAX_STORE_BYTES >> 10);
         }
         self.unwritten_since.get_or_insert(now);
         Ok(())
@@ -231,7 +231,7 @@ mod tests {
         let now = Instant::now();
         store.borrow_mut().set("small", Some(json!("x")), now).unwrap();
         let error = store.borrow_mut().set("big", Some(json!("x".repeat(MAX_STORE_BYTES))), now).unwrap_err().to_string();
-        assert!(error.contains("past its 1024 KB"), "{error}");
+        assert!(error.contains("the store would be 1025 KB, but it can be up to 1024 KB"), "{error}");
         assert_eq!(store.borrow().get("big"), None);
         store.borrow_mut().set("small", None, now).unwrap();
         assert_eq!(store.borrow().get("small"), None);
@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(stores.open(Some(&id("widget.local.user.small"))).unwrap().borrow().get("x"), None);
         assert_eq!(fs::read_to_string(dir.join("widget.local.user.small.json.bad")).unwrap(), "not json");
         let damaged = stores.take_damaged();
-        assert!(damaged.len() == 1 && damaged[0].to_string().contains("widget.local.user.small.json isn't a store"), "{damaged:?}");
+        assert!(damaged.len() == 1 && damaged[0].to_string().contains("widget.local.user.small.json ("), "{damaged:?}");
         assert!(stores.take_damaged().is_empty(), "given once");
         fs::remove_dir_all(dir).unwrap();
     }

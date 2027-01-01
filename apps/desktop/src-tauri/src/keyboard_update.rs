@@ -188,7 +188,7 @@ fn refused(problem: PackageProblem) -> KeyboardError {
 
 fn parse_versions(versions: &HostVersions) -> Result<Versions> {
     let HostVersions { link, board, canvas, murrine, api } = versions;
-    let link = glassdeck_proto::LinkVersion::parse(link).with_context(|| format!("glassdeckd's Link version {link:?} isn't release+wire"))?;
+    let link = glassdeck_proto::LinkVersion::parse(link).with_context(|| format!("glassdeckd's Link version must be written as release+wire, not {link:?}"))?;
     Ok(Versions { link: BuildLink::Released(link), board: *board, canvas: *canvas, murrine: *murrine, api: BuildApi::parse(api)? })
 }
 

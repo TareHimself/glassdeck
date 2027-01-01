@@ -24,7 +24,7 @@ pub fn why_unsupported(kind: &Kind) -> Option<String> {
         Kind::Application => "application wallpapers run a program and are not supported".into(),
         Kind::Preset { base_id } => format!("a preset for workshop item {base_id}; presets are not supported yet"),
         Kind::Unknown { declared: Some(t) } => format!("unknown wallpaper type {t:?}"),
-        Kind::Unknown { declared: None } => "the project.json names no wallpaper type".into(),
+        Kind::Unknown { declared: None } => "project.json is missing the wallpaper type".into(),
     })
 }
 

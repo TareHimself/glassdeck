@@ -46,7 +46,7 @@ impl LiveName {
     pub fn parse(name: &str) -> Result<Self> {
         ensure!(
             !name.contains('/') && name.len() <= MAX_LIVE_NAME_BYTES,
-            "{name:?} isn't a live resource name: one word of up to {MAX_LIVE_NAME_BYTES} characters"
+            "{name:?} isn't a valid live resource name. Use one word of up to {MAX_LIVE_NAME_BYTES} characters"
         );
         ResourceName::parse(name)?;
         Ok(Self(name.to_owned()))

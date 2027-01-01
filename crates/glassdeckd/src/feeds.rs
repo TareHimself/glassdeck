@@ -99,7 +99,7 @@ impl State {
         let before = self.viewers.len();
         self.viewers.retain(|v| v.request != *request);
         if self.viewers.len() < before {
-            eprintln!("error: {} viewers of {} cut off: {why}", before - self.viewers.len(), request.play);
+            eprintln!("error: {} viewers of {} disconnected: {why}", before - self.viewers.len(), request.play);
         }
     }
 }

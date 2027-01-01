@@ -272,7 +272,7 @@ mod linux {
             match received {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(id)) => {
-                    let index = ids.iter().position(|&known| known == id).context("released a buffer we never registered")?;
+                    let index = ids.iter().position(|&known| known == id).context("the receiver released a buffer that wasn't registered")?;
                     free.push(index);
                     continue;
                 }
@@ -394,7 +394,7 @@ mod linux {
         let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
         let now_ns = now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64;
         let ago = Duration::from_nanos(now_ns.saturating_sub(at_ns));
-        let at = Instant::now().checked_sub(ago).context("a vblank from before this process's clock began")?;
+        let at = Instant::now().checked_sub(ago).context("a vblank is earlier than the start of this process's clock")?;
         Vblanks::new(at, Duration::from_nanos(every_ns)).context("the receiver's vblanks are 0 ns apart")
     }
 
@@ -440,7 +440,7 @@ mod linux {
             match received {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(id)) => {
-                    free.push(ids.iter().position(|&known| known == id).context("released a buffer we never registered")?);
+                    free.push(ids.iter().position(|&known| known == id).context("the receiver released a buffer that wasn't registered")?);
                     continue;
                 }
                 Received::Message(FromCompositor::Shown { at_ns, every_ns }) => {

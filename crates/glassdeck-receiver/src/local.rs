@@ -72,7 +72,7 @@ impl LocalBackground {
         let asked = Arc::clone(&stop);
         let thread = thread::Builder::new().name("local background".into()).spawn(move || {
             let error = match play_video(&background, entry, &mailbox, &asked) {
-                Ok(()) => anyhow!("the background stopped without being asked"),
+                Ok(()) => anyhow!("the background stopped by itself"),
                 Err(e) => e,
             };
             if !asked.load(Ordering::Relaxed) {

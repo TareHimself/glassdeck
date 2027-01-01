@@ -116,7 +116,7 @@ impl ScriptMessages {
             heard_names.push(key);
         }
         strict_prefix(lua, &bridge, ON_PREFIX, heard_names, |name, known| {
-            format!("{name} isn't a message this half hears (it hears: {known})")
+            format!("unknown message {name}; this script gets {known}")
         })?;
 
         let limit = match sending {
@@ -152,7 +152,7 @@ impl ScriptMessages {
             send.raw_set(name.as_str(), sender).lua_context("creating the other half's script")?;
         }
         strict(lua, &send, there.iter().map(|(_, m)| m.name.clone()).collect(), |name, known| {
-            format!("{name} isn't a message this half sends (bridge.luau has: {known})")
+            format!("this script can't send {name}; bridge.luau lets it send {known}")
         })?;
         global_table(lua, other)?.raw_set("bridge", send).lua_context(&format!("installing {other_name}"))?;
         Ok(Self { messages, heard, outbox })
@@ -206,7 +206,7 @@ fn carried(shape: &Shape, value: &Value, at: &str, budget: &mut CopyBudget) -> R
             let Value::Table(table) = value else { return Err(wrong("a list")) };
             let items = table.sequence_values::<Value>().collect::<mlua::Result<Vec<_>>>().map_err(|e| format!("{at}: {e}"))?;
             if items.len() != table.pairs::<Value, Value>().count() {
-                return Err(format!("{at}: a list has only numbered items, 1 up"));
+                return Err(format!("{at}: a list can only have the keys 1, 2, 3 and so on"));
             }
             items.iter().enumerate().map(|(i, v)| carried(item, v, &format!("{at}[{}]", i + 1), budget)).collect::<Result<_, _>>().map(Carried::List)
         }
@@ -256,7 +256,7 @@ fn to_lua(lua: &Lua, shape: &Shape, value: Carried) -> mlua::Result<Value> {
             }
             Value::Table(table)
         }
-        _ => return Err(mlua::Error::runtime("a message's value doesn't match its shape")),
+        _ => return Err(mlua::Error::runtime("the value doesn't match its type in bridge.luau")),
     })
 }
 
@@ -323,8 +323,8 @@ mod tests {
         let error = |script: &str| format!("{:#}", host.load::<()>(script, "host.luau").unwrap_err());
         assert!(error("keyboard.bridge.palette({ colours = { 'red' }, speed = 1 })").contains("palette.colours[1]: expected a Color, got string"));
         assert!(error("keyboard.bridge.trackChanged({ title = 'x', lenght = 3 })").contains("has no field lenght"));
-        assert!(error("keyboard.bridge.palete({})").contains("palete isn't a message this half sends"));
-        assert!(error("keyboard.bridge.tapped({ key = 1 })").contains("tapped isn't a message this half sends"));
+        assert!(error("keyboard.bridge.palete({})").contains("this script can't send palete"));
+        assert!(error("keyboard.bridge.tapped({ key = 1 })").contains("this script can't send tapped"));
     }
 
     #[test]

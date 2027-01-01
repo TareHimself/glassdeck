@@ -132,7 +132,7 @@ fn background_asked(chosen: &ChosenBackground, now: RunsOn, shelf: &Shelf) -> Re
         None if runs_on_pc => now,
         None | Some(glassdeck_mcp::RunsOn::Keyboard) => RunsOn::Keyboard,
         Some(glassdeck_mcp::RunsOn::Pc) => {
-            ensure!(runs_on_pc, "{id} can't run on the pc: only a canvas from the library can. Leave out `runs_on`");
+            ensure!(runs_on_pc, "{id} can't run on the pc. Only a canvas from the library can, so leave out `runs_on`");
             RunsOn::Host
         }
     };
@@ -143,7 +143,7 @@ fn background_asked(chosen: &ChosenBackground, now: RunsOn, shelf: &Shelf) -> Re
 fn stack(asked: &[StackedLayer], applied: &[StackEntry]) -> Result<Vec<StackEntry>> {
     let mut seen = BTreeSet::new();
     if let Some(twice) = asked.iter().find(|layer| !seen.insert(&layer.id)) {
-        anyhow::bail!("{} is there twice", twice.id);
+        anyhow::bail!("{} is listed twice", twice.id);
     }
     let own_priority = |id: &str| applied.iter().find(|entry| entry.layer.0 == id).map_or(LayerPriority::Normal, |entry| entry.priority);
     let mut highest_below = LayerPriority::Low;

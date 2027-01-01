@@ -197,7 +197,7 @@ impl RendererProcess {
                     (_, Ok(status)) if is_crash(status.code(), status.signal()) => anyhow!("{label} crashed ({status})"),
                     (Err(e), _) => e,
                     (Ok(()), Ok(status)) => anyhow!("{label} exited ({status})"),
-                    (Ok(()), Err(e)) => anyhow!("{label} vanished: {e}"),
+                    (Ok(()), Err(e)) => anyhow!("couldn't read how {label} ended: {e}"),
                 };
                 stopped(error);
             })?
@@ -208,23 +208,23 @@ impl RendererProcess {
     /// Data for the renderer's script (glassdeck-gpu); refused if it's larger than one message holds.
     pub fn deliver(&self, payload: &[u8]) -> Result<()> {
         let message = FromCompositor::data(payload.to_vec()).map_err(|e| anyhow!("{e}"))?;
-        send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+        send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} closed its connection", self.label))
     }
 
     /// A message from its host half, for its script; refused if it's larger than one message holds.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         let message = FromCompositor::script_message(message, payload.to_vec()).map_err(|e| anyhow!("{e}"))?;
-        send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+        send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} closed its connection", self.label))
     }
 
     /// Asks a canvas the host draws to put every input in its next frame.
     pub fn send_everything(&self) -> Result<()> {
-        send(&self.socket, &FromCompositor::SendEverything).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+        send(&self.socket, &FromCompositor::SendEverything).map_err(|RendererGone| anyhow!("{} closed its connection", self.label))
     }
 
     /// A key went down or up, for a key effect renderer.
     pub fn send_key(&self, change: KeyChange) -> Result<()> {
-        send(&self.socket, &FromCompositor::Key(change)).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+        send(&self.socket, &FromCompositor::Key(change)).map_err(|RendererGone| anyhow!("{} closed its connection", self.label))
     }
 
     /// Where keys go for as long as the renderer runs.
@@ -298,13 +298,13 @@ fn serve(
             .collect();
         match ToCompositor::decode(&bytes[..received.bytes])? {
             ToCompositor::Register(layout) => {
-                let fd = fds.pop().with_context(|| format!("{label} registered a buffer without sending it"))?;
+                let fd = fds.pop().with_context(|| format!("{label} registered a buffer, but didn't send it"))?;
                 match registrar.register(&fd, layout) {
                     Ok(buffer) => {
                         let id = next_id;
                         next_id += 1;
                         buffers.insert(id, Arc::new(buffer));
-                        send(socket, &FromCompositor::Registered(id)).map_err(|RendererGone| anyhow!("{label} hung up"))?;
+                        send(socket, &FromCompositor::Registered(id)).map_err(|RendererGone| anyhow!("{label} closed its connection"))?;
                     }
                     Err(e) => {
                         let reason = format!("{e:#}");
@@ -332,7 +332,7 @@ fn serve(
             ToCompositor::CanvasFrame(frame) => match shows {
                 Shows::ToHost(upstream) => {
                     if upstream.canvas_frame(frame) == FrameSent::Dropped {
-                        send(socket, &FromCompositor::SendEverything).map_err(|RendererGone| anyhow!("{label} hung up"))?;
+                        send(socket, &FromCompositor::SendEverything).map_err(|RendererGone| anyhow!("{label} closed its connection"))?;
                     }
                 }
                 Shows::Background(_) | Shows::KeyEffects(_) => bail!("{label} sent a frame for the host, but it draws its own"),

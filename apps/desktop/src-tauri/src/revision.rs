@@ -97,7 +97,7 @@ impl<'a> OnDisk<'a> {
             let path = folder.join(name);
             let done = before.as_ref().map_or_else(|| fs::remove_file(&path), |bytes| fs::write(&path, bytes));
             if let Err(e) = done {
-                eprintln!("error: putting {} back after a save that failed: {e}", path.display());
+                eprintln!("error: restoring {} after a failed save: {e}", path.display());
             }
         }
     }

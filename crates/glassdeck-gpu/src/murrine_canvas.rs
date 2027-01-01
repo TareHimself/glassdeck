@@ -92,7 +92,7 @@ impl MurrineCanvas {
     /// Draws into `buffers`. `turned`: the panel is mounted upside down, so the picture is drawn a half
     /// turn round. `scripted`: the canvas has a `keyboard.luau`.
     pub fn open(canvas: &Canvas, scripted: bool, code: &MurrineCode, buffers: &[(BorrowedFd, BufferLayout)], turned: bool) -> Result<&'static mut Self> {
-        let (screen, passes) = code.functions().split_last().context("there's no code")?;
+        let (screen, passes) = code.functions().split_last().context("the canvas is missing its compiled shader code")?;
         ensure!(passes.len() == canvas.passes.len(), "there's code for {} passes, but the canvas has {}", passes.len(), canvas.passes.len());
         let parse = |function: &glassdeck_package::MurrineFunction| {
             Program::parse_with_pilot(&function.json, &function.vertex, &function.fragment, function.pilot.as_deref())
@@ -230,7 +230,7 @@ fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool) ->
 
 pub(crate) fn import<'a>(gpu: &'a Kbase, (dma_buf, layout): &(BorrowedFd, BufferLayout)) -> Result<Buffer<'a>> {
     let BufferLayout { width, height, fourcc, stride, offset, modifier } = *layout;
-    ensure!(fourcc == DrmFourcc::Xrgb8888 as u32, "we can only draw into XRGB8888 buffers, not {layout:?}");
+    ensure!(fourcc == DrmFourcc::Xrgb8888 as u32, "the display buffer must be XRGB8888, not {layout:?}");
     let memory = gpu.import(*dma_buf)?;
     let image = if modifier == u64::from(DrmModifier::Linear) {
         let address = memory.gpu_address(offset as usize, stride as usize * height as usize)?;
@@ -239,7 +239,7 @@ pub(crate) fn import<'a>(gpu: &'a Kbase, (dma_buf, layout): &(BorrowedFd, Buffer
         let address = memory.gpu_address(offset as usize, AfbcLayout::new(width, height)?.size() as usize)?;
         Image::afbc(ImageFormat::Bgra8, address, width, height)?
     } else {
-        bail!("we can only draw into linear or compressed (AFBC) buffers, not {layout:?}");
+        bail!("the display buffer must be linear or compressed (AFBC), not {layout:?}");
     };
     Ok(Buffer { image, _memory: memory })
 }

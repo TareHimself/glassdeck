@@ -601,7 +601,7 @@ impl ListedBackups {
 }
 
 fn listed_backup(listed: &[String], file: &str) -> anyhow::Result<PathBuf> {
-    listed.iter().find(|one| *one == file).map(PathBuf::from).ok_or_else(|| anyhow!("{file:?} isn't a backup the window was given"))
+    listed.iter().find(|one| *one == file).map(PathBuf::from).ok_or_else(|| anyhow!("{file:?} isn't one of the listed backups"))
 }
 
 /// Every backup in `store`, newest first. One that can't be read is reported, not listed.
@@ -766,6 +766,6 @@ mod tests {
         assert_eq!(read.id, "00000000000000ab");
         assert_eq!(read.what, "Stopped responding in its hid stage, 61 s after starting, build ea909cb");
         let damaged = Crash::from(LastCrash { id: 1, record: Err(ParseError::Checksum) });
-        assert_eq!(damaged.what, "Crashed, but the record of it is damaged: the crash record's checksum doesn't match");
+        assert_eq!(damaged.what, "Crashed, but the crash record is damaged: the crash record's checksum doesn't match");
     }
 }

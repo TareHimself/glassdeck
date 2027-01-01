@@ -118,7 +118,7 @@ impl EffectScript {
 
     /// Runs `script.on_draw_press` for `press` in a box `size` pixels big, and makes its scene.
     pub fn draw_press(&mut self, press: &PressView, size: (u32, u32), font: &Font) -> Result<PressDrawn> {
-        let callback = self.draw_press.callback().context("script.on_draw_press was never called")?;
+        let callback = self.draw_press.callback().context("script.on_draw_press wasn't called")?;
         let reader = Rc::clone(&self.resources.reader);
         let read = move |resource: &ResourceRef| match resource {
             ResourceRef::Packaged(packaged) => reader(packaged).map(Some),

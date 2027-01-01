@@ -146,7 +146,7 @@ impl KeyEffectSlot {
         if start == Start::Remembered
             && let Err(e) = read_saved(&slot.parts.state).and_then(|saved| slot.run(&saved))
         {
-            eprintln!("error: starting the remembered key effect: {e:#}");
+            eprintln!("error: starting the saved key effect: {e:#}");
         }
         slot
     }
@@ -168,7 +168,7 @@ impl KeyEffectSlot {
         if let Some(KeyEffectChoice::Scripted { board, .. }) = &choice
             && let Some(error) = self.parts.blocked.error(&Board::open(board)?)
         {
-            bail!("it isn't run, because it's blocked: {error}");
+            bail!("it doesn't run, because it's blocked: {error}");
         }
         let mut slot = self.lock();
         if let Some(old) = slot.running.take() {
@@ -192,11 +192,11 @@ impl KeyEffectSlot {
         if let Some(payload) = &slot.data
             && let Err(e) = effects.deliver(payload)
         {
-            eprintln!("error: handing the key effect its options: {e:#}");
+            eprintln!("error: sending the key effect its options: {e:#}");
         }
         for (message, payload) in &slot.states {
             if let Err(e) = effects.deliver_message(*message, payload) {
-                eprintln!("error: handing the key effect message {message}: {e:#}");
+                eprintln!("error: sending the key effect message {message}: {e:#}");
             }
         }
         Ok(effects)
@@ -255,12 +255,12 @@ fn read_saved(state: &Path) -> Result<EffectSelection> {
     match fs::read_to_string(state.join(SAVED_FILE)) {
         Ok(text) => EffectSelection::read_saved(text.trim()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(EffectSelection::Off),
-        Err(e) => Err(e).context("reading the remembered key effect"),
+        Err(e) => Err(e).context("reading the saved key effect"),
     }
 }
 
 fn write_saved(state: &Path, selection: &EffectSelection) -> Result<()> {
-    whole_file::write(&state.join(SAVED_FILE), selection.saved_as().as_bytes()).context("remembering the key effect")
+    whole_file::write(&state.join(SAVED_FILE), selection.saved_as().as_bytes()).context("saving the key effect")
 }
 
 #[cfg(test)]

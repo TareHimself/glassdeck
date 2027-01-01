@@ -63,7 +63,7 @@ impl<H: Copy + Eq + Hash, L: Copy + Eq + Hash, F: Copy> KeptFramebuffers<H, L, F
     /// decoded picture is on screen or committed, and otherwise buffers unused for `KEEP_UNUSED_FOR` commits.
     pub fn released(&mut self, token: u64) -> Result<Vec<Freed<H, F>>> {
         let key = self.tokens.remove(&token).context("released a decoded picture that was never committed")?;
-        let kept = self.kept.get_mut(&key).context("a committed picture's framebuffer wasn't kept")?;
+        let kept = self.kept.get_mut(&key).context("the framebuffer of a committed picture is missing")?;
         kept.showing -= 1;
         let video_ended = self.kept.values().all(|kept| kept.showing == 0);
         let commits = self.commits;

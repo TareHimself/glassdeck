@@ -80,7 +80,7 @@ impl Frames {
     /// Frame `n` (from 1), wrapped so a counter that keeps going up loops, as an index from 0.
     fn index(&self, n: f64) -> Result<u32, String> {
         if !n.is_finite() {
-            return Err(format!("frame {n} isn't a number it can use"));
+            return Err(format!("the frame must be a finite number, not {n}"));
         }
         let count = self.count();
         Ok((n.floor() - 1.0).rem_euclid(f64::from(count)) as u32 % count)
@@ -93,7 +93,7 @@ impl Frames {
     /// Where `seconds` falls in a loop, in ms.
     fn place_in_loop(&self, seconds: f64) -> Result<f64, String> {
         if !seconds.is_finite() {
-            return Err(format!("time {seconds} isn't a number it can use"));
+            return Err(format!("the time must be a finite number, not {seconds}"));
         }
         Ok((seconds * 1000.0).rem_euclid(self.duration_ms() as f64))
     }

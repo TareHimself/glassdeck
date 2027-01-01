@@ -38,17 +38,17 @@ impl Locale {
 
     pub fn decode(text: &str) -> Result<Self> {
         let mut lines = text.split('\n');
-        let mut next = |what: &str| lines.next().with_context(|| format!("a locale with no {what}"));
+        let mut next = |what: &str| lines.next().with_context(|| format!("the locale is missing its {what}"));
         let language = next("language")?.to_owned();
         let hour24 = match next("clock")? {
             "24" => true,
             "12" => false,
-            other => bail!("a locale's clock is 12 or 24, not {other:?}"),
+            other => bail!("a locale's clock must be 12 or 24, not {other:?}"),
         };
         let temperature = match next("temperature unit")? {
             "C" => Temperature::Celsius,
             "F" => Temperature::Fahrenheit,
-            other => bail!("a locale's temperature unit is C or F, not {other:?}"),
+            other => bail!("a locale's temperature unit must be C or F, not {other:?}"),
         };
         let decimal = next("decimal mark")?.to_owned();
         if language.is_empty() || decimal.is_empty() {

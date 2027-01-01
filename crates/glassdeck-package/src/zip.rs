@@ -70,7 +70,7 @@ pub struct NameProblem {
 
 impl fmt::Display for NameProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} can't be a file in a package. Use a path with / and without . or .. folders, for example assets/keyboard/face.svg", self.name)
+        write!(f, "{:?} isn't a valid file path in a package. Use a path with / and without . or .. folders, for example assets/keyboard/face.svg", self.name)
     }
 }
 

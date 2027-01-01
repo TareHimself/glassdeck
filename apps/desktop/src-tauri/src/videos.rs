@@ -131,7 +131,7 @@ pub fn source_frame(path: &Path, seconds: f64) -> Result<String, LibraryError> {
 }
 
 fn jpeg(width: u32, height: u32, rgb: Vec<u8>, at_most: u32) -> Result<Vec<u8>> {
-    let mut image = RgbImage::from_raw(width, height, rgb).context("the frame isn't its size")?;
+    let mut image = RgbImage::from_raw(width, height, rgb).context("the frame's data doesn't match its size")?;
     if width > at_most {
         image = image::imageops::thumbnail(&image, at_most, height * at_most / width);
     }

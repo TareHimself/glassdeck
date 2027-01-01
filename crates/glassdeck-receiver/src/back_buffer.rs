@@ -28,7 +28,7 @@ pub struct Refused(&'static str);
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the key layer's back buffer can't take that: {}", self.0)
+        write!(f, "couldn't change the key layer's back buffer: {}", self.0)
     }
 }
 

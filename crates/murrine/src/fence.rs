@@ -27,7 +27,7 @@ impl Fence {
     pub fn state(&self) -> Result<FenceState> {
         let mut info = SyncFileInfo::default();
         // SAFETY: SYNC_FILE_INFO takes a SyncFileInfo, and asking about no fences leaves its address unused.
-        unsafe { call(&self.fd, SYNC_FILE_INFO, &mut info) }.context("asking about a fence")?;
+        unsafe { call(&self.fd, SYNC_FILE_INFO, &mut info) }.context("reading the state of a fence")?;
         match info.status {
             0 => Ok(FenceState::Pending),
             1 => Ok(FenceState::Done),
@@ -40,7 +40,7 @@ impl Fence {
         let mut fds = [PollFd::new(&self.fd, PollFlags::IN)];
         let ready = poll(&mut fds, Some(&limit)).context("waiting for a fence")?;
         ensure!(ready != 0, "a fence didn't signal within {timeout:?}");
-        ensure!(self.state()? == FenceState::Done, "a fence woke us without being signalled");
+        ensure!(self.state()? == FenceState::Done, "the wait for a fence ended before the fence signalled");
         Ok(())
     }
 }

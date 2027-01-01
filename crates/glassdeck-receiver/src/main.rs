@@ -162,7 +162,7 @@ fn block_remembered(state: &Path, packages: &Path, blocked: &BlockedPackages) {
     for (what, files) in remembered {
         match files {
             Ok(files) => boards.extend(files),
-            Err(e) => eprintln!("error: can't block the remembered {what}: {e:#}"),
+            Err(e) => eprintln!("error: blocking the saved {what}: {e:#}"),
         }
     }
     for file in boards {
@@ -170,7 +170,7 @@ fn block_remembered(state: &Path, packages: &Path, blocked: &BlockedPackages) {
             Ok(board) => {
                 blocked.stopped_starts(&board);
             }
-            Err(e) => eprintln!("error: can't block {file}: {e:#}"),
+            Err(e) => eprintln!("error: blocking {file}: {e:#}"),
         }
     }
 }
@@ -382,7 +382,7 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
             keymap
         }
         Err(e) => {
-            eprintln!("error: reading the keymap {}: {e:#}; labelling keys from the built-in default", path.display());
+            eprintln!("error: reading the keymap {}: {e:#}; using the built-in key labels", path.display());
             Keymap::default_for(variant)
         }
     }
@@ -428,7 +428,7 @@ fn accept_loop(listener: &dyn Listener, over_usb: bool, uploads: &UploadProgress
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                upstream.send(&layers.message()).context("telling the host how the layers' scripts are doing")?;
+                upstream.send(&layers.message()).context("telling the host which layer scripts run")?;
                 script_log.set_host_listens(true);
                 let served = serve(&*session, &pieces, receiver);
                 drop(pieces);

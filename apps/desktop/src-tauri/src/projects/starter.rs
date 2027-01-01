@@ -21,7 +21,7 @@ pub fn make(folder: &str, kind: ApiKind, title: &str, id: Option<&str>, folders:
     let _alone = alone();
     in_own_folder(&folders.scratch, |made_in| {
         let id = write_starter(made_in, kind, title, id, &folders.scratch)?;
-        ensure!(!folders.library.join(id.as_str()).exists(), "the library has {id} already, so nothing was written. Use `copy` to change that one, or give this another id");
+        ensure!(!folders.library.join(id.as_str()).exists(), "the library already has {id}, so nothing was written. Use `copy` to change that one, or give this another id");
         project.check_free(std::slice::from_ref(&id))?;
         let from = made_in.join(id.as_str());
         let files = project.add(&[(id.clone(), from)])?;
@@ -61,7 +61,7 @@ fn package_type(kind: ApiKind) -> PackageType {
 /// `id` can also have the type in front, as every other tool gives and takes it.
 fn package_id(package_type: PackageType, title: &str, id: Option<&str>) -> Result<QualifiedId> {
     let Some(id) = id else {
-        let made = PackageId::from_name("local.user", title).map_err(|_| anyhow!("no id can be made from the title {title:?}, so give an `id`, such as local.user.clock"))?;
+        let made = PackageId::from_name("local.user", title).map_err(|_| anyhow!("couldn't make an id from the title {title:?}. Give an `id`, such as local.user.clock"))?;
         return Ok(QualifiedId::new(package_type, &made));
     };
     match QualifiedId::parse(id) {

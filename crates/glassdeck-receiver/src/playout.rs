@@ -58,7 +58,7 @@ pub fn wait_until_or_stopped(due_us: u64, stop: &AtomicBool) -> u64 {
     let wait = match due(due_us, now) {
         Due::In(ahead) => ahead,
         Due::TooFarAhead(ahead) => {
-            eprintln!("warning: a picture is due in {:.1} s, and is shown after {:.1} s, the longest one is waited for", ahead as f64 / 1e6, MAX_WAIT_US as f64 / 1e6);
+            eprintln!("warning: a picture is due in {:.1} s, but is shown after {:.1} s, the longest wait", ahead as f64 / 1e6, MAX_WAIT_US as f64 / 1e6);
             MAX_WAIT_US
         }
         Due::Late(late) => return late,

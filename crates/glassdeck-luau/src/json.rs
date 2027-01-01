@@ -70,14 +70,14 @@ fn to_lua(lua: &Lua, json: &serde_json::Value, depth: usize) -> Result<Value> {
 
 /// An empty table encodes as `{}`.
 fn from_lua(value: &Value, depth: usize, budget: &mut CopyBudget) -> Result<serde_json::Value> {
-    ensure!(depth < MAX_DEPTH, "tables nest deeper than {MAX_DEPTH}, or one holds itself");
+    ensure!(depth < MAX_DEPTH, "tables nest deeper than {MAX_DEPTH}, or one contains itself");
     budget.spend(value)?;
     Ok(match value {
         Value::Nil => serde_json::Value::Null,
         Value::Boolean(b) => serde_json::Value::Bool(*b),
         Value::Integer(i) => serde_json::Value::from(*i),
-        Value::Number(n) => serde_json::Value::Number(Number::from_f64(*n).ok_or_else(|| anyhow!("{n} has no JSON form"))?),
-        Value::String(s) => serde_json::Value::String(s.to_str().map_err(|_| anyhow!("a string that isn't UTF-8 has no JSON form"))?.to_owned()),
+        Value::Number(n) => serde_json::Value::Number(Number::from_f64(*n).ok_or_else(|| anyhow!("{n} can't be written as JSON"))?),
+        Value::String(s) => serde_json::Value::String(s.to_str().map_err(|_| anyhow!("a string that isn't UTF-8 can't be written as JSON"))?.to_owned()),
         Value::Table(table) => {
             let pairs: Vec<(Value, Value)> = table.pairs::<Value, Value>().collect::<mlua::Result<_>>().lua_context("reading a table")?;
             let length = table.raw_len();
@@ -96,7 +96,7 @@ fn from_lua(value: &Value, depth: usize, budget: &mut CopyBudget) -> Result<serd
                 for (key, value) in &pairs {
                     budget.spend(key)?;
                     let Value::String(key) = key else {
-                        bail!("a table with {} keys besides 1 to n has no JSON form; object keys must be strings", key.type_name())
+                        bail!("a table with {} keys besides 1 to n can't be written as JSON; object keys must be strings", key.type_name())
                     };
                     let key = key.to_str().map_err(|_| anyhow!("an object key that isn't UTF-8"))?.to_owned();
                     fields.insert(key, from_lua(value, depth + 1, budget)?);
@@ -104,7 +104,7 @@ fn from_lua(value: &Value, depth: usize, budget: &mut CopyBudget) -> Result<serd
                 serde_json::Value::Object(fields)
             }
         }
-        other => bail!("a {} has no JSON form", other.type_name()),
+        other => bail!("a {} can't be written as JSON", other.type_name()),
     })
 }
 
@@ -152,10 +152,10 @@ mod tests {
     fn what_json_cant_hold_is_refused_by_name() {
         let vm = vm();
         let error = |source: &str| format!("{:#}", vm.load::<Value>(source, "t").unwrap_err());
-        assert!(error("return json.encode({ f = print })").contains("function has no JSON form"));
+        assert!(error("return json.encode({ f = print })").contains("function can't be written as JSON"));
         assert!(error("return json.encode({ [true] = 1 })").contains("object keys must be strings"));
-        assert!(error("return json.encode(0/0)").contains("has no JSON form"));
-        assert!(error("local t = {} t.self = t return json.encode(t)").contains("holds itself"));
+        assert!(error("return json.encode(0/0)").contains("can't be written as JSON"));
+        assert!(error("local t = {} t.self = t return json.encode(t)").contains("contains itself"));
         assert!(error("return json.decode('{nope')").contains("json.decode"));
     }
 }

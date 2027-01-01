@@ -58,8 +58,8 @@ pub fn swap(importing: &Path, moves: Vec<Move>, finish: impl FnOnce() -> Result<
     let swapped = put_in_place(&moves.moves).and_then(|()| finish()).and_then(|()| forget_moves(importing));
     let Err(why) = swapped else { return Ok(()) };
     match undo(&moves.moves).and_then(|()| forget_moves(importing)) {
-        Ok(()) => Err(why.context("nothing was imported, and the library is as it was")),
-        Err(e) => Err(why.context(format!("the import stopped halfway, and putting the library back failed too ({e:#}). Glassdeck tries that again when it next starts"))),
+        Ok(()) => Err(why.context("nothing was imported, and the library isn't changed")),
+        Err(e) => Err(why.context(format!("the import failed halfway, and restoring the library failed too ({e:#}). Glassdeck tries again when it next starts"))),
     }
 }
 
@@ -104,7 +104,7 @@ fn recycle(path: &Path) -> Result<()> {
 /// It has to be on the disk before the first move, as the PC could stop at any time.
 fn write_moves(importing: &Path, moves: &Moves) -> Result<()> {
     let file = moves_file(importing);
-    let text = serde_json::to_vec(moves).context("writing down the import's moves")?;
+    let text = serde_json::to_vec(moves).context("saving the list of folders that the import moves")?;
     glassdeck_paths::write_atomically(&file, &text)?;
     fs::File::options().write(true).open(&file).and_then(|file| file.sync_all()).with_context(|| format!("saving {}", file.display()))
 }
@@ -129,7 +129,7 @@ fn put_in_place(moves: &[Move]) -> Result<()> {
 fn undo(moves: &[Move]) -> Result<()> {
     let until = Instant::now() + PATIENCE;
     for Move { new, place, old, .. } in moves.iter().rev() {
-        let putting_back = || format!("putting {} back", place.display());
+        let putting_back = || format!("restoring {}", place.display());
         if place.exists() && !new.exists() {
             rename_once_free(place, new, until).with_context(putting_back)?;
         }

@@ -160,7 +160,7 @@ fn run(command: Command) -> Result<()> {
         Command::Options { widget, path: Some(path), value, reset } => match (value, reset) {
             (Some(text), _) => theme::set_option(widget, &path, Some(&text)),
             (None, true) => theme::set_option(widget, &path, None),
-            (None, false) => bail!("give {path} a value, or --reset it to its default"),
+            (None, false) => bail!("{path} needs a value, or --reset for its default"),
         },
         Command::Theme { file: None, .. } => theme::show_theme(),
         Command::Theme { file: Some(file), library } => theme::push_theme_file(&file, library.as_deref().unwrap_or(Path::new("."))),

@@ -246,7 +246,7 @@ fn create(root: &Path, new: &NewPackage, program: Program) -> Result<EffectSumma
     };
     let files = [(MANIFEST, manifest_text(&deck)), (KEYBOARD_SCRIPT, keyboard.to_owned()), (CONFIG_SCRIPT, String::new()), (HOST_SCRIPT, String::new())];
     let folder = create_package(root, new, |folder| write_files(folder, files.into_iter().chain(shader.map(|(name, text)| (name, text.to_owned())))))?;
-    summarize(&folder)?.ok_or_else(|| crate::library::unreadable_files(&folder)(anyhow::anyhow!("the new effect didn't read back")))
+    summarize(&folder)?.ok_or_else(|| crate::library::unreadable_files(&folder)(anyhow::anyhow!("couldn't read the new effect after creating it")))
 }
 
 pub fn read_effect(root: &Path, id: &QualifiedId) -> Result<EffectSource, LibraryError> {

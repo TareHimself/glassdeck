@@ -38,7 +38,7 @@ impl Audio {
 
     /// Loudness from 0 to 1 in `count` bands, spaced evenly in pitch from 40 Hz to 16 kHz.
     pub fn bands(&self, count: usize) -> Result<Vec<f32>> {
-        ensure!((1..=MAX_BANDS).contains(&count), "audio.bands takes 1 to {MAX_BANDS} bands, not {count}");
+        ensure!((1..=MAX_BANDS).contains(&count), "audio.bands needs 1 to {MAX_BANDS} bands, not {count}");
         match self {
             Self::Speakers(tap) => tap.bands(count),
             Self::Silent => Ok(vec![0.0; count]),
@@ -113,7 +113,7 @@ impl AudioTap {
                     start(Arc::downgrade(&self.capture))?;
                     return Ok(vec![0.0; count]);
                 }
-                Capture::Failed(why) => bail!("can't hear the speakers: {why}"),
+                Capture::Failed(why) => bail!("couldn't capture the speakers' sound: {why}"),
                 Capture::Running { samples, rate, last_packet, last_asked } => {
                     *last_asked = Instant::now();
                     if last_packet.elapsed() > SILENT_AFTER || samples.len() < WINDOW {

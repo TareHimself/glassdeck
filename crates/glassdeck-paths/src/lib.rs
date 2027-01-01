@@ -30,7 +30,7 @@ impl fmt::Display for DataFolderError {
             Self::Unusable { folder, error } => write!(f, "couldn't write to {}: {error}", folder.display()),
             Self::PrivateCopy { app } => write!(
                 f,
-                "this was started by a packaged app ({}), and Windows can give those their own copy of Glassdeck's files. \
+                "this was started by a packaged app ({}), so Windows can give it a separate copy of Glassdeck's files. \
                  Start it from the Start menu or your own terminal instead",
                 app.display()
             ),

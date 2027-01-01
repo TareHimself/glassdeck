@@ -74,7 +74,7 @@ impl RunningApp for AppHandle {
 
     fn build(&self, theme: &Theme, packages: &BTreeSet<String>) -> Result<()> {
         let folders = data().and_then(|data| Ok((data.library(), outbox()?, native_libraries()?)));
-        let (library, outbox, native) = folders.map_err(|e| anyhow!("the app's folders couldn't be opened: {e}"))?;
+        let (library, outbox, native) = folders.map_err(|e| anyhow!("couldn't open the app's folders: {e}"))?;
         let workshop = Workshop::open(&library, outbox, native, self.state::<LibraryCopies>().inner().clone());
         build_ahead(theme, packages, workshop.map_err(|e| anyhow!("couldn't start building for the keyboard: {e}"))?)
     }
@@ -104,7 +104,7 @@ impl RunningApp for AppHandle {
 fn why_not_apply(keyboard: &Result<Keyboard, KeyboardError>) -> Option<&'static str> {
     match keyboard {
         Ok(Keyboard::Flux { .. }) => Some("Glassdeck isn't set up on the keyboard yet. The user does that on the Keyboard page of the app"),
-        Err(KeyboardError::Busy | KeyboardError::InUse) => Some("the keyboard is being updated or backed up. Ask again when that's done"),
+        Err(KeyboardError::Busy | KeyboardError::InUse) => Some("the keyboard is being updated or backed up. Try again when that's done"),
         _ => None,
     }
 }
@@ -113,9 +113,9 @@ fn why_not_apply(keyboard: &Result<Keyboard, KeyboardError>) -> Option<&'static 
 fn not_known(what: &str, why: &GlassdeckdError) -> anyhow::Error {
     let why = match why {
         GlassdeckdError::NotRunning => "glassdeckd isn't running".to_owned(),
-        other => format!("glassdeckd didn't answer as it should ({other:?})"),
+        other => format!("glassdeckd gave an unexpected answer ({other:?})"),
     };
-    anyhow!("{why}, so {what} isn't known")
+    anyhow!("{why}, so Glassdeck can't tell {what}")
 }
 
 /// What the tools read and build in.

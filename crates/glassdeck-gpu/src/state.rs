@@ -98,7 +98,7 @@ impl CanvasState {
                 script.frame(seconds, delta, self.index, Instant::now()).map_err(in_script)?;
                 let unwritten = if self.begun { Vec::new() } else { script.unwritten() };
                 if !unwritten.is_empty() {
-                    return Err(in_script(anyhow!("keyboard.luau never wrote these inputs: {}", unwritten.join(", "))));
+                    return Err(in_script(anyhow!("keyboard.luau didn't set these inputs: {}", unwritten.join(", "))));
                 }
                 script.take_changes()
             }
@@ -313,6 +313,6 @@ mod tests {
     #[test]
     fn every_input_must_be_written_by_the_first_frame() {
         let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), no_print(), Variant::Ansi).unwrap();
-        assert!(state.step(0.0).unwrap_err().to_string().contains("never wrote these inputs: level"));
+        assert!(state.step(0.0).unwrap_err().to_string().contains("didn't set these inputs: level"));
     }
 }

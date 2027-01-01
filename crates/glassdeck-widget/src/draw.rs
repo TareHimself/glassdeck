@@ -62,8 +62,8 @@ impl Color {
     /// `#rrggbb` or `#rrggbbaa`.
     pub fn parse(text: &str) -> Result<Self> {
         let hex = text.strip_prefix('#').filter(|h| h.is_ascii() && (h.len() == 6 || h.len() == 8));
-        let hex = hex.with_context(|| format!("color {text:?} is not #rrggbb or #rrggbbaa"))?;
-        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).with_context(|| format!("color {text:?} is not hex"));
+        let hex = hex.with_context(|| format!("color {text:?} must be #rrggbb or #rrggbbaa"))?;
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).with_context(|| format!("color {text:?} isn't valid hex; use #rrggbb or #rrggbbaa"));
         let a = if hex.len() == 8 { byte(6)? } else { 255 };
         Ok(Self { r: byte(0)?, g: byte(2)?, b: byte(4)?, a })
     }
@@ -93,7 +93,7 @@ impl Align {
             "left" => Self::Left,
             "center" => Self::Center,
             "right" => Self::Right,
-            other => bail!("align {other:?} is not left, center or right"),
+            other => bail!("align must be left, center or right, not {other:?}"),
         })
     }
 }
@@ -274,7 +274,7 @@ impl VectorPath {
 
     /// From SVG path data, as `path.svg` reads it.
     pub fn from_svg(data: &str, viewbox: Option<[f64; 4]>) -> Result<Self> {
-        let path = BezPath::from_svg(data).map_err(|e| anyhow!("that isn't SVG path data: {e}"))?;
+        let path = BezPath::from_svg(data).map_err(|e| anyhow!("invalid SVG path data: {e}"))?;
         Self::new(Arc::new(path), viewbox)
     }
 
@@ -300,7 +300,7 @@ impl VectorPath {
             None => Affine::translate((f64::from(area.x), f64::from(area.y))),
         };
         let placed = to_area * &*self.path;
-        ensure!(is_within_reach(&placed), "a path drawn at {}x{} goes past {MAX_REACH} pixels", area.w, area.h);
+        ensure!(is_within_reach(&placed), "a path drawn at {}x{} can't go past {MAX_REACH} pixels", area.w, area.h);
         Ok(placed)
     }
 }

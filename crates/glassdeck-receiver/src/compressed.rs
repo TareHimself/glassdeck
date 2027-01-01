@@ -34,7 +34,7 @@ pub struct FrameLayout {
 impl FrameLayout {
     /// From what the decoder says. Its `offset_y` is negative if its MPP can't say.
     pub fn new(width: u32, height: u32, row: u32, rows: u32, offset_y: i64) -> Result<Self> {
-        let offset_y = u32::try_from(offset_y).ok().context("the decoder can't say which row the picture starts on")?;
+        let offset_y = u32::try_from(offset_y).ok().context("the decoder gave no starting row for the picture")?;
         ensure!(width > 0 && height > 0, "the picture is {width}x{height}");
         ensure!(width <= row, "the picture is {width} pixels wide, but its rows have {row}");
         ensure!(

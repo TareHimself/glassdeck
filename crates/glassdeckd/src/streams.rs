@@ -25,7 +25,7 @@ pub struct StreamName(String);
 impl StreamName {
     pub fn parse(name: &str) -> Result<Self> {
         let plain = !name.is_empty() && name.len() <= MAX_NAME_BYTES && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b));
-        ensure!(plain, "{name:?} isn't a stream name: up to {MAX_NAME_BYTES} lowercase letters, digits, '-' and '.'");
+        ensure!(plain, "{name:?} isn't a valid stream name. Use up to {MAX_NAME_BYTES} lowercase letters, digits, '-' and '.'");
         Ok(Self(name.to_owned()))
     }
 

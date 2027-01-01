@@ -77,10 +77,10 @@ impl VideoTrack {
         }
         let mut rest = data;
         while !rest.is_empty() {
-            ensure!(rest.len() >= self.nal_length_size, "a sample ends inside a NAL length");
+            ensure!(rest.len() >= self.nal_length_size, "a sample is cut off inside a NAL length");
             let (len, after) = rest.split_at(self.nal_length_size);
             let len = len.iter().fold(0usize, |n, &b| n << 8 | b as usize);
-            ensure!(after.len() >= len, "a NAL runs past its sample");
+            ensure!(after.len() >= len, "a NAL is longer than its sample");
             out.extend_from_slice(&ANNEX_B_START);
             out.extend_from_slice(&after[..len]);
             rest = &after[len..];
@@ -100,7 +100,7 @@ fn boxes(data: &[u8]) -> Result<impl Iterator<Item = Mp4Box<'_>>> {
     while !rest.is_empty() {
         let (kind, header, len) = box_header(rest)?;
         let len = usize::try_from(len)?;
-        ensure!(len >= header && len <= rest.len(), "box {} has a bad length", String::from_utf8_lossy(&kind));
+        ensure!(len >= header && len <= rest.len(), "box {} has an invalid length", String::from_utf8_lossy(&kind));
         found.push(Mp4Box { kind, body: &rest[header..len] });
         rest = &rest[len..];
     }
@@ -130,7 +130,7 @@ fn find_moov(source: &(impl ReadAt + ?Sized)) -> Result<Vec<u8>> {
         let (kind, header_len, len) = box_header(&header[..available])?;
         let len = if len == 0 { source.len() - at } else { len };
         let end = at.checked_add(len).filter(|end| *end <= source.len());
-        ensure!(len >= header_len as u64 && end.is_some(), "top-level box has a bad length");
+        ensure!(len >= header_len as u64 && end.is_some(), "a top-level box has an invalid length");
         if kind == *b"moov" {
             ensure!(len <= MAX_MOOV_LEN, "moov of {len} bytes is too large");
             let mut moov = vec![0; (len - header_len as u64) as usize];
@@ -363,7 +363,7 @@ fn sample_offsets(stbl: &[u8], sizes: &[u32]) -> Result<Vec<u64>> {
         for _ in 0..per_chunk {
             let size = *sizes.get(sample).context("stsc lists more samples than stsz")?;
             out.push(at);
-            at = at.checked_add(size.into()).context("a chunk of the video runs past the end of any file")?;
+            at = at.checked_add(size.into()).context("a chunk of the video ends past the largest possible file size")?;
             sample += 1;
         }
     }
@@ -530,13 +530,13 @@ mod tests {
             full_box(b"stsc", 0, &words(&[1, 1, 2, 1])),
             full_box(b"co64", 0, &[words(&[1]), (u64::MAX - 8).to_be_bytes().to_vec()].concat()),
         ]);
-        assert!(problem(VideoTrack::read(chunk_at_the_end_of_all_offsets.as_slice())).contains("a chunk of the video runs past the end of any file"));
+        assert!(problem(VideoTrack::read(chunk_at_the_end_of_all_offsets.as_slice())).contains("a chunk of the video ends past the largest possible file size"));
     }
 
     #[test]
     fn a_box_length_that_would_wrap_is_a_bad_length() {
         let wraps = [&mp4_box(b"ftyp", b"isom")[..], &words(&[1]), b"free", &(u64::MAX - 4).to_be_bytes()].concat();
-        assert!(problem(VideoTrack::read(wraps.as_slice())).contains("top-level box has a bad length"));
+        assert!(problem(VideoTrack::read(wraps.as_slice())).contains("a top-level box has an invalid length"));
     }
 
     #[test]
