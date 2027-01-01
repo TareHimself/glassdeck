@@ -2,8 +2,10 @@
 
 use std::fmt;
 
-use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+
+use crate::error::{PackageProblem, Result};
+use crate::manifest::VersionError;
 
 /// The release this build's API is on, which packages declare. Change it only at a release, as the
 /// README says.
@@ -22,10 +24,10 @@ pub struct ApiVersion {
 }
 
 impl ApiVersion {
-    pub fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, VersionError> {
         let number = |part: &str| part.parse().ok().filter(|n: &u32| n.to_string() == part);
         let parts: Option<Vec<u32>> = text.split('.').map(number).collect();
-        let Some(&[major, minor, patch]) = parts.as_deref() else { anyhow::bail!("API {text:?} isn't major.minor.patch, like {API}") };
+        let Some(&[major, minor, patch]) = parts.as_deref() else { return Err(VersionError { version: text.to_owned() }) };
         Ok(Self { major, minor, patch })
     }
 
@@ -42,25 +44,12 @@ impl ApiVersion {
 
     /// Something written for a newer version may use what this one doesn't have. Something older can be tried.
     fn check_not_newer(self, needed: Self) -> Result<()> {
-        ensure!(needed <= self, NeedsNewer { needed, have: self });
+        if needed > self {
+            return Err(PackageProblem::NeedsNewer { needed }.into());
+        }
         Ok(())
     }
 }
-
-/// A package written for a newer API than this build's. Callers find it in an error's chain with `downcast_ref`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NeedsNewer {
-    pub needed: ApiVersion,
-    pub have: ApiVersion,
-}
-
-impl fmt::Display for NeedsNewer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "it needs a newer Glassdeck, with API {} (this one has {})", self.needed, self.have)
-    }
-}
-
-impl std::error::Error for NeedsNewer {}
 
 /// `needed`, if semver doesn't promise that what's written for it works on this build.
 pub fn unpromised(needed: Option<ApiVersion>) -> Option<ApiVersion> {
@@ -69,8 +58,7 @@ pub fn unpromised(needed: Option<ApiVersion>) -> Option<ApiVersion> {
 
 /// Checks that this build can at least try a package that has a script or shader.
 pub fn check_api(needed: Option<ApiVersion>) -> Result<()> {
-    let needed = needed.with_context(|| format!("it has a script or shader, so its manifest needs the API version it's made for, like \"api\": \"{API}\""))?;
-    API.check_not_newer(needed)
+    API.check_not_newer(needed.ok_or(PackageProblem::MissingApi)?)
 }
 
 impl fmt::Display for ApiVersion {
@@ -80,8 +68,8 @@ impl fmt::Display for ApiVersion {
 }
 
 impl TryFrom<String> for ApiVersion {
-    type Error = anyhow::Error;
-    fn try_from(text: String) -> Result<Self> {
+    type Error = VersionError;
+    fn try_from(text: String) -> Result<Self, VersionError> {
         Self::parse(&text)
     }
 }
@@ -117,8 +105,8 @@ mod tests {
             assert!(version(ours).check_not_newer(version(needed)).is_ok() && !version(ours).promises(version(needed)), "{ours} and {needed}");
         }
         for (ours, needed) in [("0.1.3", "0.1.5"), ("0.1.3", "0.2.0"), ("0.9.0", "1.0.0"), ("1.2.0", "1.2.1"), ("1.2.0", "2.0.0")] {
-            let error = version(ours).check_not_newer(version(needed)).unwrap_err().to_string();
-            assert!(error.contains("needs a newer Glassdeck"), "{ours} and {needed}");
+            let error = version(ours).check_not_newer(version(needed)).unwrap_err();
+            assert!(error.needs_newer_glassdeck(), "{ours} and {needed}");
         }
         assert_eq!(unpromised(None), None);
         assert_eq!(unpromised(Some(API)), None);

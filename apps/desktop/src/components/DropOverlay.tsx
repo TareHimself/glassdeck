@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { commands } from "../bindings";
 import type { FileDrag } from "../fileDrop";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { jpegUrl, type Thumbnail } from "../previews";
 import { KIND_NAMES } from "./backgroundKinds";
 import { KindIcon, Ring, ThumbnailProblem } from "./Thumbs";

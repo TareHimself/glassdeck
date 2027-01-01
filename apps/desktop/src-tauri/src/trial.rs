@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use glassdeck_api::BlockedPackage;
 use glassdeck_host::{HostSide, Services};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
@@ -77,7 +77,7 @@ impl Scratch {
     }
 
     fn pack(&self, folder: &Path) -> Result<Deck> {
-        pack_folder(folder, &self.0.join("trial.deck"))
+        Ok(pack_folder(folder, &self.0.join("trial.deck"))?)
     }
 }
 
@@ -115,7 +115,7 @@ fn read_unpromised(folder: &Path) -> Result<Option<Unpromised>> {
     let found = deck.unpromised();
     // Windows can't delete the folder while it's open.
     drop(deck);
-    found
+    Ok(found?)
 }
 
 /// Set if semver doesn't promise that the package in `folder` works on this API. One that can't be
@@ -146,7 +146,7 @@ fn to_api(blocked: &Blocked) -> BlockedPackage {
 /// Tries `id` if its API is older, with no promise that it works, or if it was `saved` with an API that
 /// isn't this build's. Returns whether it was tried. `checks` says whether it passes its checks.
 pub fn try_package<'a>(root: &Path, id: &QualifiedId, saved: bool, slang: impl FnOnce() -> Result<&'a Slang>, checks: impl FnOnce() -> Result<bool>) -> Result<bool> {
-    let folder = library::package_folder(root, id).map_err(|e| anyhow!("{e:?}"))?.path;
+    let folder = library::package_folder(root, id)?.path;
     let api = DeckManifest::read(&folder)?.0.api;
     let wanted = unpromised(api).is_some_and(|api| api < API) || (saved && api.is_some_and(|api| api < API));
     if !wanted || !can_be_tried(&folder, id.package_type()) {
@@ -160,7 +160,7 @@ pub fn try_package<'a>(root: &Path, id: &QualifiedId, saved: bool, slang: impl F
         PackageType::Effect => try_effect(&deck, &scratch)?,
         PackageType::KeySet | PackageType::Controller | PackageType::Layer => unreachable!("key sets, controllers and layers aren't tried, by can_be_tried"),
         PackageType::Background => {
-            let files = backgrounds::read_canvas(root, id).map_err(|e| anyhow!("{e:?}"))?.files;
+            let files = backgrounds::read_canvas(root, id)?.files;
             crate::canvas_preview::try_canvas(slang()?, &files, &deck)?
         }
     };
@@ -175,9 +175,9 @@ pub fn try_package<'a>(root: &Path, id: &QualifiedId, saved: bool, slang: impl F
     match trial {
         _ if !same => {}
         Trial::Works if passes => {
-            let mut manifest = library::read_manifest(&folder).map_err(|e| anyhow!("{e:?}"))?;
+            let mut manifest = library::read_manifest(&folder)?;
             manifest.insert("api".into(), serde_json::json!(API.to_string()));
-            library::write_manifest(&folder, &manifest).map_err(|e| anyhow!("{e:?}"))?;
+            library::write_manifest(&folder, &manifest)?;
             println!("{id} works, so it's for API {API} now");
         }
         Trial::Works => {}
@@ -197,32 +197,35 @@ fn block(file: &Path, blocked: Blocked) -> Result<()> {
         eprintln!("error: forgetting which packages crashed: {e:#}");
         BlockList::empty(file.to_owned())
     });
-    if list.add(blocked) { list.save() } else { Ok(()) }
+    if list.add(blocked) {
+        list.save()?;
+    }
+    Ok(())
 }
 
 /// Whether the package passes the same checks as in its editor.
 pub fn passes_checks(root: &Path, id: &QualifiedId, native: &Path) -> Result<bool> {
-    let folder = library::package_folder(root, id).map_err(|e| anyhow!("{e:?}"))?.path;
+    let folder = library::package_folder(root, id)?.path;
     match id.package_type() {
         PackageType::Widget => {
             let luau = glassdeck_luau_check::LuauChecker::load(native)?;
-            Ok(glassdeck_slang::pack::widget_problems(&luau, &folder)?.check.problems.is_empty())
+            Ok(glassdeck_slang::pack::widget_problems(&luau, &folder)?.check.is_clean())
         }
         PackageType::Effect => {
             let luau = glassdeck_luau_check::LuauChecker::load(native)?;
-            Ok(glassdeck_slang::pack::effect_problems(&luau, &folder)?.check.problems.is_empty())
+            Ok(glassdeck_slang::pack::effect_problems(&luau, &folder)?.check.is_clean())
         }
         PackageType::KeySet => {
             let luau = glassdeck_luau_check::LuauChecker::load(native)?;
-            Ok(glassdeck_slang::pack::key_set_problems(&luau, &folder)?.check.problems.is_empty())
+            Ok(glassdeck_slang::pack::key_set_problems(&luau, &folder)?.check.is_clean())
         }
         PackageType::Controller => {
             let luau = glassdeck_luau_check::LuauChecker::load(native)?;
-            Ok(glassdeck_slang::pack::controller_problems(&luau, &folder)?.check.problems.is_empty())
+            Ok(glassdeck_slang::pack::controller_problems(&luau, &folder)?.check.is_clean())
         }
         PackageType::Layer => unreachable!("layers aren't tried, by can_be_tried"),
         PackageType::Background => {
-            let (check, _) = backgrounds::check_canvas(root, id, native).map_err(|e| anyhow!("{e:?}"))?;
+            let (check, _) = backgrounds::check_canvas(root, id, native)?;
             Ok(check.shader_error.is_none() && check.problems.is_empty())
         }
     }
@@ -265,7 +268,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
         instance.tick(now, frame);
         let drawn = instance.draw(font, &live, Drawing::Cpu);
         if let Some(error) = instance.error() {
-            let error = error.to_owned();
+            let error = error.to_string();
             return Ok(if instance.crash().is_some() { Trial::Crashed(error) } else { Trial::Unknown(error) });
         }
         if let Some(Drawn::Pixels(_)) = drawn {

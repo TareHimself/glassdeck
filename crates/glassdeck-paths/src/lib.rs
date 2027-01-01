@@ -1,7 +1,9 @@
 //! Where Glassdeck keeps its files on the PC: one folder, `%APPDATA%\Glassdeck`. Only [`DataFolder::cache`]
 //! can be deleted safely.
 
+use std::error::Error;
 use std::ffi::OsStr;
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +11,36 @@ use std::path::{Path, PathBuf};
 /// Glassdeck's folder, which all of its programs see the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataFolder(PathBuf);
+
+/// Why a program can't save anything in [`DataFolder`].
+#[derive(Debug)]
+pub enum DataFolderError {
+    /// Windows doesn't say where it is
+    NoAppData,
+    /// Files can't be made in it
+    Unusable { folder: PathBuf, error: io::Error },
+    /// Windows gives the packaged app that started this program its own copy of the folder
+    PrivateCopy { app: PathBuf },
+}
+
+impl fmt::Display for DataFolderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAppData => f.write_str(NO_APPDATA),
+            Self::Unusable { folder, error } => write!(f, "couldn't write to {}: {error}", folder.display()),
+            Self::PrivateCopy { app } => write!(
+                f,
+                "this was started by a packaged app ({}), and Windows can give those their own copy of Glassdeck's files. \
+                 Start it from the Start menu or your own terminal instead",
+                app.display()
+            ),
+        }
+    }
+}
+
+impl Error for DataFolderError {}
+
+const NO_APPDATA: &str = "APPDATA isn't set";
 
 impl DataFolder {
     /// The folder for reading, which is never refused. A program that will save here starts with
@@ -18,14 +50,14 @@ impl DataFolder {
     }
 
     /// Refuses when Windows would put this program's new files in a packaged app's own copy of AppData.
-    pub fn find_to_write() -> io::Result<Self> {
-        Self::checked(&appdata()?)
+    pub fn find_to_write() -> Result<Self, DataFolderError> {
+        Self::checked(&appdata().map_err(|_| DataFolderError::NoAppData)?)
     }
 
-    fn checked(appdata: &Path) -> io::Result<Self> {
-        let failed = |e: io::Error| io::Error::new(e.kind(), format!("checking where new files in {} go: {e}", appdata.display()));
-        fs::create_dir_all(appdata).map_err(failed)?;
-        refuse_redirect(appdata, &new_files_land_in(appdata).map_err(failed)?)?;
+    fn checked(appdata: &Path) -> Result<Self, DataFolderError> {
+        let unusable = |error| DataFolderError::Unusable { folder: appdata.to_owned(), error };
+        fs::create_dir_all(appdata).map_err(unusable)?;
+        refuse_redirect(appdata, &new_files_land_in(appdata).map_err(unusable)?)?;
         Ok(Self::in_appdata(appdata))
     }
 
@@ -149,21 +181,14 @@ fn dev_folder_if(dev_build: bool, set: Option<std::ffi::OsString>) -> Option<Pat
 }
 
 fn appdata() -> io::Result<PathBuf> {
-    std::env::var_os("APPDATA").map(PathBuf::from).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA isn't set"))
+    std::env::var_os("APPDATA").map(PathBuf::from).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, NO_APPDATA))
 }
 
 /// Goes by the private copy's own path, not by where `appdata` opens from: a folder that's only in the copy
 /// opens from there too.
-fn refuse_redirect(appdata: &Path, landed: &Path) -> io::Result<()> {
+fn refuse_redirect(appdata: &Path, landed: &Path) -> Result<(), DataFolderError> {
     match private_copy_of(landed) {
-        Some(package) if private_copy_of(appdata) != Some(package) => Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "this was started by a packaged app ({}), and Windows can give those their own copy of Glassdeck's files. \
-                 Start it from the Start menu or your own terminal instead",
-                package.display()
-            ),
-        )),
+        Some(package) if private_copy_of(appdata) != Some(package) => Err(DataFolderError::PrivateCopy { app: package.into() }),
         _ => Ok(()),
     }
 }
@@ -238,7 +263,7 @@ mod tests {
         fs::write(&file, "").unwrap();
         let refused = DataFolder::checked(&file).unwrap_err().to_string();
         fs::remove_file(&file).unwrap();
-        assert!(refused.starts_with("checking where new files in "), "{refused}");
+        assert!(refused.starts_with("couldn't write to "), "{refused}");
     }
 
     #[test]

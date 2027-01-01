@@ -63,12 +63,16 @@ pub enum ErrorCode {
     Unauthorized,
     /// 400: the request itself is wrong, such as a value an option can't hold
     BadRequest,
+    /// 400: a package in the request can't be used; `package` is its id
+    BrokenPackage,
     /// 404: no such route, stream, widget or option
     NotFound,
     /// 405: the route exists but doesn't take this method
     MethodNotAllowed,
     /// 409: glassdeckd is busy with something that has to finish first
     Conflict,
+    /// 502: the keyboard was sent a package and refused it; `package` is its id
+    KeyboardRefused,
     /// 503: the keyboard isn't connected
     Unavailable,
     /// 500: something failed that the request couldn't have avoided
@@ -79,10 +83,11 @@ impl ErrorCode {
     pub fn http_status(self) -> u16 {
         match self {
             Self::Unauthorized => 401,
-            Self::BadRequest => 400,
+            Self::BadRequest | Self::BrokenPackage => 400,
             Self::NotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::Conflict => 409,
+            Self::KeyboardRefused => 502,
             Self::Unavailable => 503,
             Self::Internal => 500,
         }
@@ -92,8 +97,11 @@ impl ErrorCode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct ApiError {
     pub code: ErrorCode,
-    /// Says what went wrong, for showing to the user as is
+    /// Says what went wrong, for a developer or a log
     pub error: String,
+    /// The package it's about, such as `widget.local.user.clock`, if it's about one
+    #[serde(default)]
+    pub package: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { sendTheme } from "./applying";
-import { commands, events, type ApplyQuestion, type ChangeRow, type Difference, type Pressed, type SetupChange, type Theme, type ThemePart } from "./bindings";
+import { commands, events, type ApplyFailure, type ApplyQuestion, type ChangeRow, type Difference, type Pressed, type SetupChange, type Theme, type ThemePart } from "./bindings";
 import { replaceDraft } from "./draft";
 import { activeTheme, useGlassdeckd } from "./glassdeckd";
 import { t } from "./texts";
@@ -66,7 +66,18 @@ export async function accept(question: ApplyQuestion) {
   const theme = withChange(activeTheme(useGlassdeckd.getState()) ?? change.wanted, change);
   const why = await sendTheme(theme).catch((error: unknown) => String(error));
   if (why === null) replaceDraft((draft) => draft && withChange(draft, change));
-  await press(question, why === null ? { pressed: "applied" } : { pressed: "apply_failed", why });
+  await press(question, why === null ? { pressed: "applied" } : { pressed: "apply_failed", why: { type: "refused", shown: why } });
+}
+
+export function whyNotApplied(why: ApplyFailure): string {
+  switch (why.type) {
+    case "refused":
+      return why.shown;
+    case "cant_apply_now":
+      return t("applyRequest.cantApplyNow");
+    case "window_reloaded":
+      return t("applyRequest.windowReloaded");
+  }
 }
 
 export const refuse = (question: ApplyQuestion) => press(question, { pressed: "close" });

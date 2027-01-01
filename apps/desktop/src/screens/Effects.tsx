@@ -12,7 +12,7 @@ import { SearchRow } from "../components/SearchRow";
 import { setDraft, useSeededDraft } from "../draft";
 import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects, useEffectStill, useStripKeys, previewedOf, type EffectChoice, type LayerKey } from "../effects";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewEffectDialog } from "./NewEffectDialog";

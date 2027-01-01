@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::anyhow;
+use glassdeck_key_layers::error::LayerError;
 use glassdeck_key_layers::doc::placeable;
 use glassdeck_key_layers::details::{LayerDetails, PlacedKey, SetSettings, SubLayer as SubLayerDetails, SubLayerKeys as SubLayerKeysDetails, SubLayerName};
 use glassdeck_key_layers::sub_layers::showing;
-use glassdeck_package::{API, ApiVersion, BRIDGE_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, Deck, DeckFormat, DeckManifest, Kind, MANIFEST, NeedsNewer, NewerFormat, PackageId, PackageType, QualifiedId, new_manifest, write_details};
+use glassdeck_package::{API, ApiVersion, BRIDGE_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, Deck, DeckFormat, DeckManifest, Kind, MANIFEST, PackageId, PackageType, QualifiedId, new_manifest, write_details};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
@@ -120,7 +121,7 @@ impl Layer {
     fn details(&self) -> Result<LayerDetails, LibraryError> {
         let sets = self.sets.iter().map(|(id, options)| (id.clone(), SetSettings { options: options.clone() })).collect();
         let sub_layers = self.sub_layers.iter().cloned().map(SubLayerDetails::try_from).collect::<Result<_, _>>()?;
-        LayerDetails::new(sets, sub_layers).map_err(|e| LibraryError::InvalidLayer { reason: e.to_string() })
+        LayerDetails::new(sets, sub_layers).map_err(invalid_layer)
     }
 }
 
@@ -138,7 +139,7 @@ impl TryFrom<SubLayer> for SubLayerDetails {
     type Error = LibraryError;
 
     fn try_from(SubLayer { name, on_by_default, keys }: SubLayer) -> Result<Self, LibraryError> {
-        let name = SubLayerName::parse(&name).map_err(|e| LibraryError::InvalidLayer { reason: e.to_string() })?;
+        let name = SubLayerName::parse(&name).map_err(invalid_layer)?;
         let keys = match keys {
             SubLayerKeys::Fixed { slots } => SubLayerKeysDetails::Fixed(slots.into_iter().map(|(key, placed)| (key, placed.into())).collect()),
             SubLayerKeys::Dynamic => SubLayerKeysDetails::Dynamic,
@@ -147,9 +148,13 @@ impl TryFrom<SubLayer> for SubLayerDetails {
     }
 }
 
+fn invalid_layer(problem: LayerError) -> LibraryError {
+    library::refused(problem.clone(), LibraryError::InvalidLayer { problem })
+}
+
 /// Why `name` can't be a sub-layer's, beside those called `others`.
-pub fn sub_layer_name_problem(name: &str, others: &[String]) -> Option<String> {
-    SubLayerName::parse_new(name, others).err().map(|e| e.to_string())
+pub fn sub_layer_name_problem(name: &str, others: &[String]) -> Option<LayerError> {
+    SubLayerName::parse_new(name, others).err()
 }
 
 pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
@@ -194,16 +199,12 @@ pub fn key_sets_of(root: &Path, layers: &[String]) -> Result<BTreeSet<String>, L
 
 /// What the layer says, or why Glassdeck can't use it.
 fn usable_details(folder: &Path, manifest: &DeckManifest) -> Result<LayerDetails, LibraryError> {
-    let mistake = |e: anyhow::Error| {
-        if e.chain().any(|cause| cause.is::<NeedsNewer>() || cause.is::<NewerFormat>()) {
-            return library::bad_manifest(folder)(e);
-        }
-        library::unopenable(folder, Unopenable::LayerMistake { reason: e.root_cause().to_string() }, &e)
+    let Kind::Layer(details) = manifest.manifest().map_err(library::bad_manifest(folder))?.kind else {
+        return Err(library::unopenable(folder, Unopenable::ManifestMistake, &anyhow!("{} isn't a layer", manifest.id)));
     };
-    let Kind::Layer(details) = manifest.manifest().map_err(mistake)?.kind else { return Err(mistake(anyhow!("it isn't a layer"))) };
     let misplaced = details.placed().find_map(|(key, _)| placeable(key).err());
     match misplaced {
-        Some(e) => Err(mistake(e.into())),
+        Some(problem) => Err(library::unopenable(folder, Unopenable::LayerMistake { problem: problem.clone() }, &problem.into())),
         None => Ok(details),
     }
 }
@@ -249,7 +250,7 @@ pub fn save_layer(root: &Path, id: &QualifiedId, opened: Option<&str>, layer: &L
 fn checked_title(layer: &Layer) -> Result<String, LibraryError> {
     let title = layer.title.trim();
     if title.is_empty() {
-        return Err(LibraryError::InvalidTitle { reason: "Give the layer a title".into() });
+        return Err(LibraryError::MissingTitle);
     }
     Ok(title.to_owned())
 }
@@ -314,7 +315,7 @@ fn repair_manifest(folder: &Path, fresh: Map<String, Json>) -> Result<(), Librar
 pub fn import_layer(root: &Path, deck: &Path) -> Result<LayerItem, LibraryError> {
     let package = Deck::open(deck).map_err(library::not_a_package)?;
     if package.id().package_type() != PackageType::Layer {
-        return Err(LibraryError::NotALayer { reason: format!("{} isn't a layer", package.manifest().id) });
+        return Err(LibraryError::WrongType { id: package.id().to_string(), wanted: PackageType::Layer });
     }
     let folder = library::unpack_into_library(root, &package)?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
@@ -325,6 +326,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    use glassdeck_key_layers::error::SubLayerNameProblem;
     use glassdeck_package::content_hash;
     use serde_json::json;
 
@@ -405,14 +407,14 @@ mod tests {
         let made = create_layer(&root, &star_citizen()).unwrap();
         let manifest = root.join(&made).join(MANIFEST);
         let right = fs::read_to_string(&manifest).unwrap();
-        for (from, to, says) in [("\"F8\"", "\"KC_F8\"", "KC_F8 isn't a key id: write F8"), ("\"F8\"", "\"KC_F13\"", "F13 can only be sent"), ("\"binds\"", "\"end\"", "\"end\"")] {
+        for (from, to, says) in [("\"F8\"", "\"KC_F8\"", "KC_F8 isn't a key id. Use F8"), ("\"F8\"", "\"KC_F13\"", "F13 can only be sent"), ("\"binds\"", "\"end\"", "\"end\"")] {
             fs::write(&manifest, right.replace(from, to)).unwrap();
             let listed = list_layers(&root).unwrap();
             assert!(listed.layers.is_empty(), "{to}");
-            let Unopenable::LayerMistake { reason } = &listed.unreadable[0].why else { panic!("{:?}", listed.unreadable) };
-            assert!(reason.contains(says), "{reason}");
+            let Unopenable::LayerMistake { problem } = &listed.unreadable[0].why else { panic!("{:?}", listed.unreadable) };
+            assert!(problem.to_string().contains(says), "{problem}");
             let applied = key_sets_of(&root, std::slice::from_ref(&made)).unwrap_err();
-            assert_eq!(applied, LibraryError::Unreadable { id: made.clone(), why: Unopenable::LayerMistake { reason: reason.clone() } });
+            assert_eq!(applied, LibraryError::Unreadable { id: made.clone(), why: Unopenable::LayerMistake { problem: problem.clone() } });
         }
         fs::write(&manifest, right).unwrap();
         assert_eq!(key_sets_of(&root, &[made]).unwrap(), BTreeSet::from([MEDIA.to_owned()]));
@@ -520,7 +522,7 @@ mod tests {
         let made = create_layer(&root, &star_citizen()).unwrap();
         let folder = root.join(&made);
         let deck = root.join("star-citizen.deck");
-        library::export_widget(&folder, &deck).unwrap();
+        library::pack(&folder, &deck).unwrap();
         let imported = import_layer(&other, &deck).unwrap();
         assert_eq!((imported.id.as_str(), &imported.layer), (made.as_str(), &star_citizen()));
         assert_eq!(content_hash(&folder).unwrap(), content_hash(&other.join(&made)).unwrap());
@@ -533,12 +535,12 @@ mod tests {
         let others = ["combat".to_owned()];
         assert_eq!(sub_layer_name_problem("flight_2", &others), None);
         for (name, says) in [
-            ("end", "\"end\" is a word in Luau, so a script can't use it as a name."),
-            ("2nd", "Use a to z, 0 to 9 and _, and don't start with a digit."),
-            ("On foot", "Use a to z, 0 to 9 and _, and don't start with a digit."),
-            ("combat", "This layer already has \"combat\"."),
+            ("end", LayerError::SubLayerName { name: "end".into(), problem: SubLayerNameProblem::LuauWord }),
+            ("2nd", LayerError::SubLayerName { name: "2nd".into(), problem: SubLayerNameProblem::Characters }),
+            ("On foot", LayerError::SubLayerName { name: "On foot".into(), problem: SubLayerNameProblem::Characters }),
+            ("combat", LayerError::SubLayerNameTaken { name: "combat".into() }),
         ] {
-            assert_eq!(sub_layer_name_problem(name, &others).as_deref(), Some(says));
+            assert_eq!(sub_layer_name_problem(name, &others), Some(says));
         }
         assert!(sub_layer_name_problem("", &others).is_some());
     }

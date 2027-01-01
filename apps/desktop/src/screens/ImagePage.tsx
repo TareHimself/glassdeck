@@ -8,7 +8,7 @@ import { Button, Card } from "../ui";
 import { Loading } from "../components/Loading";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { chooseLabel, usePicker } from "../picking";
 import { editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";

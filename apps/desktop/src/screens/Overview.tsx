@@ -8,11 +8,11 @@ import { Problem } from "../components/Problem";
 import { applyState, useApplyTheme, useThemeNeedsApplying, type ApplyState } from "../applying";
 import { sameTheme, useSeededDraft } from "../draft";
 import type { Theme } from "../bindings";
-import { describeError, shownTheme, themeProblem, useGlassdeckd, type ActiveTheme, type Connection } from "../glassdeckd";
+import { describeError, shownTheme, cantShowTheme, useGlassdeckd, type ActiveTheme, type Connection } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
 import { unreadableLayers, useLayers } from "../keyLayers";
-import { describeLibraryError, describeUnreadable } from "../library";
+import { describeLibraryError, describeUnreadable } from "../libraryErrors";
 import { useKeyLayersTab } from "./KeyLayersTab";
 import { useLayoutTab } from "./LayoutTab";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
@@ -117,7 +117,7 @@ function OverviewOf({ draft, picture, themeProblem: unread }: { draft: Theme; pi
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
   const updating = useUpdating();
   const shown = useGlassdeckd(shownTheme);
-  const cantShow = useGlassdeckd(themeProblem);
+  const cantShow = useGlassdeckd(cantShowTheme);
   const { apply, applying, problem } = useApplyTheme();
   const unreadable = unreadableLayers(draft, useLayers());
   const edited = useMemo(() => !!shown && !sameTheme(draft, shown), [draft, shown]);
@@ -129,7 +129,7 @@ function OverviewOf({ draft, picture, themeProblem: unread }: { draft: Theme; pi
         actions={
           <>
             {!onKeyLayers && <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? t("overview.hideKeys") : t("overview.showKeys")}</Button>}
-            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed, applying })} updating={updating} onApply={() => void apply(draft)} />
+            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: !cantShow, unsaved: edited, changed, applying })} updating={updating} onApply={() => void apply(draft)} />
           </>
         }
       />
@@ -137,7 +137,7 @@ function OverviewOf({ draft, picture, themeProblem: unread }: { draft: Theme; pi
       {problem ? (
         <Problem>{problem}</Problem>
       ) : (
-        cantShow !== null && <Problem>{t("overview.themeCantShow", { problem: cantShow })}</Problem>
+        cantShow && <Problem>{t("overview.themeCantShow")}</Problem>
       )}
       {unread !== null && <Problem>{unread}</Problem>}
       {[...new Set([...picture.library.problems, ...unreadable.map(describeUnreadable), ...(tab.problems ?? [])])].map((text) => (

@@ -16,6 +16,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
+use crate::logged::logged;
 use crate::library::Dims;
 use crate::secrets::ChosenSecrets;
 use crate::preview::{self, Drawn, PreviewChange, PreviewRun, Running, Session};
@@ -42,8 +43,10 @@ pub struct WidgetLayerUpdate {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum WidgetLayerChange {
     Tile { index: u32, width: u32, height: u32, png: String },
-    /// The widget isn't running: it isn't in the library, or it stopped on an error
-    Stopped { index: u32, reason: String },
+    /// It isn't in the library
+    Missing { index: u32 },
+    /// It stopped on an error, which the log has
+    Stopped { index: u32 },
 }
 
 pub enum Command {
@@ -129,8 +132,7 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSec
                 Drawn::Nothing => {}
                 Drawn::Frame { width, height, png } => emit(WidgetLayerChange::Tile { index: index as u32, width, height, png }),
                 Drawn::Stopped => {
-                    let reason = running.reported.clone().unwrap_or_default();
-                    emit(WidgetLayerChange::Stopped { index: index as u32, reason });
+                    emit(WidgetLayerChange::Stopped { index: index as u32 });
                     slot.running = None;
                 }
             }
@@ -169,15 +171,14 @@ fn arrange(cx: &Session, emit: &dyn Fn(WidgetLayerChange), mut old: Vec<Slot>, w
 }
 
 fn start(cx: &Session, emit: &dyn Fn(WidgetLayerChange), index: usize, folder: Option<&PathBuf>, source: &PlacedSource) -> Option<Running> {
-    let stopped = |reason: String| emit(WidgetLayerChange::Stopped { index: index as u32, reason });
     let Some(folder) = folder else {
-        stopped(format!("{} isn't in the library", source.package));
+        emit(WidgetLayerChange::Missing { index: index as u32 });
         return None;
     };
     match preview::show(cx, &format!("slot-{index}"), folder, &[], source.size, &source.values) {
         Ok(running) => Some(running),
         Err(e) => {
-            stopped(format!("{e:#}"));
+            emit(logged(&format!("starting {} on the Overview", source.package), &e, WidgetLayerChange::Stopped { index: index as u32 }));
             None
         }
     }
@@ -214,7 +215,7 @@ mod tests {
         ];
         let mut slots = arrange(&cx, &emit, Vec::new(), widgets);
         assert!(slots[0].running.is_some() && slots[1].running.is_some() && slots[2].running.is_none());
-        assert!(matches!(&seen.borrow()[0], WidgetLayerChange::Stopped { index: 2, .. }), "a widget not in the library says so");
+        assert!(matches!(&seen.borrow()[0], WidgetLayerChange::Missing { index: 2 }), "a widget not in the library says so");
         for slot in &mut slots {
             if let Some(running) = &mut slot.running {
                 assert!(matches!(preview::step(&cx, running), Drawn::Frame { width: 320, .. }));

@@ -14,7 +14,8 @@ import {
 } from "./bindings";
 import { importsOf, useImportCount } from "./imports";
 import { Latest } from "./latest";
-import { describeLibraryError, useListed } from "./library";
+import { useListed } from "./library";
+import { describeLibraryError } from "./libraryErrors";
 import { nextPreviewRun } from "./previews";
 import { t } from "./texts";
 
@@ -85,7 +86,7 @@ const stillKey = (id: string, imports: number) => `${id}|${imports}`;
 function stillOf(result: Awaited<ReturnType<typeof commands.effectStill>>): EffectStill {
   if (result.status === "ok") return { state: "ready", picture: result.data };
   const error = result.error;
-  return { state: "failed", reason: error.kind === "library" ? describeLibraryError(error.error) : error.error.message };
+  return { state: "failed", reason: error.kind === "library" ? describeLibraryError(error.error) : t("errors.previewFailed") };
 }
 
 /** A press of J drawn by the effect `id`, asked for once until `forgetEffectStill`. */

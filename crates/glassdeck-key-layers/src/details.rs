@@ -6,7 +6,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::Options;
-use crate::doc::{DocError, KeyType, error};
+use crate::doc::KeyType;
+use crate::error::{LayerError, SubLayerNameProblem};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "WrittenLayer")]
@@ -16,14 +17,19 @@ pub struct LayerDetails {
 }
 
 impl LayerDetails {
+    /// From a manifest's `details`.
+    pub fn read(details: &serde_json::Value) -> Result<Self, LayerError> {
+        WrittenLayer::deserialize(details).map_err(|e| LayerError::Malformed { message: e.to_string() })?.try_into()
+    }
+
     /// `sub_layers` are topmost first.
-    pub fn new(sets: BTreeMap<String, SetSettings>, sub_layers: Vec<SubLayer>) -> Result<Self, DocError> {
+    pub fn new(sets: BTreeMap<String, SetSettings>, sub_layers: Vec<SubLayer>) -> Result<Self, LayerError> {
         if sub_layers.is_empty() {
-            return Err(error("a layer needs at least one sub-layer".into()));
+            return Err(LayerError::NoSubLayers);
         }
         let mut names = BTreeSet::new();
         if let Some(twice) = sub_layers.iter().find(|sub_layer| !names.insert(sub_layer.name.as_str())) {
-            return Err(already_has(twice.name.as_str()));
+            return Err(LayerError::SubLayerNameTaken { name: twice.name.to_string() });
         }
         Ok(Self { sets, sub_layers })
     }
@@ -44,29 +50,25 @@ impl LayerDetails {
     }
 }
 
-fn already_has(name: &str) -> DocError {
-    error(format!("This layer already has {name:?}."))
-}
-
 /// Fields it doesn't know are ignored, as in every package's details.
 #[derive(Deserialize)]
 struct WrittenLayer {
     #[serde(default)]
     sets: BTreeMap<String, SetSettings>,
-    sub_layers: Vec<SubLayer>,
+    sub_layers: Vec<ReadSubLayer>,
 }
 
 impl TryFrom<WrittenLayer> for LayerDetails {
-    type Error = DocError;
+    type Error = LayerError;
 
-    fn try_from(WrittenLayer { sets, sub_layers }: WrittenLayer) -> Result<Self, DocError> {
-        Self::new(sets, sub_layers)
+    fn try_from(WrittenLayer { sets, sub_layers }: WrittenLayer) -> Result<Self, LayerError> {
+        Self::new(sets, sub_layers.into_iter().map(SubLayer::try_from).collect::<Result<_, _>>()?)
     }
 }
 
 /// Keys of a layer that show together, while it's on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "WrittenSubLayer", into = "WrittenSubLayer")]
+#[serde(try_from = "ReadSubLayer", into = "WrittenSubLayer")]
 pub struct SubLayer {
     pub name: SubLayerName,
     pub on_by_default: bool,
@@ -91,32 +93,46 @@ impl SubLayer {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SubLayerType {
     Fixed,
     Dynamic,
 }
 
-#[derive(Serialize, Deserialize)]
+/// A sub-layer as a file has it, before its names and keys are known to make sense.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReadSubLayer {
+    name: String,
+    #[serde(rename = "type")]
+    sub_layer_type: SubLayerType,
+    on_by_default: bool,
+    slots: Option<BTreeMap<String, WrittenKey>>,
+}
+
+#[derive(Serialize)]
 struct WrittenSubLayer {
     name: SubLayerName,
     #[serde(rename = "type")]
     sub_layer_type: SubLayerType,
     on_by_default: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     slots: Option<BTreeMap<String, PlacedKey>>,
 }
 
-impl TryFrom<WrittenSubLayer> for SubLayer {
-    type Error = DocError;
+impl TryFrom<ReadSubLayer> for SubLayer {
+    type Error = LayerError;
 
-    fn try_from(WrittenSubLayer { name, sub_layer_type, on_by_default, slots }: WrittenSubLayer) -> Result<Self, DocError> {
+    fn try_from(ReadSubLayer { name, sub_layer_type, on_by_default, slots }: ReadSubLayer) -> Result<Self, LayerError> {
+        let name = SubLayerName::parse(&name)?;
         let keys = match (sub_layer_type, slots) {
-            (SubLayerType::Fixed, slots) => SubLayerKeys::Fixed(slots.unwrap_or_default()),
+            (SubLayerType::Fixed, slots) => {
+                let placed = slots.into_iter().flatten().map(|(key, placed)| Ok((key, PlacedKey::try_from(placed)?)));
+                SubLayerKeys::Fixed(placed.collect::<Result<_, LayerError>>()?)
+            }
             (SubLayerType::Dynamic, None) => SubLayerKeys::Dynamic,
-            (SubLayerType::Dynamic, Some(_)) => return Err(error(format!("{name} is dynamic, so the layer's script fills it: leave out its slots"))),
+            (SubLayerType::Dynamic, Some(_)) => return Err(LayerError::DynamicWithSlots { sub_layer: name.to_string() }),
         };
         Ok(Self { name, on_by_default, keys })
     }
@@ -142,21 +158,22 @@ const LUAU_WORDS: [&str; 21] = [
 ];
 
 impl SubLayerName {
-    pub fn parse(text: &str) -> Result<Self, DocError> {
+    pub fn parse(text: &str) -> Result<Self, LayerError> {
+        let refused = |problem| LayerError::SubLayerName { name: text.to_owned(), problem };
         let starts_well = text.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
         if !starts_well || !text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
-            return Err(error("Use a to z, 0 to 9 and _, and don't start with a digit.".into()));
+            return Err(refused(SubLayerNameProblem::Characters));
         }
         if LUAU_WORDS.contains(&text) {
-            return Err(error(format!("{text:?} is a word in Luau, so a script can't use it as a name.")));
+            return Err(refused(SubLayerNameProblem::LuauWord));
         }
         Ok(Self(text.to_owned()))
     }
 
     /// For one more sub-layer, beside those called `taken`.
-    pub fn parse_new(text: &str, taken: &[String]) -> Result<Self, DocError> {
+    pub fn parse_new(text: &str, taken: &[String]) -> Result<Self, LayerError> {
         let name = Self::parse(text)?;
-        if taken.iter().any(|other| other == text) { Err(already_has(text)) } else { Ok(name) }
+        if taken.iter().any(|other| other == text) { Err(LayerError::SubLayerNameTaken { name: text.to_owned() }) } else { Ok(name) }
     }
 
     pub fn as_str(&self) -> &str {
@@ -165,10 +182,10 @@ impl SubLayerName {
 }
 
 impl TryFrom<String> for SubLayerName {
-    type Error = DocError;
+    type Error = LayerError;
 
-    fn try_from(text: String) -> Result<Self, DocError> {
-        Self::parse(&text).map_err(|e| error(format!("{text:?} can't name a sub-layer. {e}")))
+    fn try_from(text: String) -> Result<Self, LayerError> {
+        Self::parse(&text)
     }
 }
 
@@ -243,21 +260,19 @@ struct WrittenKey {
     options: Option<Options>,
 }
 
-const TYPES: &str = "\"type\": \"action\" for one a script draws and runs, or \"visual\" for one that only changes the look";
-
 impl TryFrom<WrittenKey> for PlacedKey {
-    type Error = DocError;
+    type Error = LayerError;
 
-    fn try_from(WrittenKey { set, id, key, key_type, options }: WrittenKey) -> Result<Self, DocError> {
+    fn try_from(WrittenKey { set, id, key, key_type, options }: WrittenKey) -> Result<Self, LayerError> {
         if key.is_some() {
-            return Err(error(format!("write \"id\" instead of \"key\", and {TYPES}")));
+            return Err(LayerError::OldPlacedKey { set });
         }
-        let id = id.ok_or_else(|| error(format!("what a layer takes from {set} needs its \"id\" there")))?;
+        let Some(id) = id else { return Err(LayerError::PlacedKeyWithoutId { set }) };
         match (key_type, options) {
             (Some(KeyType::Action), options) => Ok(Self::Action { set, id, options: options.unwrap_or_default() }),
             (Some(KeyType::Visual), None) => Ok(Self::Visual { set, id }),
-            (Some(KeyType::Visual), Some(_)) => Err(error(format!("{id} is a visual, which has no options: leave them out"))),
-            (None, _) => Err(error(format!("{id} needs a type: write {TYPES}"))),
+            (Some(KeyType::Visual), Some(_)) => Err(LayerError::VisualWithOptions { id }),
+            (None, _) => Err(LayerError::PlacedKeyWithoutType { id }),
         }
     }
 }
@@ -285,7 +300,7 @@ mod tests {
             assert_ne!(json, LAYER);
             serde_json::from_str::<LayerDetails>(&json).unwrap_err().to_string()
         };
-        assert!(refused("\"binds\"", "\"combat\"").contains("already has \"combat\""));
+        assert!(refused("\"binds\"", "\"combat\"").contains("already has a sub-layer called \"combat\""));
         assert!(refused("\"binds\"", "\"Binds\"").contains("Use a to z, 0 to 9 and _"));
         assert!(refused("\"dynamic\"", "\"dynamic\",\"slots\":{}").contains("leave out its slots"));
         assert!(refused("\"dynamic\"", "\"moving\"").contains("expected `fixed` or `dynamic`"));
@@ -295,15 +310,19 @@ mod tests {
 
     #[test]
     fn a_sub_layers_name_is_one_a_script_can_write() {
+        let refused = |name: &str| match SubLayerName::parse(name) {
+            Err(LayerError::SubLayerName { name: said, problem }) if said == name => Some(problem),
+            _ => None,
+        };
         for good in ["combat", "_x", "on_foot2"] {
             assert_eq!(SubLayerName::parse(good).unwrap().as_str(), good);
         }
         for bad in ["", "2nd", "on foot", "Combat", "é", "a-b"] {
-            assert_eq!(SubLayerName::parse(bad).unwrap_err().0, "Use a to z, 0 to 9 and _, and don't start with a digit.", "{bad}");
+            assert_eq!(refused(bad), Some(SubLayerNameProblem::Characters), "{bad}");
         }
-        assert_eq!(SubLayerName::parse("end").unwrap_err().0, "\"end\" is a word in Luau, so a script can't use it as a name.");
+        assert_eq!(refused("end"), Some(SubLayerNameProblem::LuauWord));
         let taken = ["combat".to_owned()];
-        assert_eq!(SubLayerName::parse_new("combat", &taken).unwrap_err().0, "This layer already has \"combat\".");
+        assert_eq!(SubLayerName::parse_new("combat", &taken), Err(LayerError::SubLayerNameTaken { name: "combat".into() }));
         assert!(SubLayerName::parse_new("flight", &taken).is_ok());
     }
 }

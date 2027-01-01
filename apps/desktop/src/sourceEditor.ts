@@ -5,7 +5,8 @@ import { askLater } from "./askLater";
 import { useSaveShortcut, type LogLine, type StatusTone } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { useImportCount } from "./imports";
-import { describeLibraryError, type Answer } from "./library";
+import { type Answer } from "./library";
+import { describeLibraryError } from "./libraryErrors";
 import { useSavingOver } from "./savingOver";
 import { useSecrets } from "./secrets";
 import type { Chosen } from "./components/OptionControls";
@@ -45,7 +46,7 @@ type EditorParts<S extends Titled, C> = {
   /** After a save shows as saved. */
   saved?: (summary: S) => void;
   /** Why the edits can't be saved, checked before anything is formatted. */
-  refuse?: () => LibraryError | null;
+  refuse?: () => string | null;
   /** Whether the editor's own settings differ from the saved summary's. */
   edited?: (summary: S) => boolean;
 };
@@ -80,7 +81,7 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   const [files, setFiles] = useState<Files>({});
   const [title, setTitle] = useState("");
   const [version, setVersion] = useState("");
-  const [problem, setProblem] = useState<LibraryError | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
 
   /** Goes up with each import, which may have changed only pictures: what draws the package has to draw it again. */
   const imports = useImportCount(id);
@@ -122,7 +123,7 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
         await showSaved(outcome.data, formatted);
         return true;
       case "failed":
-        setProblem(outcome.error);
+        setProblem(describeLibraryError(outcome.error));
         return false;
       case "use disk":
         await takeFromDisk();
@@ -143,7 +144,7 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
 
   const takeFromDisk = async () => {
     const result = await parts.read();
-    if (result.status === "error") return setProblem(result.error);
+    if (result.status === "error") return setProblem(describeLibraryError(result.error));
     show(result.data, "newer");
     await checkLibrary([id]);
   };
@@ -181,7 +182,7 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   const pack = async () => {
     if (dirty && !(await save())) return;
     const result = await commands.exportPackage(id);
-    if (result.status === "error") setProblem(result.error);
+    if (result.status === "error") setProblem(describeLibraryError(result.error));
   };
 
   return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, imports, asked, save, pack };

@@ -17,7 +17,7 @@ use glassdeck_luau::events::Event;
 use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, start_keyboard};
 use glassdeck_luau::messages::{ScriptMessages, Sending};
 use glassdeck_luau::options::{KeySetConfig, KeySetScript, Panel, Secrets, options_table, read_values};
-use glassdeck_luau::{LuaResultExt, PackageResources, Print, ResourceRef, Vm, strict};
+use glassdeck_luau::{LuaResultExt, PackageResources, Print, ResourceRef, ScriptError, Vm, strict};
 use glassdeck_package::{Board, Format, Package, ResourceKind};
 use mlua::{Function, Lua, Table};
 use resvg::tiny_skia::Pixmap;
@@ -100,15 +100,15 @@ impl<R> PackageScript for KeysScript<R> {
         &self.installed
     }
 
-    fn error(&self) -> Option<&str> {
+    fn error(&self) -> Option<&ScriptError> {
         self.run.error()
     }
 
-    fn crash(&self) -> Option<&str> {
+    fn crash(&self) -> Option<&ScriptError> {
         self.run.crash()
     }
 
-    fn take_stop(&mut self) -> Option<String> {
+    fn take_stop(&mut self) -> Option<ScriptError> {
         self.run.take_stop()
     }
 
@@ -376,7 +376,7 @@ impl Keys {
             self.shown.values().for_each(|shown| shown.ui.request_redraw());
         }
         let read = |resource: &ResourceRef| match resource {
-            ResourceRef::Packaged(packaged) => package.resource(packaged).map(Some),
+            ResourceRef::Packaged(packaged) => Ok(package.resource(packaged).map(Some)?),
             ResourceRef::Live(_) => Ok(None),
         };
         let vm = &self.vm;

@@ -1,8 +1,10 @@
 //! A canvas's code for Murrine, beside its GL shaders in a `.board`.
 
-use anyhow::{Context, Result, ensure};
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
+use crate::error::{Located, PackageProblem, Result, missing};
 use crate::format::BoardFormat;
 use crate::{Board, Canvas, PackageWriter};
 
@@ -47,6 +49,27 @@ pub struct MurrineCode {
     functions: Vec<MurrineFunction>,
 }
 
+/// What is wrong with a board's Murrine code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MurrineProblem {
+    Missing,
+    OtherVersion { found: Option<u64> },
+    Functions { found: usize, needed: usize },
+}
+
+impl fmt::Display for MurrineProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => write!(f, "the board has no Murrine code"),
+            Self::OtherVersion { found: None } => write!(f, "the Murrine code is missing its version"),
+            Self::OtherVersion { found: Some(found) } => write!(f, "the Murrine code is version {found:08x}, but it must be {MURRINE_CODE:08x}"),
+            Self::Functions { found, needed } => write!(f, "the Murrine code has {found} functions, but it must have {needed}"),
+        }
+    }
+}
+
+impl std::error::Error for MurrineProblem {}
+
 fn names(n: usize) -> [String; 4] {
     ["json", "vert.bin", "frag.bin", "pilot.bin"].map(|kind| format!("murrine/{n}.{kind}"))
 }
@@ -86,24 +109,33 @@ fn write_functions(functions: &[MurrineFunction], writer: &mut PackageWriter<Boa
     Ok(())
 }
 
+fn check_count(found: usize, needed: usize) -> Result<(), MurrineProblem> {
+    if found == needed { Ok(()) } else { Err(MurrineProblem::Functions { found, needed }) }
+}
+
 /// `needed` functions, numbered from 0.
 fn read_functions(package: &Board, needed: usize) -> Result<Vec<MurrineFunction>> {
-    let info = package.text(INFO)?.context("the board has no code for Murrine")?;
-    let info: serde_json::Value = serde_json::from_str(&info).with_context(|| format!("reading {INFO}"))?;
+    let info = package.text(INFO)?.ok_or(MurrineProblem::Missing)?;
+    let info: serde_json::Value = serde_json::from_str(&info).in_entry(INFO)?;
     let version = info.get("version").and_then(serde_json::Value::as_u64);
-    ensure!(version == Some(MURRINE_CODE.into()), "the Murrine code is version {version:?}, not {MURRINE_CODE}");
-    let info: Info = serde_json::from_value(info).with_context(|| format!("reading {INFO}"))?;
-    ensure!(info.functions == needed, "there's Murrine code for {} functions, but it needs {needed}", info.functions);
+    if version != Some(MURRINE_CODE.into()) {
+        return Err(MurrineProblem::OtherVersion { found: version }.into());
+    }
+    let info: Info = serde_json::from_value(info).in_entry(INFO)?;
+    check_count(info.functions, needed)?;
+    let id = &package.manifest().id;
     let code = |name: &str| {
-        let entry = package.entry(name).with_context(|| format!("there's no {name}"))?;
-        ensure!(entry.len <= MAX_CODE_LEN, "{name} is too large");
+        let entry = package.entry(name).ok_or_else(|| missing(id, name))?;
+        if entry.len > MAX_CODE_LEN {
+            return Err(PackageProblem::TooLarge).in_entry(name);
+        }
         package.read_entry(entry)
     };
     (0..needed)
         .map(|n| {
             let [json, vertex, fragment, pilot] = names(n);
             Ok(MurrineFunction {
-                json: package.text(&json)?.with_context(|| format!("there's no {json}"))?,
+                json: package.text(&json)?.ok_or_else(|| missing(id, json))?,
                 vertex: code(&vertex)?,
                 fragment: code(&fragment)?,
                 pilot: package.entry(&pilot).map(|_| code(&pilot)).transpose()?,
@@ -117,19 +149,13 @@ impl MurrineCode {
         Self { functions }
     }
 
-    fn check(&self, canvas: &Canvas) -> Result<()> {
-        let (has, needed) = (self.functions.len(), canvas.passes.len() + 1);
-        ensure!(has == needed, "there's Murrine code for {has} functions, but the canvas has {needed}");
-        Ok(())
-    }
-
     pub fn functions(&self) -> &[MurrineFunction] {
         &self.functions
     }
 
     /// `canvas`: the one it's for.
     pub(crate) fn write(&self, canvas: &Canvas, writer: &mut PackageWriter<BoardFormat>) -> Result<()> {
-        self.check(canvas)?;
+        check_count(self.functions.len(), canvas.passes.len() + 1)?;
         write_functions(&self.functions, writer)
     }
 
@@ -204,7 +230,7 @@ mod tests {
         let without = package(&without, |_| {});
         assert_eq!(with.manifest(), without.manifest());
         let error = MurrineCode::read(&without, &canvas()).unwrap_err().to_string();
-        assert!(error.contains("no code for Murrine"), "{error}");
+        assert!(error.contains("no Murrine code"), "{error}");
     }
 
     #[test]
@@ -214,7 +240,7 @@ mod tests {
             writer.add_bytes(INFO, b"{\"version\": 1, \"old\": true}").unwrap();
         });
         let error = MurrineCode::read(&another, &canvas()).unwrap_err().to_string();
-        assert!(error.contains("version Some(1)"), "{error}");
+        assert!(error.contains("version 00000001"), "{error}");
 
         let incomplete = Scratch::new("murrine-incomplete");
         let incomplete = package(&incomplete, |writer| {
@@ -228,8 +254,8 @@ mod tests {
     #[test]
     fn every_function_needs_code() {
         for count in [0, 1, 3] {
-            assert!(MurrineCode::new((0..count).map(function).collect()).check(&canvas()).is_err());
+            assert!(check_count(count, canvas().passes.len() + 1).is_err());
         }
-        assert!(code().check(&canvas()).is_ok());
+        assert!(check_count(code().functions().len(), canvas().passes.len() + 1).is_ok());
     }
 }

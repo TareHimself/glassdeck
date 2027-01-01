@@ -6,12 +6,13 @@ use tauri::{AppHandle, State};
 use crate::effect_preview::{self, EffectPicture, EffectPreview, EffectSource, PreviewedEffect, StillError};
 use crate::effects;
 use crate::library::{self, LibraryError};
+use crate::logged::logged;
 use crate::lsp;
 use crate::native::native_libraries;
 use crate::preview;
 use crate::resources;
 use crate::revision::Saved;
-use crate::script_errors;
+use crate::texts;
 use super::{in_library, pick};
 
 #[tauri::command]
@@ -69,7 +70,7 @@ pub async fn copy_ring() -> Result<effects::EffectSummary, LibraryError> {
 #[tauri::command]
 #[specta::specta]
 pub async fn import_effect(app: AppHandle) -> Result<Option<effects::EffectSummary>, LibraryError> {
-    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+    let Some(deck) = pick(app, |dialog| dialog.add_filter(texts::PACKAGE_FILES, &[Deck::EXTENSION]).blocking_pick_file()).await? else {
         return Ok(None);
     };
     in_library(move |root| effects::import_effect(root, &deck).map(Some)).await
@@ -116,7 +117,6 @@ pub async fn effect_still(preview: State<'_, EffectPreview>, effect: PreviewedEf
     let source = effect_source(effect).await.map_err(|error| StillError::Library { error })?;
     let (reply, answer) = std::sync::mpsc::sync_channel(1);
     preview.send(effect_preview::Command::Still { source, reply });
-    let stopped = |reason: String| StillError::Failed { error: script_errors::located(&reason) };
-    let drawn = tauri::async_runtime::spawn_blocking(move || answer.recv()).await.map_err(|e| stopped(e.to_string()))?;
-    drawn.map_err(|_| stopped("the key effect preview has stopped".into()))?.map_err(|error| StillError::Failed { error })
+    let drawn = tauri::async_runtime::spawn_blocking(move || answer.recv()?).await.map_err(anyhow::Error::from).flatten();
+    drawn.map_err(|e| logged("drawing a key effect's still", &e, StillError::Failed))
 }

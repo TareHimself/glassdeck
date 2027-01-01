@@ -74,9 +74,9 @@ impl RunningApp for AppHandle {
 
     fn build(&self, theme: &Theme, packages: &BTreeSet<String>) -> Result<()> {
         let folders = data().and_then(|data| Ok((data.library(), outbox()?, native_libraries()?)));
-        let (library, outbox, native) = folders.map_err(|e| anyhow!("the app's folders couldn't be opened ({e:?})"))?;
+        let (library, outbox, native) = folders.map_err(|e| anyhow!("the app's folders couldn't be opened: {e}"))?;
         let workshop = Workshop::open(&library, outbox, native, self.state::<LibraryCopies>().inner().clone());
-        build_ahead(theme, packages, workshop.map_err(|e| anyhow!("what builds for the keyboard couldn't start ({e:?})"))?)
+        build_ahead(theme, packages, workshop.map_err(|e| anyhow!("couldn't start building for the keyboard: {e}"))?)
     }
 
     fn open_question(&self) -> &OpenQuestion {

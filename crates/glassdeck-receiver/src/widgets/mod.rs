@@ -359,7 +359,7 @@ impl Host {
                 && let Some(package) = board.unpromised()
                 && self.outside.blocked_error(board).is_none()
             {
-                added |= self.outside.crashed(&package, error);
+                added |= self.outside.crashed(&package, &error.to_string());
             }
         }
         if added {
@@ -370,7 +370,7 @@ impl Host {
     fn log_stops(&mut self) {
         for script in scripts(&mut self.instances, &mut self.key_sets, &mut self.layers, &mut self.controllers) {
             if let Some(error) = script.take_stop() {
-                self.outside.script_log(script.installed().package.id().as_str()).error(error);
+                self.outside.script_log(script.installed().package.id().as_str()).error(error.to_string());
             }
         }
     }
@@ -561,7 +561,7 @@ impl Host {
             let opened = fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .map_err(anyhow::Error::from)
-                .and_then(|modified| Board::open(&path).map(|package| Installed { package: Rc::new(package), modified }));
+                .and_then(|modified| Ok(Installed { package: Rc::new(Board::open(&path)?), modified }));
             match opened {
                 Ok(installed) if installed.package.manifest().widget().is_some() => {
                     packages.insert(installed.package.id().clone(), installed);
@@ -798,7 +798,7 @@ mod tests {
         let lines = host.outside.script_log("widget.local.user.old").waiting_lines();
         let printed = "widget.local.user.old Print ready\t3";
         assert_eq!(lines[..2], [printed, printed]);
-        assert!(lines[2].contains("Error") && lines[2].contains("keyboard.luau\"]:3: gone"), "{lines:?}");
+        assert!(lines[2].contains("Error") && lines[2].contains("keyboard.luau:3: gone"), "{lines:?}");
         assert_eq!(lines.len(), 3, "{lines:?}");
     }
 
@@ -848,7 +848,7 @@ mod tests {
         host.seen = None;
         host.rescan();
         assert_eq!(errors(host), [true, false], "only the first one had options");
-        assert!(host.instances[0].error().is_some_and(|error| error.contains("heard 5")), "{:?}", host.instances[0].error());
+        assert!(host.instances[0].error().is_some_and(|error| error.message.contains("heard 5")), "{:?}", host.instances[0].error());
     }
 
     #[test]

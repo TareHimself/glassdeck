@@ -82,13 +82,13 @@ impl Package {
         read_script(&self.folder, CONFIG_SCRIPT).map_err(|e| self.unbuildable(&e))
     }
 
-    pub fn unbuildable(&self, why: &anyhow::Error) -> anyhow::Error {
+    pub fn unbuildable(&self, why: &impl std::fmt::Display) -> anyhow::Error {
         unbuildable(self.id.as_str(), why)
     }
 }
 
-fn unbuildable(what: &str, why: &anyhow::Error) -> anyhow::Error {
-    anyhow!("{what} can't be built: {why:#}\nRun `check` on it to find every mistake")
+fn unbuildable(what: &str, why: &impl std::fmt::Display) -> anyhow::Error {
+    anyhow!("couldn't build {what}: {why:#}\nRun `check` on it to find every mistake")
 }
 
 pub fn run_for(seconds: f64) -> Result<Duration> {

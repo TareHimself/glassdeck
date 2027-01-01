@@ -12,7 +12,7 @@ import { IncompatibleNote } from "../components/Incompatible";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check, CONFIG_SCRIPT, sourceProps } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { useChooseSecret } from "../secrets";
@@ -111,7 +111,7 @@ export function CanvasEditor({ id }: { id: string }) {
   /** Makes this moment the canvas's still, on its cards and in its .deck. */
   const choosePreviewFrame = async (at: number) => {
     const set = await commands.setPreviewTime(id, at);
-    if (set.status === "error") return editor.setProblem(set.error);
+    if (set.status === "error") return editor.setProblem(describeLibraryError(set.error));
     setPreviewSet(true);
   };
   const live = useLiveCanvas((change) => {
@@ -179,7 +179,7 @@ export function CanvasEditor({ id }: { id: string }) {
       />
 
       <IncompatibleNote pkg={background} />
-      {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
+      {editor.problem && <Problem>{editor.problem}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
       <div className={editorClass.columns}>
@@ -236,7 +236,7 @@ export function CanvasEditor({ id }: { id: string }) {
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={secret.choose} />
               ) : (
                 <Text mono size="xs" tone="danger" style={{ overflowWrap: "anywhere" }}>
-                  {panel.reason}
+                  {errorLine(panel.error)}
                 </Text>
               )}
             </Card>

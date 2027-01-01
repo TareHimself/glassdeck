@@ -16,6 +16,7 @@ import {
   type Theme,
   type ThemeWidget,
   type WidgetSummary,
+  type WidgetLayerChange,
 } from "../bindings";
 import { KeyCaps, placedOnPanel, type CapLook } from "../components/KeyPreview";
 import { overviewClass } from "../components/OverviewParts";
@@ -25,7 +26,8 @@ import { refreshStreams, useGlassdeckd } from "../glassdeckd";
 import { itemsOf, keyOf, shownKeys, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
 import { Latest, useLatest } from "../latest";
 import { useImportCount } from "../imports";
-import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer, type Listed } from "../library";
+import { BUILT_IN, useBuiltInBackground, type Answer, type Listed } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import type { Box } from "../placement";
 import { nextPreviewRun, pngUrl } from "../previews";
 import { usePlacedKeys } from "../previewWasm";
@@ -88,17 +90,29 @@ function EffectLayer({ picture }: { picture: Latest<EffectPicture | null> }) {
   return <img className={overviewClass.effect} alt="" data-layer="key-effect" src={pngUrl(shown.png)} style={onLayer({ x: shown.x, y: shown.y, w: shown.width, h: shown.height })} />;
 }
 
+function tileOf(change: WidgetLayerChange, packages: string[]): Tile {
+  switch (change.state) {
+    case "tile":
+      return { png: change.png };
+    case "missing":
+      return { stopped: t("overview.widgetMissing", { package: packages[change.index] ?? "" }) };
+    case "stopped":
+      return { stopped: t("errors.previewFailed") };
+  }
+}
+
 /** Every placed widget running at once, and why they couldn't start, if they couldn't. */
 function useWidgetTiles(widgets: ThemeWidget[]): LibraryError | null {
   const [failed, setFailed] = useState<LibraryError | null>(null);
   const key = JSON.stringify(widgets.map((w) => [w.package, w.w, w.h, w.options]));
   const run = useRef<PreviewRun | null>(null);
+  const packages = useRef<string[]>([]);
 
   useEffect(() => {
     const listening = events.widgetLayerUpdate.listen(({ payload }) => {
       if (payload.run !== run.current) return;
       const change = payload.change;
-      TILES.at(change.index).set(change.state === "tile" ? { png: change.png } : { stopped: change.reason });
+      TILES.at(change.index).set(tileOf(change, packages.current));
     });
     return () => {
       void listening.then((unlisten) => unlisten());
@@ -111,6 +125,7 @@ function useWidgetTiles(widgets: ThemeWidget[]): LibraryError | null {
     TILES.keep(widgets.map(sizedPackage));
     const started = nextPreviewRun();
     run.current = started;
+    packages.current = widgets.map((w) => w.package);
     const placed = widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} }));
     void commands.previewWidgetLayer(placed, started).then((result) => {
       if (result.status === "error" && run.current === started) setFailed(result.error);

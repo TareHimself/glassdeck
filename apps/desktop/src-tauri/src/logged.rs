@@ -91,6 +91,25 @@ fn line(now: impl Display, doing: &str, message: &str, seen: Seen) -> Option<Str
 }
 
 #[cfg(test)]
+pub(crate) mod child {
+    use std::process::Command;
+
+    const IN_CHILD: &str = "GLASSDECK_TEST_LOGS";
+
+    /// What the test called `name` writes to the log, by running it again in a process of its own. `None` in
+    /// that process, where the test does what is logged.
+    pub(crate) fn log_of(name: &str) -> Option<String> {
+        if std::env::var_os(IN_CHILD).is_some() {
+            return None;
+        }
+        let run = Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--nocapture"]).env(IN_CHILD, "1").output().unwrap();
+        let log = String::from_utf8(run.stderr).unwrap();
+        assert!(run.status.success() && !log.is_empty(), "{name} logged nothing: {log}");
+        Some(log)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 

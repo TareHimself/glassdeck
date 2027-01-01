@@ -9,7 +9,7 @@ mod running;
 mod tools;
 
 pub use answers::{
-    ApiTypes, CheckReport, Checked, Copied, ExampleFile, FileChange, FileDifference, FoundFile, Imported, LibraryItem, Listed, ListedState, Listing, Made, PackageFiles, Place, Problem,
+    ApiTypes, CheckReport, Checked, Copied, ExampleFile, FileChange, FileDifference, FoundFile, Imported, LibraryItem, Listed, ListedState, Listing, Made, Mistake, PackageFiles, Place, Problem,
     ScriptTypeFiles, Severity, TypeFile, WhyKept,
 };
 pub use asking::{Answer, ApplyAnswer, ApplyRequest, Part};

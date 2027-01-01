@@ -15,12 +15,13 @@ use crate::preview;
 use crate::revision::Saved;
 use crate::stills;
 use crate::videos::{self, Conversions, ConversionState, VideoBackground, VideoCut, VideoFacts};
+use crate::texts;
 use super::{allow_file, in_library, pick};
 
 #[tauri::command]
 #[specta::specta]
 pub async fn import_background(app: AppHandle) -> Result<Option<backgrounds::BackgroundSummary>, LibraryError> {
-    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+    let Some(deck) = pick(app, |dialog| dialog.add_filter(texts::PACKAGE_FILES, &[Deck::EXTENSION]).blocking_pick_file()).await? else {
         return Ok(None);
     };
     in_library(move |root| backgrounds::import_background(root, &deck).map(Some)).await
@@ -236,7 +237,7 @@ pub fn stop_canvas(preview: State<'_, CanvasPreview>) {
 #[tauri::command]
 #[specta::specta]
 pub async fn pick_video(app: AppHandle) -> Result<Option<String>, LibraryError> {
-    let picked = pick(app, |dialog| dialog.add_filter("Video", &VIDEO_EXTENSIONS).blocking_pick_file()).await?;
+    let picked = pick(app, |dialog| dialog.add_filter(texts::VIDEO_FILES, &VIDEO_EXTENSIONS).blocking_pick_file()).await?;
     Ok(picked.map(|p| p.display().to_string()))
 }
 
@@ -244,8 +245,15 @@ pub async fn pick_video(app: AppHandle) -> Result<Option<String>, LibraryError> 
 #[tauri::command]
 #[specta::specta]
 pub async fn pick_image(app: AppHandle) -> Result<Option<String>, LibraryError> {
-    let picked = pick(app, |dialog| dialog.add_filter("Picture", &images::EXTENSIONS).blocking_pick_file()).await?;
+    let picked = pick(app, |dialog| dialog.add_filter(texts::PICTURE_FILES, &images::EXTENSIONS).blocking_pick_file()).await?;
     Ok(picked.map(|p| p.display().to_string()))
+}
+
+/// A canvas's live preview failed in the page, such as without WebGL. `id`: its package, if it is one.
+#[tauri::command]
+#[specta::specta]
+pub fn canvas_preview_failed(id: Option<String>, why: String) {
+    crate::script_log::preview_failed(canvas_preview::label(id.as_deref()), &anyhow::Error::msg(why));
 }
 
 /// A picked picture as it will fill the panel, as a base64 JPEG.
@@ -254,7 +262,7 @@ pub async fn pick_image(app: AppHandle) -> Result<Option<String>, LibraryError> 
 pub async fn preview_image(path: String) -> Result<String, LibraryError> {
     tauri::async_runtime::spawn_blocking(move || images::preview(Path::new(&path)))
         .await
-        .map_err(|e| library::failed("previewing a picture")(e.into()))?
+        .map_err(library::internal("previewing a picture"))?
 }
 
 /// What Media Foundation reads on Windows without extra codecs.

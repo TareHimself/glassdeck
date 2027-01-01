@@ -13,12 +13,12 @@ use glassdeck_api::{StackEntry, THEME_FORMAT_VERSION, Theme, ThemeStacks};
 use glassdeck_key_layers::Stacks;
 use glassdeck_key_layers::doc::{DeclaredKeys, KeyLayersDoc, SentLayer};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
-use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId};
+use glassdeck_package::{Content, Deck, Kind, PackageError, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, RunsOn, WidgetSlot};
 use serde_json::{Map, Value as Json};
 
 use crate::active::{ActivePackages, AppliedCopy};
-use crate::error::bad_request;
+use crate::error::{bad_request, broken_package};
 use crate::streams::StreamName;
 
 /// Chosen values by option path, as a theme entry stores them.
@@ -53,7 +53,7 @@ pub fn packages(folder: &Path) -> Result<Packages> {
         let opened = fs::metadata(&path)
             .and_then(|m| m.modified())
             .map_err(anyhow::Error::from)
-            .and_then(|modified| Deck::open(&path).map(|package| Installed { package, modified }));
+            .and_then(|modified| Ok(Installed { package: Deck::open(&path)?, modified }));
         match opened {
             Ok(installed) => {
                 packages.installed.insert(installed.package.id().clone(), installed);
@@ -142,7 +142,7 @@ impl ActiveTheme {
         };
         let canvas = packages.get(&background).is_some_and(|i| matches!(i.package.manifest().kind, Kind::Background(Content::Canvas(_))));
         if runs_on == RunsOn::Host && !canvas {
-            return Err(bad_request(format!("{background} isn't a canvas, so only the keyboard can play it")));
+            return Err(broken_package(background.as_str(), format!("{background} isn't a canvas, so only the keyboard can play it")));
         }
         let stream = theme.stream.as_deref().map(StreamName::parse).transpose().map_err(|e| bad_request(format!("{e:#}")))?;
         let mut widgets = Vec::with_capacity(theme.widgets.len());
@@ -277,7 +277,12 @@ fn named_in(theme: &Theme) -> BTreeSet<&str> {
 
 /// Why the theme's packages don't open. None if they all do.
 fn unreadable_in(theme: &Theme, packages: &Packages) -> Option<String> {
-    by_reason(named_in(theme).into_iter().filter_map(|id| Some((id.to_owned(), packages.unreadable.get(id)?.root_cause().to_string()))))
+    by_reason(named_in(theme).into_iter().filter_map(|id| Some((id.to_owned(), reason_of(packages.unreadable.get(id)?)))))
+}
+
+/// Without the file's path, which has the id, so packages with the same problem are named together.
+fn reason_of(error: &anyhow::Error) -> String {
+    error.downcast_ref::<PackageError>().map_or_else(|| error.root_cause().to_string(), |e| e.problem.to_string())
 }
 
 /// Built-in packages need no `.deck`.
@@ -289,10 +294,10 @@ fn is_built_in(id: &QualifiedId) -> bool {
 fn held_entry(text: &str, wanted: PackageType, packages: &HashMap<QualifiedId, Installed>) -> Result<QualifiedId> {
     let package = QualifiedId::parse(text).map_err(|e| bad_request(format!("{e:#}")))?;
     if package.package_type() != wanted {
-        return Err(bad_request(format!("{package} is {}, not {}", a_kind_of(package.package_type()), a_kind_of(wanted))));
+        return Err(broken_package(text, format!("{package} is {}, not {}", a_kind_of(package.package_type()), a_kind_of(wanted))));
     }
     if !is_built_in(&package) && !packages.contains_key(&package) {
-        return Err(bad_request(format!("{package} isn't held; push its .deck with the theme")));
+        return Err(broken_package(text, format!("{package} isn't held; push its .deck with the theme")));
     }
     Ok(package)
 }
@@ -339,7 +344,7 @@ fn key_layers(stacks: &ThemeStacks, packages: &HashMap<QualifiedId, Installed>) 
     let sets: BTreeSet<&String> = doc.layers.values().flat_map(|layer| layer.details.sets().keys()).collect();
     let key_sets = sets.into_iter().map(|set| Ok((set.clone(), declared_keys(set, packages)?))).collect::<Result<_>>()?;
     doc.key_sets = key_sets;
-    doc.check().map_err(|e| bad_request(format!("{e:#}")))?;
+    doc.check().map_err(|e| e.layer().map_or_else(|| bad_request(&e), |layer| broken_package(layer, &e)))?;
     Ok(doc)
 }
 
@@ -353,14 +358,14 @@ fn held_layer(id: &str, packages: &HashMap<QualifiedId, Installed>) -> Result<Se
 
 fn opened(held: &Installed) -> Result<Deck> {
     let path = held.package.path().with_context(|| format!("{} has no file", held.package.id()))?;
-    Deck::open(path)
+    Ok(Deck::open(path)?)
 }
 
 /// What a held key set's script declares, from its first run.
 fn declared_keys(set: &str, packages: &HashMap<QualifiedId, Installed>) -> Result<DeclaredKeys> {
     let id = held_entry(set, PackageType::KeySet, packages)?;
     let deck = Rc::new(opened(&packages[&id])?);
-    glassdeck_widget::key_set::declare(&deck).map_err(|e| bad_request(format!("{id}'s keyboard.luau: {e:#}")))
+    glassdeck_widget::key_set::declare(&deck).map_err(|e| broken_package(set, format!("{id}'s keyboard.luau: {e:#}")))
 }
 
 /// Placements are checked to fit the 1920x1080 panel, so they always fit a u16.

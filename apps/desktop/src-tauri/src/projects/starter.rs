@@ -13,7 +13,7 @@ use crate::check::Folders;
 use crate::controllers::write_controller;
 use crate::effects::{NewEffect, Program, create_effect};
 use crate::key_layers::{Layer, NewKeySet, create_key_set, in_own_folder, write_layer};
-use crate::library::{Dims, LibraryError, NewPackage, NewWidget, Sizing, create_widget};
+use crate::library::{Dims, NewPackage, NewWidget, Sizing, create_widget};
 
 /// Writes a starter into the project folder `folder`.
 pub fn make(folder: &str, kind: ApiKind, title: &str, id: Option<&str>, folders: &Folders) -> Result<Made> {
@@ -43,7 +43,7 @@ pub fn write_starter(root: &Path, kind: ApiKind, title: &str, id: Option<&str>, 
         ApiKind::Controller => NewPackage::parse(package_type, &title, &id).and_then(|new| write_controller(root, &new)).map(drop),
         ApiKind::Layer => NewPackage::parse(package_type, &title, &id).and_then(|new| write_layer(root, &new, &Layer::starting(&title))).map(drop),
     }
-    .map_err(plain)?;
+    ?;
     Ok(package)
 }
 
@@ -73,11 +73,4 @@ fn package_id(package_type: PackageType, title: &str, id: Option<&str>) -> Resul
 /// As the New widget dialog starts.
 fn starting_size() -> Sizing {
     Sizing::Range { size: Dims { w: 320, h: 160 }, min: Dims { w: 160, h: 80 }, max: Dims { w: 640, h: 240 } }
-}
-
-fn plain(error: LibraryError) -> anyhow::Error {
-    match error {
-        LibraryError::InvalidTitle { reason } | LibraryError::InvalidId { reason } => anyhow!(reason),
-        other => anyhow!("{other:?}"),
-    }
 }

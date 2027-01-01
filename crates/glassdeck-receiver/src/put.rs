@@ -403,7 +403,7 @@ mod tests {
         Refuse(FileTarget::Package(name.into()), reason.into())
     }
 
-    const BAD_NAME: &str = "\"../widget.a.b.c.board\" is not <qualified id>.board: \"../widget.a.b.c\" must start with a package type (background, widget, effect, key_set, controller, layer), for example widget.local.user.clock";
+    const BAD_NAME: &str = "../widget.a.b.c.board: the file name must be the package's type and id, then .board: \"../widget.a.b.c\" is missing its package type (background, widget, effect, key_set, controller, layer). Use an id such as widget.local.user.clock";
 
     #[test]
     fn walks_the_whole_transition_table() {
@@ -489,7 +489,7 @@ mod tests {
     #[test]
     fn a_bad_first_piece_says_why() {
         assert_eq!(PackageFile::of(&FileTarget::Package("../widget.a.b.c.board".into())).unwrap_err(), BAD_NAME);
-        assert_eq!(PackageFile::of(&FileTarget::Package("widget.a.b.c.boardbg".into())).unwrap_err(), "\"widget.a.b.c.boardbg\" does not end in .board");
+        assert_eq!(PackageFile::of(&FileTarget::Package("widget.a.b.c.boardbg".into())).unwrap_err(), "widget.a.b.c.boardbg: the file name must end in .board");
     }
 
     #[test]

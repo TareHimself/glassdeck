@@ -1,7 +1,8 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import type { LibraryError } from "../bindings";
-import { describeLibraryError, slug, type Answer } from "../library";
+import { slug, type Answer } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { Button, ButtonRow, classes, Field, Input, Stack, Text } from "../ui";
 import { Problem } from "./Problem";
 import styles from "./NewItem.module.css";

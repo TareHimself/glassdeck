@@ -8,6 +8,7 @@ pub mod shaderc;
 pub mod types;
 mod native;
 pub mod pack;
+mod shader_error;
 pub mod canvas;
 pub mod effect;
 
@@ -18,6 +19,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 pub use native::Status;
+pub use shader_error::{ShaderError, ShaderMistake};
 
 /// A module as source text. Modules load in order, so each may import the ones before it.
 #[derive(Clone, Copy)]
@@ -54,21 +56,6 @@ pub struct Attribute {
     pub name: String,
     pub args: Vec<serde_json::Value>,
 }
-
-/// Slang failed on the shader itself; `diagnostics` is its output.
-#[derive(Debug)]
-pub struct ShaderError {
-    pub status: Status,
-    pub diagnostics: String,
-}
-
-impl std::fmt::Display for ShaderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.status, self.diagnostics.trim())
-    }
-}
-
-impl std::error::Error for ShaderError {}
 
 pub struct Slang {
     native: native::Library,

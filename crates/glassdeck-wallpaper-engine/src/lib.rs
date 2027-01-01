@@ -30,7 +30,7 @@ pub fn why_unsupported(kind: &Kind) -> Option<String> {
 
 /// Wallpaper Engine items are `com.wallpaperengine.<workshop id>`.
 pub fn package_id(item: &Item) -> Result<PackageId> {
-    PackageId::parse(&format!("com.wallpaperengine.{}", item.id))
+    Ok(PackageId::parse(&format!("com.wallpaperengine.{}", item.id))?)
 }
 
 pub fn package_path(packages_dir: &Path, item: &Item) -> Result<PathBuf> {

@@ -1,6 +1,6 @@
 //! Script errors as the editors show them.
 
-use glassdeck_luau::located::Located;
+use glassdeck_luau::ScriptErrorKind;
 use serde::Serialize;
 use specta::Type;
 
@@ -14,7 +14,15 @@ pub struct ScriptError {
     pub syntax: bool,
 }
 
-pub fn located(text: &str) -> ScriptError {
-    let Located { file, line, message, syntax } = Located::in_error(text);
-    ScriptError { file, line, message, syntax }
+impl ScriptError {
+    /// What `error` says about a script, also when the script isn't what failed.
+    pub fn of(error: &anyhow::Error) -> Self {
+        (&glassdeck_luau::ScriptError::of(error)).into()
+    }
+}
+
+impl From<&glassdeck_luau::ScriptError> for ScriptError {
+    fn from(error: &glassdeck_luau::ScriptError) -> Self {
+        Self { file: error.file.clone(), line: error.line, message: error.message.clone(), syntax: error.kind == ScriptErrorKind::Syntax }
+    }
 }

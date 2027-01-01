@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey } from "../bindings";
+import { commands, type DesignedKeyEdit, type KeySetSummary, type ResourceFile, type ResourceList, type SetKey } from "../bindings";
 import { AddButton } from "../components/AddButton";
 import { ClearTint, KeyRow, KeySetKeyFace, LookPicker, PressStage, keySetClass, lookName } from "../components/KeySetParts";
 import { Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMediaQuery } from "../ui";
@@ -9,7 +9,7 @@ import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog } from "../components/SourcePanel";
 import { forgetFaces, panelKeySize, useFaces } from "../keyLayers";
 import { keyLines, type LineRange } from "../keyLines";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEditor";
 import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
 import { EditorUnopened, EditorActions } from "../components/EditorParts";
@@ -113,9 +113,9 @@ export function KeySetEditor() {
     },
     saved: (summary) => showFresh(summary),
     edited: (summary) => JSON.stringify(designedOf(summary)) !== JSON.stringify(designed),
-    refuse: (): LibraryError | null => {
+    refuse: () => {
       const lookless = designedRef.current.find((key) => !key.design.look);
-      return lookless ? { kind: "invalid_title", reason: t("keySetEditor.pickALookFor", { title: lookless.title }) } : null;
+      return lookless ? t("keySetEditor.pickALookFor", { title: lookless.title }) : null;
     },
   });
   const { loaded, files, setFiles, check } = editor;
@@ -194,11 +194,11 @@ export function KeySetEditor() {
 
   const addLook = async () => {
     const sources = await commands.pickResourceFiles();
-    if (sources.status === "error") return editor.setProblem(sources.error);
+    if (sources.status === "error") return editor.setProblem(describeLibraryError(sources.error));
     if (sources.data.length === 0) return;
     const before = new Set(allFiles.map((f) => f.path));
     const result = await commands.addResourceFiles(id, "keyboard", "", sources.data);
-    if (result.status === "error") return editor.setProblem(result.error);
+    if (result.status === "error") return editor.setProblem(describeLibraryError(result.error));
     setResources(result.data);
     setResourcesVersion((v) => v + 1);
     const fresh = result.data.files.find((f) => isLook(f) && !before.has(f.path));
@@ -239,7 +239,7 @@ export function KeySetEditor() {
         }
       />
 
-      {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
+      {editor.problem && <Problem>{editor.problem}</Problem>}
       {keySet.problem && <Problem>{keySet.problem}</Problem>}
 
       <div style={{ display: "grid", gap: "var(--space-lg)", alignItems: "start", ...(narrow ? NARROW : WIDE) }}>

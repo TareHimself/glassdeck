@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { commands, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { useChooseSecret } from "../secrets";
 import { OptionControls } from "../components/OptionControls";
 import { Button, ButtonLink, Card, Inline, Text, Title } from "../ui";
@@ -39,7 +39,7 @@ function ReadOptions({ id, source, chosen, onChange }: { id: string; source: str
   const panel = useOptionsPanel(id, source, chosen);
   const secret = useChooseSecret(id);
   if (!panel) return null;
-  if (panel.state === "failed") return <Text className={editorClass.failed}>{panel.reason}</Text>;
+  if (panel.state === "failed") return <Text className={editorClass.failed}>{t("errors.optionsUnreadable")}</Text>;
   if (panel.items.length === 0) return <NoOptions />;
   return (
     <>

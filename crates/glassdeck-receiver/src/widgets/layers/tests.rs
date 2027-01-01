@@ -466,7 +466,7 @@ fn a_failing_host_luau_turns_its_layer_off_until_the_layer_is_changed() {
         sublayers.binds:set_keys({ N = { id = "label" } })
     "#);
     let run = keyboard.run_of(GAME);
-    let error = "running host.luau: runtime error: [string \"host.luau\"]:4: no answer\nstack traceback:\n\t[C]: in ?";
+    let error = "host.luau:4: no answer\nstack traceback:\n\t[C]: in ?";
     keyboard.host.handle(Input::LayerFailed { run, error: error.into() });
     keyboard.settle();
     assert_eq!(keyboard.stopped().as_deref(), Some("host.luau:4: no answer"));

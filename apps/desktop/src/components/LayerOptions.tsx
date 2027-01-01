@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { commands, type KeySetOptions, type Layer, type LibraryError, type OptionsPanel, type Placed, type Value } from "../bindings";
 import { optionsOf } from "../keyLayers";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
+import { t } from "../texts";
 import { OptionControls } from "./OptionControls";
 import { Problem } from "./Problem";
 
@@ -50,6 +51,6 @@ export function LayerOptionControls({ asked, of, chosen, onChange }: { asked: As
   if (!isOptions(asked)) return <Problem>{describeLibraryError(asked)}</Problem>;
   const panel = asked[of];
   if (!shows(panel)) return null;
-  if (panel.state === "failed") return <Problem>{panel.reason}</Problem>;
+  if (panel.state === "failed") return <Problem>{t("errors.optionsUnreadable")}</Problem>;
   return <OptionControls layout={of === "key" ? "stacked" : "rows"} items={panel.items} chosen={chosen} onChange={onChange} onSecret={NO_SECRETS} />;
 }

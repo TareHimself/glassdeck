@@ -56,7 +56,7 @@ pub fn open_apply_question(open: State<'_, OpenQuestion>) -> Option<ApplyQuestio
 #[specta::specta]
 pub async fn press_in_apply_question(app: AppHandle, id: u32, pressed: Pressed) -> PressAnswer {
     let pressing = app.clone();
-    let folders = || library::data().and_then(|data| folders(&data)).map_err(|e| anyhow!("the app's folders couldn't be opened ({e:?})"));
+    let folders = || library::data().and_then(|data| folders(&data)).map_err(|e| anyhow!("the app's folders couldn't be opened: {e}"));
     let answer = tauri::async_runtime::spawn_blocking(move || apply_request::press(id, pressed, folders, &pressing));
     answer.await.unwrap_or_else(|e| {
         eprintln!("error: answering an AI that asks to apply: {e}");

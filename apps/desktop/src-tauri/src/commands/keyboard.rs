@@ -11,6 +11,7 @@ use crate::keyboard;
 use crate::keyboard_update;
 use crate::logged::logged;
 use crate::quit::{Busy, Task};
+use crate::texts;
 use super::{pick, reveal_in_explorer};
 
 /// The keyboard as both its chips and glassdeckd see it.
@@ -143,7 +144,7 @@ pub async fn set_key_actuation(app: AppHandle, key: u8, to: Option<u16>) -> Resu
 #[tauri::command]
 #[specta::specta]
 pub async fn pick_backup(app: AppHandle, folder: bool) -> Result<Option<String>, keyboard::KeyboardError> {
-    let picked = pick(app, move |dialog| if folder { dialog.blocking_pick_folder() } else { dialog.add_filter("Backup", &["zip"]).blocking_pick_file() }).await?;
+    let picked = pick(app, move |dialog| if folder { dialog.blocking_pick_folder() } else { dialog.add_filter(texts::BACKUP_FILES, &["zip"]).blocking_pick_file() }).await?;
     Ok(picked.map(|p| p.display().to_string()))
 }
 
@@ -168,7 +169,7 @@ pub async fn import_backup(
 pub async fn export_backup(app: AppHandle, file: String) -> Result<Option<String>, keyboard::KeyboardError> {
     let source = PathBuf::from(&file);
     let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let Some(target) = pick(app, move |dialog| dialog.set_file_name(&name).add_filter("Backup", &["zip"]).blocking_save_file()).await? else {
+    let Some(target) = pick(app, move |dialog| dialog.set_file_name(&name).add_filter(texts::BACKUP_FILES, &["zip"]).blocking_save_file()).await? else {
         return Ok(None);
     };
     in_keyboard("exporting the backup", move || {
@@ -183,7 +184,7 @@ pub async fn export_backup(app: AppHandle, file: String) -> Result<Option<String
 #[specta::specta]
 pub async fn save_keyboard_logs(app: AppHandle, running: State<'_, keyboard::Running>) -> Result<Option<String>, keyboard::KeyboardError> {
     let name = format!("glassdeck-keyboard-logs-{}.zip", chrono::Local::now().format("%Y-%m-%d-%H%M"));
-    let Some(target) = pick(app, move |dialog| dialog.set_file_name(&name).add_filter("Zip", &["zip"]).blocking_save_file()).await? else {
+    let Some(target) = pick(app, move |dialog| dialog.set_file_name(&name).add_filter(texts::ZIP_FILES, &["zip"]).blocking_save_file()).await? else {
         return Ok(None);
     };
     let running = running.inner().clone();

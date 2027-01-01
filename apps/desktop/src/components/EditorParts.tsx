@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { LibraryError } from "../bindings";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import type { AskedAboutDisk } from "../savingOver";
 import { Button, Input, PlainButton, SettingLabel, Stack, Text } from "../ui";
 import { ChangedOnDisk } from "./ChangedOnDisk";

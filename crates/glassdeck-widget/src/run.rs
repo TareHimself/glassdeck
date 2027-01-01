@@ -3,7 +3,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use anyhow::{Result, anyhow};
-use glassdeck_luau::is_crash;
+use glassdeck_luau::{ScriptError, is_crash};
 
 use crate::Installed;
 
@@ -28,7 +28,7 @@ enum State<T> {
 }
 
 struct Stopped {
-    error: String,
+    error: ScriptError,
     /// The package is broken, rather than a call took too long.
     crashed: bool,
     /// `take_stop` gave the error already
@@ -37,7 +37,7 @@ struct Stopped {
 
 impl Stopped {
     fn blocked(error: &str) -> Self {
-        Self { error: error.to_owned(), crashed: true, told: false }
+        Self { error: ScriptError::from_text(error), crashed: true, told: false }
     }
 }
 
@@ -89,7 +89,7 @@ impl<T> ScriptRun<T> {
     }
 
     /// The error that stopped the script, if one did.
-    pub fn error(&self) -> Option<&str> {
+    pub fn error(&self) -> Option<&ScriptError> {
         match &self.state {
             State::Stopped(stopped) => Some(&stopped.error),
             State::Running(_) => None,
@@ -97,13 +97,13 @@ impl<T> ScriptRun<T> {
     }
 
     /// The error that stopped the script, only the first time it's asked for.
-    pub fn take_stop(&mut self) -> Option<String> {
+    pub fn take_stop(&mut self) -> Option<ScriptError> {
         let State::Stopped(stopped) = &mut self.state else { return None };
         (!std::mem::replace(&mut stopped.told, true)).then(|| stopped.error.clone())
     }
 
     /// The error, if the package is broken. It isn't one for a call that took too long.
-    pub fn crash(&self) -> Option<&str> {
+    pub fn crash(&self) -> Option<&ScriptError> {
         match &self.state {
             State::Stopped(Stopped { error, crashed: true, .. }) => Some(error),
             State::Stopped(Stopped { crashed: false, .. }) | State::Running(_) => None,
@@ -113,16 +113,16 @@ impl<T> ScriptRun<T> {
 
 fn stopped(label: &str, error: &anyhow::Error) -> Stopped {
     eprintln!("error: {label}: {error:#}");
-    Stopped { error: format!("{error:#}"), crashed: is_crash(error), told: false }
+    Stopped { error: ScriptError::of(error), crashed: is_crash(error), told: false }
 }
 
 /// A package's script, whatever the package is.
 pub trait PackageScript {
     fn installed(&self) -> &Installed;
-    fn error(&self) -> Option<&str>;
-    fn crash(&self) -> Option<&str>;
+    fn error(&self) -> Option<&ScriptError>;
+    fn crash(&self) -> Option<&ScriptError>;
     /// The error that stopped it, only the first time it's asked for
-    fn take_stop(&mut self) -> Option<String>;
+    fn take_stop(&mut self) -> Option<ScriptError>;
     fn block(&mut self, error: &str);
 }
 
@@ -141,8 +141,8 @@ mod tests {
         let mut run = ScriptRun::start("test".into(), || Ok(1));
         assert_eq!((run.with(|n| Ok(*n + 1)), run.error()), (Some(2), None));
         assert_eq!(run.with(|_| -> Result<()> { Err(anyhow!("broke")) }), None);
-        assert_eq!(run.error(), Some("broke"));
+        assert_eq!(run.error().map(|e| e.message.as_str()), Some("broke"));
         assert_eq!(run.with(|_| -> Result<()> { panic!("ran again") }), None);
-        assert_eq!(run.error(), Some("broke"));
+        assert_eq!(run.error().map(|e| e.message.as_str()), Some("broke"));
     }
 }

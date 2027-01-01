@@ -190,6 +190,6 @@ test("a layer whose file is broken says so instead of that it's gone", async ({ 
   await page.getByRole("textbox", { name: "Layer name" }).fill("Mine");
   await button(page, "Save").click();
   await button(page, "Use the version on disk").click();
-  await expect(page.getByText('layer.local.user.music can\'t be opened. It has a mistake: on line 5: write "id" instead of "key"')).toBeVisible();
+  await expect(page.getByText('layer.local.user.music can\'t be opened. A key from key_set.local.user.media has "key" in manifest.json. Rename it to "id", and add a "type".')).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Layer name" })).toHaveValue("Mine");
 });

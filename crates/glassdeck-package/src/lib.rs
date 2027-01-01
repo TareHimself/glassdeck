@@ -8,11 +8,13 @@ mod canvas;
 mod content;
 mod effect;
 mod entry;
+mod error;
 mod folder;
 mod format;
 mod murrine;
 pub mod keyboard_build;
 mod manifest;
+mod manifest_fields;
 mod resource;
 mod sprite;
 mod pictures;
@@ -23,29 +25,30 @@ use std::fs::{self, File};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
-
-pub use api::{API, API_FINGERPRINT, ApiVersion, NeedsNewer, check_api, unpromised};
+pub use api::{API, API_FINGERPRINT, ApiVersion, check_api, unpromised};
 pub use blocked::{BlockList, Blocked, Unpromised};
 pub use canvas::{
-    ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
+    ArmCode, Canvas, CanvasProblem, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
 pub use content::{content_hash, data_hash, json_hash};
 pub use entry::ScriptFile;
+pub use error::{Doing, OtherError, PackageError, PackageProblem};
 pub use effect::{CANVAS_ROOT_WORDS, EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas};
 pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
-pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction};
+pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction, MurrineProblem};
 pub use manifest::{
-    Content, ControllerDetails, DesignedKey, EffectArea, EffectDetails, EffectProgram, FrameRate, KeySetDetails, Kind, Manifest, NewerFormat, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
-    WidgetSize, check, write_details,
+    Content, ControllerDetails, DesignedKey, EffectArea, EffectDetails, EffectProgram, FrameRate, KeySetDetails, Kind, IdError, IdProblem, LingerError, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VersionError, VideoFormat,
+    WidgetSize, WidgetSizeProblem, check, write_details,
 };
-pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
-pub use pictures::{BoardPictures, PART_SIDE, Picture, PictureEncoder, recut_sprite, slot_of};
-pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, SpriteSheetName, png_size};
-pub use zip::{ALIGNMENT, Entry, check_name};
+pub use manifest_fields::{ManifestError, ManifestProblem};
+pub use resource::{Resource, ResourceKind, ResourceName, ResourceProblem, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
+pub use pictures::{BoardPictures, PART_SIDE, Picture, PictureProblem, PictureEncoder, recut_sprite, slot_of};
+pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteProblem, SpriteSheet, SpriteSheetName, png_size};
+pub use zip::{ALIGNMENT, Entry, NameProblem, ZipError, check_name};
 
 use entry::{EntryKind, EntryName};
+use error::{Io, Located, Result, missing};
 use format::BoardManifest;
 
 /// What every package, and its source folder, says about itself
@@ -90,10 +93,18 @@ impl Source {
         }
     }
 
-    fn describe(&self) -> String {
+    fn path(&self) -> Option<&Path> {
         match self {
-            Self::File { path, .. } => path.display().to_string(),
-            Self::BuiltIn(_) => "the built-in package".to_owned(),
+            Self::File { path, .. } => Some(path),
+            Self::BuiltIn(_) => None,
+        }
+    }
+
+    /// `result`, with this source's path on an error.
+    fn named<T>(&self, result: Result<T>) -> Result<T> {
+        match self.path() {
+            Some(path) => result.at(path),
+            None => result,
         }
     }
 }
@@ -123,8 +134,9 @@ impl<F: Format> Package<F> {
     /// The id in a package's file name, which can't name anything outside its folder.
     pub fn check_file_name(name: &str) -> Result<QualifiedId> {
         let extension = F::EXTENSION;
-        let stem = name.strip_suffix(&format!(".{extension}")).with_context(|| format!("{name:?} does not end in .{extension}"))?;
-        QualifiedId::parse(stem).with_context(|| format!("{name:?} is not <qualified id>.{extension}"))
+        let refused = |id| PackageError::from(PackageProblem::NotNamedForItsId { extension, id }).at(Path::new(name));
+        let stem = name.strip_suffix(&format!(".{extension}")).ok_or_else(|| refused(None))?;
+        QualifiedId::parse(stem).map_err(|id| refused(Some(id)))
     }
 
     /// Whether `path` is a file with this format's extension.
@@ -133,35 +145,28 @@ impl<F: Format> Package<F> {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let entries = zip::read_directory(&mut file).with_context(|| format!("reading {}", path.display()))?;
+        let mut file = File::open(path).doing(Doing::Open).at(path)?;
+        let entries = zip::read_directory(&mut file).at(path)?;
         Self::from_parts(Source::File { path: path.to_path_buf(), file }, entries)
     }
 
     pub fn built_in(bytes: &'static [u8]) -> Result<Self> {
-        let entries = zip::read_directory(&mut Cursor::new(bytes)).context("reading the built-in package")?;
+        let entries = zip::read_directory(&mut Cursor::new(bytes))?;
         Self::from_parts(Source::BuiltIn(bytes), entries)
     }
 
     fn from_parts(source: Source, entries: HashMap<String, Entry>) -> Result<Self> {
-        let name = MANIFEST;
-        let raw = entries.get(name).copied().with_context(|| format!("{} isn't a .{}: it has no {name}", source.describe(), F::EXTENSION))?;
-        ensure!(raw.len <= MAX_MANIFEST_LEN, "{name} is too large");
-        let mut text = vec![0; raw.len as usize];
-        read_exact_at(&source, raw.offset, &mut text).with_context(|| format!("reading {}", source.describe()))?;
-        let (manifest, about) = F::parse(&text).with_context(|| format!("parsing {name} in {}", source.describe()))?;
+        let text = source.named(read_manifest(&source, entries.get(MANIFEST).copied(), F::EXTENSION))?;
+        let (manifest, about) = source.named(F::parse(&text).in_entry(MANIFEST))?;
         let entries: HashMap<EntryName, Entry> = entries.into_iter().map(|(name, entry)| (EntryName::new(name), entry)).collect();
-        format::check_entries::<F>(&manifest, &about, entries.keys()).with_context(|| format!("checking {}", source.describe()))?;
+        source.named(format::check_entries::<F>(&manifest, &about, entries.keys()))?;
         let id = manifest.qualified_id();
         Ok(Self { source, manifest, about, id, entries })
     }
 
     /// `None` for a built-in package.
     pub fn path(&self) -> Option<&Path> {
-        match &self.source {
-            Source::File { path, .. } => Some(path),
-            Source::BuiltIn(_) => None,
-        }
+        self.source.path()
     }
 
     pub fn manifest(&self) -> &Manifest<F::Canvas> {
@@ -197,26 +202,28 @@ impl<F: Format> Package<F> {
             return Ok(0);
         }
         let want = buf.len().min((entry.len - at) as usize);
-        self.source.read_at(entry.offset + at, &mut buf[..want]).with_context(|| format!("reading {}", self.source.describe()))
+        self.source.named(self.source.read_at(entry.offset + at, &mut buf[..want]).doing(Doing::Read))
     }
 
     pub fn read_entry(&self, entry: Entry) -> Result<Vec<u8>> {
-        let mut data = vec![0; usize::try_from(entry.len)?];
-        read_exact_at(&self.source, entry.offset, &mut data).with_context(|| format!("reading {}", self.source.describe()))?;
+        let mut data = vec![0; usize::try_from(entry.len).map_err(|_| PackageProblem::TooLarge)?];
+        self.source.named(read_exact_at(&self.source, entry.offset, &mut data))?;
         Ok(data)
     }
 
     pub fn bytes(&self, name: &str) -> Result<Vec<u8>> {
-        let entry = self.entry(name).with_context(|| format!("{} has no {name}", self.manifest.id))?;
+        let entry = self.entry(name).ok_or_else(|| missing(&self.manifest.id, name))?;
         self.read_entry(entry)
     }
 
     /// A text entry such as a script; `None` when the package doesn't have it.
     pub fn text(&self, name: &str) -> Result<Option<String>> {
         let Some(entry) = self.entry(name) else { return Ok(None) };
-        ensure!(entry.len <= MAX_TEXT_LEN, "{name} in {} is too large", self.manifest.id);
-        let text = String::from_utf8(self.read_entry(entry)?).with_context(|| format!("{name} in {} isn't UTF-8", self.manifest.id))?;
-        Ok(Some(text))
+        if entry.len > MAX_TEXT_LEN {
+            return self.source.named(Err(PackageProblem::TooLarge).in_entry(name));
+        }
+        let text = String::from_utf8(self.read_entry(entry)?).map_err(|_| PackageProblem::NotText).in_entry(name);
+        self.source.named(text).map(Some)
     }
 
     pub fn keyboard_script(&self) -> Result<Option<String>> {
@@ -245,7 +252,6 @@ impl<F: Format> Package<F> {
 
     pub fn resource(&self, resource: &Resource) -> Result<Vec<u8>> {
         let full = resource.entry();
-        ensure!(self.entries.contains_key(full.as_str()), "{} has no {full}, which {resource} names", self.manifest.id);
         self.bytes(&full)
     }
 
@@ -270,7 +276,7 @@ impl Deck {
             at += n as u64;
             Ok(n)
         });
-        read.with_context(|| format!("reading {}", self.source.describe()))?;
+        self.source.named(read.doing(Doing::Read))?;
         Ok(hash.hex())
     }
 
@@ -311,7 +317,7 @@ impl Deck {
         };
         let mut writer = PackageWriter::<BoardFormat>::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
         for name in names {
-            let copy = |writer: &mut PackageWriter<BoardFormat>| writer.add_entry(name.as_str(), self, self.entries[name]).with_context(|| format!("copying {name}"));
+            let copy = |writer: &mut PackageWriter<BoardFormat>| writer.add_entry(name.as_str(), self, self.entries[name]).in_entry(name);
             let (BoardPictures::ForTheKeyboard(pictures), EntryKind::Resource(Resource { kind: ResourceKind::Keyboard, name: file })) = (pictures, name.kind()) else {
                 copy(&mut writer)?;
                 continue;
@@ -320,11 +326,11 @@ impl Deck {
                 Some(SpriteFile::Part { .. }) => {}
                 Some(SpriteFile::Sheet { .. }) => {
                     let sheet = SpriteSheetName::of(file.clone())?;
-                    self.write_sprite(&mut writer, &sheet, pictures).with_context(|| format!("cutting {name} into slots"))?
+                    self.write_sprite(&mut writer, &sheet, pictures).in_entry(name)?
                 }
                 None if file.as_str().ends_with(".png") => {
-                    let picture = Picture::decode_png(&self.bytes(name.as_str())?).with_context(|| format!("reading {name}"))?;
-                    let encoded = pictures.encode(&picture.rgba, picture.width, picture.height).with_context(|| format!("encoding {name}"))?;
+                    let picture = Picture::decode_png(&self.bytes(name.as_str())?).in_entry(name)?;
+                    let encoded = pictures.encode(&picture.rgba, picture.width, picture.height).map_err(PackageProblem::Encode).in_entry(name)?;
                     writer.add_bytes(name.as_str(), &encoded)?;
                 }
                 None => copy(&mut writer)?,
@@ -341,10 +347,10 @@ impl Deck {
     /// What the board's manifest says it is, and its code, compiled from this deck's source.
     fn compile(&self, compiler: impl BoardCompiler) -> Result<(Kind<Canvas>, Option<BoardCode>)> {
         let scripted = self.entries.contains_key(KEYBOARD_SCRIPT);
-        let source = |name: &str| self.text(name)?.with_context(|| format!("{} has no {name}", self.id));
+        let source = |name: &str| Ok::<_, PackageError>(self.text(name)?.ok_or_else(|| missing(&self.manifest.id, name))?);
         Ok(match &self.manifest.kind {
             Kind::Background(Content::Canvas(SourceCanvas {})) => {
-                let code = compiler.compile_canvas(&CanvasSource { shader: source(CANVAS_SOURCE)?, scripted })?;
+                let code = compiler.compile_canvas(&CanvasSource { shader: source(CANVAS_SOURCE)?, scripted }).map_err(PackageProblem::Compile)?;
                 (Kind::Background(Content::Canvas(code.arm.canvas.clone())), Some(BoardCode::Canvas(code)))
             }
             Kind::Background(Content::Video { file, format }) => (Kind::Background(Content::Video { file: file.clone(), format: *format }), None),
@@ -354,7 +360,7 @@ impl Deck {
             Kind::Controller(details) => (Kind::Controller(*details), None),
             Kind::Layer(details) => (Kind::Layer(details.clone()), None),
             Kind::Effect(details @ EffectDetails { program: EffectProgram::Shader, .. }) => {
-                let code = compiler.compile_effect(&EffectSource { shader: source(EFFECT_SOURCE)?, scripted })?;
+                let code = compiler.compile_effect(&EffectSource { shader: source(EFFECT_SOURCE)?, scripted }).map_err(PackageProblem::Compile)?;
                 (Kind::Effect(*details), Some(BoardCode::Effect(code)))
             }
             Kind::Effect(details @ EffectDetails { program: EffectProgram::Script, .. }) => (Kind::Effect(*details), None),
@@ -372,7 +378,7 @@ impl Deck {
                 if !self.entries.contains_key(part.as_str()) {
                     return Ok(None);
                 }
-                Picture::decode_png(&self.bytes(&part)?).with_context(|| format!("reading {part}")).map(Some)
+                Picture::decode_png(&self.bytes(&part)?).in_entry(part).map(Some)
             })
             .collect::<Result<Vec<_>>>()?;
         let layout = sheet.layout(&parts.iter().map(|p| (p.width, p.height)).collect::<Vec<_>>())?;
@@ -380,7 +386,7 @@ impl Deck {
         writer.add_bytes(&entry(sheet_name.name().clone()), &json)?;
         for (number, part) in (1..).zip(&cut) {
             let name = entry(sheet_name.part(number));
-            writer.add_bytes(&name, &pictures.encode(&part.rgba, part.width, part.height).with_context(|| format!("encoding {name}"))?)?;
+            writer.add_bytes(&name, &pictures.encode(&part.rgba, part.width, part.height).map_err(PackageProblem::Encode).in_entry(&name)?)?;
         }
         Ok(())
     }
@@ -388,20 +394,20 @@ impl Deck {
 
 /// Compiles a board's code, for a canvas or a shader effect. Only the one the deck is gets called.
 pub trait BoardCompiler {
-    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode>;
-    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode>;
+    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode, OtherError>;
+    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode, OtherError>;
 }
 
 /// For a deck with no code to compile, such as a widget's: a canvas or a shader effect is an error.
 pub struct NothingToCompile;
 
 impl BoardCompiler for NothingToCompile {
-    fn compile_canvas(self, _: &CanvasSource) -> Result<CanvasCode> {
-        bail!("a canvas's board needs its code compiled, and this was made with nothing to compile it")
+    fn compile_canvas(self, _: &CanvasSource) -> Result<CanvasCode, OtherError> {
+        Err(Box::new(PackageError::new(PackageProblem::NothingToCompile)))
     }
 
-    fn compile_effect(self, _: &EffectSource) -> Result<EffectCode> {
-        bail!("a shader effect's board needs its code compiled, and this was made with nothing to compile it")
+    fn compile_effect(self, _: &EffectSource) -> Result<EffectCode, OtherError> {
+        Err(Box::new(PackageError::new(PackageProblem::NothingToCompile)))
     }
 }
 
@@ -453,46 +459,46 @@ impl<F: Format> PackageWriter<F> {
     /// `manifest` is kept as it is, once it parses.
     pub fn create(path: &Path, manifest: &[u8]) -> Result<Self> {
         let text = manifest;
-        let (manifest, about) = F::parse(text).with_context(|| format!("parsing {MANIFEST} for {}", path.display()))?;
+        let (manifest, about) = F::parse(text).in_entry(MANIFEST).at(path)?;
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+            fs::create_dir_all(parent).doing(Doing::Create).at(parent)?;
         }
-        let staging = staging_path(path)?;
-        let file = File::create(&staging).with_context(|| format!("creating {}", staging.display()))?;
+        let staging = staging_path(path);
+        let file = File::create(&staging).doing(Doing::Create).at(&staging)?;
         let mut zip = zip::ZipWriter::new(file);
-        zip.add(MANIFEST, &mut &text[..])?;
+        zip.add(MANIFEST, &mut &text[..]).at(&staging)?;
         Ok(Self { path: path.to_path_buf(), staging, manifest, about, zip })
     }
 
     pub fn add_bytes(&mut self, name: &str, data: &[u8]) -> Result<()> {
-        self.zip.add(name, &mut &data[..])
+        self.zip.add(name, &mut &data[..]).at(&self.staging)
     }
 
     pub fn add_file(&mut self, name: &str, source: &Path) -> Result<()> {
-        let mut file = File::open(source).with_context(|| format!("opening {}", source.display()))?;
-        self.zip.add(name, &mut file).with_context(|| format!("adding {}", source.display()))
+        let mut file = File::open(source).doing(Doing::Open).at(source)?;
+        self.zip.add(name, &mut file).at(source)
     }
 
     /// Copies an entry of another package without reading it all at once.
     fn add_entry<G: Format>(&mut self, name: &str, from: &Package<G>, entry: Entry) -> Result<()> {
-        self.zip.add(name, &mut EntryReader::new(from, entry))
+        self.zip.add(name, &mut EntryReader::new(from, entry)).at(&self.staging)
     }
 
     /// Checks what the package holds, then replaces any package at the path.
     pub fn finish(self) -> Result<Package<F>> {
         let names: Vec<EntryName> = self.zip.names().map(EntryName::new).collect();
-        format::check_entries::<F>(&self.manifest, &self.about, &names)?;
-        drop(self.zip.finish()?);
-        fs::rename(&self.staging, &self.path).with_context(|| format!("moving {} into place", self.path.display()))?;
+        format::check_entries::<F>(&self.manifest, &self.about, &names).at(&self.path)?;
+        drop(self.zip.finish().at(&self.staging)?);
+        fs::rename(&self.staging, &self.path).doing(Doing::Move).at(&self.path)?;
         Package::open(&self.path)
     }
 }
 
 /// A digest of a file's bytes (FNV-1a, 64-bit), so host and keyboard can tell whether they hold the same copy.
 pub fn file_digest(path: &Path) -> Result<u64> {
-    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut file = File::open(path).doing(Doing::Open).at(path)?;
     let mut hash = Fnv::new();
-    hash.add_all(|buf| file.read(buf)).with_context(|| format!("reading {}", path.display()))?;
+    hash.add_all(|buf| file.read(buf)).doing(Doing::Read).at(path)?;
     Ok(hash.0)
 }
 
@@ -529,17 +535,29 @@ impl Fnv {
     }
 }
 
-pub(crate) fn staging_path(path: &Path) -> Result<PathBuf> {
-    let mut name = path.file_name().with_context(|| format!("{} has no file name", path.display()))?.to_os_string();
+fn staging_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
-    Ok(path.with_file_name(name))
+    path.with_file_name(name)
+}
+
+fn read_manifest(source: &Source, entry: Option<Entry>, extension: &'static str) -> Result<Vec<u8>> {
+    let entry = entry.ok_or(PackageProblem::NoManifest { extension })?;
+    if entry.len > MAX_MANIFEST_LEN {
+        return Err(PackageProblem::TooLarge.into());
+    }
+    let mut text = vec![0; entry.len as usize];
+    read_exact_at(source, entry.offset, &mut text)?;
+    Ok(text)
 }
 
 fn read_exact_at(source: &Source, offset: u64, buf: &mut [u8]) -> Result<()> {
     let mut filled = 0;
     while filled < buf.len() {
-        let n = source.read_at(offset + filled as u64, &mut buf[filled..])?;
-        ensure!(n > 0, "the file ended early");
+        let n = source.read_at(offset + filled as u64, &mut buf[filled..]).doing(Doing::Read)?;
+        if n == 0 {
+            return Err(PackageProblem::EndedEarly.into());
+        }
         filled += n;
     }
     Ok(())
@@ -754,7 +772,7 @@ pub(crate) mod tests {
     }
 
     impl BoardCompiler for TestCompiler {
-        fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
+        fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode, OtherError> {
             assert_eq!((source.shader.as_str(), source.scripted), ("slang", self.scripted));
             let canvas = Canvas { scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![], passes: vec![] };
             let function = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
@@ -762,7 +780,7 @@ pub(crate) mod tests {
             Ok(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine: Some(murrine) })
         }
 
-        fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
+        fn compile_effect(self, source: &EffectSource) -> Result<EffectCode, OtherError> {
             assert_eq!((source.shader.as_str(), source.scripted), ("slang", self.scripted));
             let inputs = vec![InputField { name: "colour".into(), kind: InputKind::Float { components: 3 } }];
             let murrine = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
@@ -797,7 +815,7 @@ pub(crate) mod tests {
         assert_eq!((files.fragment.as_str(), files.inputs.len(), files.script.as_deref()), ("gl", 1, Some("extra")));
 
         let error = format!("{:#}", effect_deck(&Scratch::new("effect-deck-code"), "shader", &[SHADER]).err().unwrap());
-        assert!(error.contains("can't hold") && error.contains(SHADER), "{error}");
+        assert!(error.contains("can't have") && error.contains(SHADER), "{error}");
         let error = format!("{:#}", effect_deck(&Scratch::new("effect-no-source"), "shader", &[]).err().map_or(String::new(), |e| format!("{e:#}")));
         assert!(error.is_empty(), "a deck with its source is fine: {error}");
 
@@ -812,7 +830,7 @@ pub(crate) mod tests {
         for (n, name) in ["shader.essl", "pass0.essl", "murrine/info.json", "murrine/0.frag.bin", "mali/0.frag.bin", "other.txt", "assets/keyboard/a.png"].iter().enumerate() {
             let scratch = Scratch::new(&format!("deck-code-{n}"));
             let error = format!("{:#}", canvas_deck(&scratch, &[name]).err().unwrap());
-            assert!(error.contains("can't hold") && error.contains(name), "{error}");
+            assert!(error.contains("can't have") && error.contains(name), "{error}");
 
             // Not even one that another program wrote.
             let path = scratch.0.join("made-elsewhere.deck");
@@ -822,7 +840,7 @@ pub(crate) mod tests {
             zip.add(name, &mut &b"code"[..]).unwrap();
             drop(zip.finish().unwrap());
             let error = format!("{:#}", Deck::open(&path).err().unwrap());
-            assert!(error.contains("can't hold") && error.contains(name), "{error}");
+            assert!(error.contains("can't have") && error.contains(name), "{error}");
         }
         let scratch = Scratch::new("deck-scripts");
         assert!(canvas_deck(&scratch, &[KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).is_ok());
@@ -833,7 +851,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("board");
         let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).unwrap();
         let error = format!("{:#}", deck.write_board(&scratch.0.join("glow.board"), NothingToCompile, crate::BoardPictures::AsTheyAre).err().unwrap());
-        assert!(error.contains("nothing to compile it"), "{error}");
+        assert!(error.contains("no compiler here"), "{error}");
         let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
         names.sort();
@@ -856,11 +874,11 @@ pub(crate) mod tests {
         let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT]).unwrap();
         struct WithoutMurrine;
         impl BoardCompiler for WithoutMurrine {
-            fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
+            fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode, OtherError> {
                 Ok(CanvasCode { murrine: None, ..TestCompiler { scripted: true }.compile_canvas(source)? })
             }
 
-            fn compile_effect(self, _: &EffectSource) -> Result<EffectCode> {
+            fn compile_effect(self, _: &EffectSource) -> Result<EffectCode, OtherError> {
                 unreachable!("a canvas compiles as a canvas")
             }
         }
@@ -905,7 +923,7 @@ pub(crate) mod tests {
         drop(board);
         manifest["api"] = "99.0.0".into();
         let error = newer(&manifest, true).err().unwrap();
-        assert!(error.contains("needs a newer Glassdeck, with API 99.0.0"), "{error}");
+        assert!(error.contains("needs API 99.0.0"), "{error}");
         newer(&manifest, false).expect("compiled code doesn't use the API");
     }
 

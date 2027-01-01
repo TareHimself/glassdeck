@@ -119,14 +119,14 @@ pub struct LspMessage {
 #[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
 pub struct LspExited {
     pub session: LspSession,
-    pub reason: String,
 }
 
 /// What the sessions report, for the app to emit.
 #[derive(Clone, Debug)]
 pub enum Output {
     Message(LspMessage),
-    Exited(LspExited),
+    /// `problem` is none for a server the app stopped
+    Exited { session: LspSession, problem: Option<String> },
 }
 
 /// Where the servers' temporary files go.
@@ -375,14 +375,11 @@ fn relay(session: LspSession, stdout: impl Read, running: &Mutex<HashMap<LspSess
         }
     };
     let still_running = running.lock().expect("the LSP sessions aren't poisoned").remove(&session);
-    let reason = match (still_running, ended) {
-        (None, _) => "stopped".to_owned(),
-        (Some(mut server), problem) => {
-            let status = server.child.wait().map(|s| s.to_string()).unwrap_or_else(|e| format!("unknown ({e})"));
-            problem.map_or(status.clone(), |p| format!("{p}; {status}"))
-        }
-    };
-    out(Output::Exited(LspExited { session, reason }));
+    let problem = still_running.map(|mut server| {
+        let status = server.child.wait().map_or_else(|e| format!("couldn't read its exit code: {e}"), |s| s.to_string());
+        ended.map_or(status.clone(), |unreadable| format!("{unreadable}; {status}"))
+    });
+    out(Output::Exited { session, problem });
 }
 
 #[cfg(windows)]
@@ -588,9 +585,9 @@ mod tests {
         let session = sessions.start(fake_server()).unwrap();
         sessions.send(session, r#"{"method":"exit"}"#).unwrap();
         match next(&rx) {
-            Output::Exited(exited) => {
-                assert_eq!(exited.session, session);
-                assert!(exited.reason.contains('3'), "the exit code is in {:?}", exited.reason);
+            Output::Exited { session: exited, problem } => {
+                assert_eq!(exited, session);
+                assert!(problem.as_ref().is_some_and(|p| p.contains('3')), "the exit code is in {problem:?}");
             }
             other => panic!("expected an exit, got {other:?}"),
         }
@@ -603,7 +600,7 @@ mod tests {
         let session = sessions.start(fake_server()).unwrap();
         sessions.stop(session).unwrap();
         match next(&rx) {
-            Output::Exited(exited) => assert_eq!((exited.session, exited.reason.as_str()), (session, "stopped")),
+            Output::Exited { session: exited, problem } => assert_eq!((exited, problem), (session, None)),
             other => panic!("expected an exit, got {other:?}"),
         }
         assert_eq!(sessions.stop(session), Err(LspError::NoSession { session }));
@@ -619,7 +616,7 @@ mod tests {
                         return value;
                     }
                 }
-                Output::Exited(e) => panic!("the server exited: {}", e.reason),
+                Output::Exited { problem, .. } => panic!("the server exited: {problem:?}"),
             }
         }
     }
@@ -765,7 +762,7 @@ mod tests {
         let installed = glassdeck_widget::Installed { package: std::rc::Rc::new(board), modified };
         use glassdeck_widget::PackageScript as _;
         let running = glassdeck_widget::layer_script::LayerScript::start(installed, glassdeck_layout::Variant::Ansi, None);
-        let error = glassdeck_luau::located::Located::in_error(running.error().unwrap_or_default()).to_string();
+        let error = running.error().unwrap().headline();
         assert_eq!(error, "keyboard.luau:3: combat is a fixed sub-layer, so a script can't fill it: only a dynamic one has set_keys");
         drop(running);
         std::fs::remove_dir_all(folder).unwrap();

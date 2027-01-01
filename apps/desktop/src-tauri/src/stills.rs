@@ -22,6 +22,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
+use crate::logged::logged;
 use crate::backgrounds::{self, BackgroundKind};
 use crate::library::{self, Dims, Sizing};
 use crate::preview::{self, Drawn, Session};
@@ -155,7 +156,7 @@ pub fn draw_image(folder: &Path) -> Result<Still> {
 
 /// Draws a video background's still from its converted video, at its `preview_at`.
 pub fn draw_video(folder: &Path) -> Result<Still> {
-    let at = library::read_manifest(folder).map_err(|e| anyhow::anyhow!("{e:?}"))?.get("preview_at").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let at = library::read_manifest(folder)?.get("preview_at").and_then(|v| v.as_f64()).unwrap_or(0.0);
     store_video(folder, &crate::videos::frame_jpeg(folder, at)?)
 }
 
@@ -168,7 +169,8 @@ pub fn store_video(folder: &Path, jpeg: &[u8]) -> Result<Still> {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum StillUpdate {
     Ready { id: String, still: Still },
-    Failed { id: String, reason: String },
+    /// The log says why
+    Failed { id: String },
 }
 
 struct Request {
@@ -218,7 +220,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Request>) {
             }
             let update = match render(&id, native.as_deref(), &mut slang) {
                 Ok(still) => StillUpdate::Ready { id, still },
-                Err(e) => StillUpdate::Failed { id, reason: format!("{e:#}") },
+                Err(e) => logged(&format!("drawing the still of {id}"), &e, StillUpdate::Failed { id }),
             };
             if let Err(e) = update.emit(&app) {
                 eprintln!("emitting a still: {e}");
@@ -228,10 +230,10 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Request>) {
 }
 
 fn try_package(app: &AppHandle, id: &str, saved: bool, native: Option<&Path>, slang: &mut Option<Slang>) {
-    let result = library::root().and_then(|root| Ok((root, library::parse_id(id)?))).map_err(|e| anyhow::anyhow!("{e:?}")).and_then(|(root, qualified)| {
+    let result = library::root().and_then(|root| Ok((root, library::parse_id(id)?))).map_err(anyhow::Error::from).and_then(|(root, qualified)| {
         let checks = || trial::passes_checks(&root, &qualified, native.context("the native libraries' folder isn't known")?);
         let tried = trial::try_package(&root, &qualified, saved, || loaded(slang, native), checks)?;
-        Ok((tried, trial::older_api(&library::package_folder(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.path)))
+        Ok((tried, trial::older_api(&library::package_folder(&root, &qualified)?.path)))
     });
     match result {
         Ok((tried, older_api)) if tried || saved => {
@@ -245,16 +247,16 @@ fn try_package(app: &AppHandle, id: &str, saved: bool, native: Option<&Path>, sl
 }
 
 fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<Still> {
-    let root = library::root().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let root = library::root()?;
     if id == glassdeck_proto::BUILT_IN_BACKGROUND {
         let jpeg = crate::canvas_preview::render_still(loaded(slang, native)?, &backgrounds::canvas_template(), 0.0)?;
         return store(&root, id, None, OPAQUE_STILL, &jpeg);
     }
-    let qualified = library::parse_id(id).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let folder = library::package_folder(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.path;
+    let qualified = library::parse_id(id)?;
+    let folder = library::package_folder(&root, &qualified)?.path;
     match qualified.package_type() {
         PackageType::Widget => {
-            let size = match library::read_widget(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.widget.sizing {
+            let size = match library::read_widget(&root, &qualified)?.widget.sizing {
                 Sizing::Fixed { size } | Sizing::Range { size, .. } | Sizing::Any { size } => size,
             };
             store(&root, id, Some(&folder), WIDGET_STILL, &widget_still(&folder, size)?)
@@ -265,7 +267,7 @@ fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<
         PackageType::Layer => bail!("{id} is a layer, whose keys their key sets draw"),
         PackageType::Background => match backgrounds::kind_of(&folder) {
             Some(BackgroundKind::Canvas) => {
-                let files = backgrounds::read_canvas(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.files;
+                let files = backgrounds::read_canvas(&root, &qualified)?.files;
                 let at = glassdeck_package::DeckManifest::read(&folder)?.0.preview_at.unwrap_or(0.0);
                 store(&root, id, Some(&folder), OPAQUE_STILL, &crate::canvas_preview::render_still(loaded(slang, native)?, &files, at)?)
             }
@@ -293,7 +295,7 @@ fn widget_still(folder: &Path, size: Dims) -> Result<Vec<u8>> {
     loop {
         match preview::step(&cx, &mut running) {
             Drawn::Frame { png, .. } => return base64::engine::general_purpose::STANDARD.decode(png).context("decoding the frame"),
-            Drawn::Stopped => bail!("the widget stopped: {}", running.reported.clone().unwrap_or_default()),
+            Drawn::Stopped => bail!("the widget stopped: {}", running.reported.as_ref().map(ToString::to_string).unwrap_or_default()),
             Drawn::Nothing if Instant::now() >= deadline => bail!("the widget drew nothing within {FIRST_DRAW_LIMIT:?}"),
             Drawn::Nothing => std::thread::sleep(preview::wait_for(&running, Instant::now()).min(Duration::from_millis(20))),
         }

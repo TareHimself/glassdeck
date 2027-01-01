@@ -7,12 +7,12 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use glassdeck_luau_check::LuauChecker;
 use glassdeck_mcp::{Checked, Place, Problem, Severity};
-use glassdeck_package::{CANVAS_SOURCE, Content, DeckManifest, EFFECT_SOURCE, EffectProgram, Kind, MANIFEST, Manifest, QualifiedId, SourceCanvas, check_api, pack_folder};
+use glassdeck_package::{CANVAS_SOURCE, Content, DeckManifest, EFFECT_SOURCE, EffectProgram, Kind, MANIFEST, Manifest, PackageError, QualifiedId, SourceCanvas, check_api, pack_folder};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{self, CheckedScripts};
 
 use super::Folders;
-use super::problem::{details_problem, failure_problems, manifest_problem, type_problems, unread_manifest};
+use super::problem::{failure_problems, manifest_problem, script_problems, unread_manifest};
 use super::layers::{layer_problems, set_keys};
 use super::project::{FoundPackage, Project};
 use crate::key_layers::{declared, in_own_folder};
@@ -63,9 +63,9 @@ pub fn check_package(package: &FoundPackage, project: &Project, folders: &Folder
         Err(e) => return Ok((checked(Vec::new()), vec![unread_manifest(id, &e)])),
     };
     let mut files = vec![MANIFEST.to_owned()];
-    let manifest = match read_manifest(id, &text) {
+    let manifest = match read_manifest(&text) {
         Ok(manifest) => manifest,
-        Err(problem) => return Ok((checked(files), vec![problem])),
+        Err(e) => return Ok((checked(files), vec![manifest_problem(id, &e)])),
     };
     let mut problems = match &manifest.kind {
         Kind::Layer(details) => layer_problems(id, details, |set| set_keys(set, project, folders)),
@@ -83,11 +83,11 @@ pub fn check_package(package: &FoundPackage, project: &Project, folders: &Folder
     Ok((checked(files), problems))
 }
 
-fn read_manifest(id: &str, text: &[u8]) -> Result<Manifest<SourceCanvas>, Problem> {
-    let source = DeckManifest::parse(text).map_err(|e| manifest_problem(id, text, &e))?;
-    let manifest = source.manifest().map_err(|e| details_problem(id, text, &e))?;
+fn read_manifest(text: &[u8]) -> Result<Manifest<SourceCanvas>, PackageError> {
+    let source = DeckManifest::parse(text)?;
+    let manifest = source.manifest()?;
     if Code::of(&manifest).is_some() {
-        check_api(source.api).map_err(|e| manifest_problem(id, text, &e))?;
+        check_api(source.api)?;
     }
     Ok(manifest)
 }
@@ -111,12 +111,12 @@ fn check_code(id: &str, folder: &Path, code: &Code, native: &Path) -> Result<Che
         Code::ShaderEffect => pack::shader_effect_folder_problems(&slang()?, &luau, folder),
     };
     Ok(match found {
-        Ok(CheckedScripts { check, types }) => CheckedCode {
+        Ok(CheckedScripts { check, .. }) => CheckedCode {
+            problems: script_problems(id, &check),
             files: code.shader().into_iter().chain(check.checked).map(str::to_owned).collect(),
-            problems: type_problems(id, &check.problems, types.resource_problems()),
         },
         Err(e) => {
-            let problems = failure_problems(id, &e);
+            let problems = failure_problems(id, folder, &e);
             CheckedCode { files: files_named(&problems), problems }
         }
     })
@@ -134,7 +134,7 @@ fn packing_problems(package: &FoundPackage, code: Option<&Code>, scratch: &Path)
     let FoundPackage { id, path } = package;
     let packed = match code {
         Some(Code::KeySet) => declared(path, &QualifiedId::parse(id)?, scratch).map(drop),
-        _ => in_own_folder(scratch, |own| pack_folder(path, &own.join("check.deck"))).map(drop),
+        _ => in_own_folder(scratch, |own| Ok(pack_folder(path, &own.join("check.deck"))?)).map(drop),
     };
-    Ok(packed.err().map_or_else(Vec::new, |e| failure_problems(id, &e)))
+    Ok(packed.err().map_or_else(Vec::new, |e| failure_problems(id, path, &e)))
 }

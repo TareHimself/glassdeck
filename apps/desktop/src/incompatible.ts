@@ -34,9 +34,3 @@ function shortVersion(version: string): string {
 export function incompatibleLabel({ made_for, crashed_on }: BlockedPackage): string {
   return t("library.madeForAndCrashedOn", { madeFor: shortVersion(made_for), crashedOn: shortVersion(crashed_on) });
 }
-
-/** Luau's error as its file, line and message, without its traceback; any other error's first line. */
-export function crashLine(error: string): string {
-  const at = /\[string "([^"]+)"\]:(\d+): ([^\n]*)/.exec(error);
-  return at ? `${at[1]}:${at[2]}: ${at[3]}` : (error.split("\n")[0] ?? "");
-}

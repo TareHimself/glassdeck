@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use glassdeck_key_layers::error::LayerError;
 use glassdeck_package::Deck;
 use tauri::AppHandle;
 
@@ -11,6 +12,7 @@ use crate::library::{self, LibraryError, SourceEdit};
 use crate::options;
 use crate::resources;
 use crate::revision::Saved;
+use crate::texts;
 use super::{in_library, pick};
 
 /// Where the declarations pass packs key sets to run them.
@@ -62,7 +64,7 @@ pub async fn save_layer_scripts(id: String, opened: String, edit: SourceEdit) ->
 #[tauri::command]
 #[specta::specta]
 pub async fn import_layer(app: AppHandle) -> Result<Option<key_layers::LayerItem>, LibraryError> {
-    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+    let Some(deck) = pick(app, |dialog| dialog.add_filter(texts::PACKAGE_FILES, &[Deck::EXTENSION]).blocking_pick_file()).await? else {
         return Ok(None);
     };
     in_library(move |root| key_layers::import_layer(root, &deck).map(Some)).await
@@ -71,7 +73,7 @@ pub async fn import_layer(app: AppHandle) -> Result<Option<key_layers::LayerItem
 /// Why `name` can't be a sub-layer's, beside those called `others`. Null when it can.
 #[tauri::command]
 #[specta::specta]
-pub fn sub_layer_name_problem(name: String, others: Vec<String>) -> Option<String> {
+pub fn sub_layer_name_problem(name: String, others: Vec<String>) -> Option<LayerError> {
     key_layers::sub_layer_name_problem(&name, &others)
 }
 
@@ -143,7 +145,7 @@ pub async fn key_set_options(
     // It runs the set's script, which mustn't be able to hold up the window
     tauri::async_runtime::spawn_blocking(move || options::key_set_options(&source, &set_values, key.as_deref(), &key_values))
         .await
-        .map_err(|e| library::failed("reading a key set's options")(e.into()))
+        .map_err(library::failed(library::LibraryTask::ReadOptions))
 }
 
 #[tauri::command]

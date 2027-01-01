@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { commands } from "./bindings";
-import { describeLibraryError } from "./library";
+import { describeLibraryError } from "./libraryErrors";
 
 /** The packages with a secret Apply hasn't stored yet, and how many secrets have been typed in, so panels look again. */
 export const useSecrets = create<{ waiting: string[]; chosen: number }>(() => ({ waiting: [], chosen: 0 }));

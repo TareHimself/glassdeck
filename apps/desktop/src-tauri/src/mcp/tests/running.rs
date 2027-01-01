@@ -65,7 +65,7 @@ fn an_ai_reads_the_error_that_stopped_a_script_with_its_file_and_line() {
     write(&room.library().join(&stopping).join("host.luau"), "\nerror(\"no host\")\n");
     with_ai(&room, async |ai| {
         let said = run(ai, json!({ "target": stopping, "seconds": 0.3 })).await.unwrap();
-        assert!(heard(&said, "error", "keyboard.luau\"]:3: no more"), "{said:#}");
+        assert!(heard(&said, "error", "keyboard.luau:3: no more"), "{said:#}");
         assert!(heard(&said, "error", "host.luau"), "{said:#}");
         assert!(said["log"].as_array().unwrap().iter().any(|line| line["text"].as_str().unwrap().contains(":2: no host")), "{said:#}");
     });

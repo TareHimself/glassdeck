@@ -8,15 +8,15 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
-use crate::{canvas_preview, preview, quit, widget_layer};
+use crate::{canvas_preview, preview, quit, texts, widget_layer};
 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let menu = Menu::with_items(app, &[&MenuItem::with_id(app, OPEN, "Open Glassdeck", true, None::<&str>)?, &MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?])?;
+    let menu = Menu::with_items(app, &[&MenuItem::with_id(app, OPEN, texts::OPEN, true, None::<&str>)?, &MenuItem::with_id(app, QUIT, texts::QUIT, true, None::<&str>)?])?;
     let mut tray = TrayIconBuilder::new()
-        .tooltip("Glassdeck")
+        .tooltip(texts::APP)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

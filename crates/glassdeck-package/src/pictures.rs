@@ -1,10 +1,12 @@
 //! A board's pictures: each PNG a widget or effect draws goes in as what the keyboard's GPU reads, and a
 //! sprite's cells are cut again into slots of their own, each with a copy of its edge round it.
 
-use anyhow::{Context, Result, ensure};
+use std::fmt;
+
 use serde_json::{Map, Value, json};
 
-use crate::sprite::{SpriteLayout, SpriteSheet};
+use crate::error::{OtherError, Result};
+use crate::sprite::{SpriteLayout, SpriteProblem, SpriteSheet};
 
 /// Most a sprite's part is across and down, unless one slot is bigger.
 pub const PART_SIDE: u32 = 1024;
@@ -12,9 +14,33 @@ pub const PART_SIDE: u32 = 1024;
 const EDGE: u32 = 1;
 const BLOCK: u32 = 4;
 
+/// Why a picture can't be read.
+#[derive(Debug)]
+pub enum PictureProblem {
+    Decoding(png::DecodingError),
+    TooLarge,
+}
+
+impl fmt::Display for PictureProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decoding(error) => write!(f, "couldn't read the PNG: {error}"),
+            Self::TooLarge => write!(f, "the PNG is too large"),
+        }
+    }
+}
+
+impl std::error::Error for PictureProblem {}
+
+impl From<png::DecodingError> for PictureProblem {
+    fn from(error: png::DecodingError) -> Self {
+        Self::Decoding(error)
+    }
+}
+
 /// Makes the bytes a board holds for a picture, from premultiplied RGBA.
 pub trait PictureEncoder {
-    fn encode(&self, rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>>;
+    fn encode(&self, rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, OtherError>;
 }
 
 /// What a board's pictures are.
@@ -35,19 +61,19 @@ pub struct Picture {
 }
 
 impl Picture {
-    pub fn decode_png(bytes: &[u8]) -> Result<Self> {
+    pub fn decode_png(bytes: &[u8]) -> Result<Self, PictureProblem> {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut reader = decoder.read_info().context("reading a PNG's header")?;
-        let mut buffer = vec![0; reader.output_buffer_size().context("a PNG too big to hold")?];
-        let info = reader.next_frame(&mut buffer).context("decoding a PNG")?;
+        let mut reader = decoder.read_info()?;
+        let mut buffer = vec![0; reader.output_buffer_size().ok_or(PictureProblem::TooLarge)?];
+        let info = reader.next_frame(&mut buffer)?;
         let pixels = &buffer[..info.buffer_size()];
         let rgba: Vec<u8> = match info.color_type {
             png::ColorType::Rgba => pixels.to_vec(),
             png::ColorType::Rgb => pixels.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
             png::ColorType::GrayscaleAlpha => pixels.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
             png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-            png::ColorType::Indexed => anyhow::bail!("a PNG's palette wasn't expanded"),
+            png::ColorType::Indexed => unreachable!("EXPAND turns a palette into colours"),
         };
         Ok(Self { width: info.width, height: info.height, rgba: premultiplied(rgba) })
     }
@@ -76,7 +102,9 @@ pub fn slot_of(cell: (u32, u32)) -> (u32, u32) {
 
 /// A sprite's frames cut again into parts of slots, and the board's `.sprite.json` for them.
 pub fn recut_sprite(sheet: &SpriteSheet, layout: &SpriteLayout, parts: &[Picture]) -> Result<(Vec<u8>, Vec<Picture>)> {
-    ensure!(sheet.slot.is_none(), "a deck's sprite has no slots");
+    if sheet.slot.is_some() {
+        return Err(SpriteProblem::HasSlots.into());
+    }
     let (cw, ch) = layout.cell;
     let slot = slot_of(layout.cell);
     let across = (PART_SIDE / slot.0).max(1);

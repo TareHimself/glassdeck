@@ -3,7 +3,7 @@ import { commands, type GifFacts, type Half, type LibraryError, type ResourceFil
 import { Button, Dialog, Input, PlainButton, Segments } from "../ui";
 import { Problem } from "./Problem";
 import { cssUrl } from "../cssUrl";
-import { describeLibraryError } from "../library";
+import { describeBrokenSprite, describeLibraryError } from "../libraryErrors";
 import { fileSrc } from "../previews";
 import styles from "./Sprites.module.css";
 import { t } from "../texts";
@@ -30,7 +30,7 @@ function cutFacts({ frames, w, h, leftOut }: { frames: number; w: number; h: num
 }
 
 export function spriteFacts(file: ResourceFile, sprite: SpriteView): string {
-  if (sprite.state === "broken") return t("sprites.brokenFacts", { reason: sprite.reason });
+  if (sprite.state === "broken") return t("sprites.brokenFacts", { reason: describeBrokenSprite(sprite.problem) });
   const parts = t("sprites.parts", { count: sprite.parts.length });
   return t("sprites.facts", { frames: sprite.delays.length, w: sprite.cell_w, h: sprite.cell_h, parts, size: sizeText(file.bytes) });
 }

@@ -5,7 +5,7 @@ import { Problem } from "../components/Problem";
 import { KeyFaceTile, MoreKeysTile } from "../components/KeyFaceTile";
 import { Button, ButtonLink, Inline, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { itemsOf, keysLabel, layerDraftOf, useFaces, useKeySets, withLayerDraft, type Face } from "../keyLayers";
-import { describeLibraryError, describeUnreadable } from "../library";
+import { describeLibraryError, describeUnreadable } from "../libraryErrors";
 import { NewKeySetDialog } from "./NewKeySetDialog";
 import { useHeaderSearch } from "../components/HeaderSearch";
 import { t } from "../texts";

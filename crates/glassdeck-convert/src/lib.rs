@@ -49,7 +49,7 @@ pub fn video(source: &Path, out: &Path, details: Details, settings: EncodeSettin
     }
     let background = spec_video(source, &converted, settings, video::Cut::WHOLE, &|_| {}).and_then(|format| {
         println!("The background's video is {:?}, {}x{}", format.codec, format.width, format.height);
-        write_background(details, Content::Video { file: VIDEO_ENTRY.into(), format }, out, |w| w.add_file(VIDEO_ENTRY, &converted))
+        write_background(details, Content::Video { file: VIDEO_ENTRY.into(), format }, out, |w| Ok(w.add_file(VIDEO_ENTRY, &converted)?))
     });
     if converted.exists() {
         std::fs::remove_file(&converted).with_context(|| format!("removing {}", converted.display()))?;
@@ -66,7 +66,7 @@ fn write_background(details: Details, content: Content<SourceCanvas>, out: &Path
     let manifest = new_manifest(&details.id, &details.title, &version, None, PackageType::Background, Some(content));
     let mut writer = PackageWriter::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
     add_content(&mut writer)?;
-    writer.finish()
+    Ok(writer.finish()?)
 }
 
 #[cfg(all(test, windows))]

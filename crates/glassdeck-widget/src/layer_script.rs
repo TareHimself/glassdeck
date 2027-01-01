@@ -17,7 +17,7 @@ use glassdeck_layout::key_id::{KeyId, is_on_other_keyboards};
 use glassdeck_luau::events::Event;
 use glassdeck_luau::messages::ScriptMessages;
 use glassdeck_luau::options::{KeySetConfig, type_name, values_of_table};
-use glassdeck_luau::{LuaResultExt, Print, Vm, strict};
+use glassdeck_luau::{LuaResultExt, Print, ScriptError, Vm, strict};
 use glassdeck_package::{Board, Kind};
 use mlua::{Table, UserData, UserDataFields, UserDataMethods, Value};
 
@@ -55,7 +55,7 @@ pub type LayerScript = KeysScript<RunningLayer>;
 pub struct Unloaded {
     pub sends: Vec<KeySend>,
     /// Why its `script.on_unload` failed, if it did
-    pub error: Option<String>,
+    pub error: Option<ScriptError>,
 }
 
 impl LayerScript {
@@ -99,7 +99,7 @@ impl LayerScript {
             Some(callback) => running.keys.vm().call::<()>(&callback, ()).context("in script.on_unload"),
             None => Ok(()),
         });
-        let error = self.error().filter(|_| was_running).map(str::to_owned);
+        let error = self.error().filter(|_| was_running).cloned();
         Unloaded { error, sends: self.let_go() }
     }
 }
@@ -370,7 +370,7 @@ mod tests {
             ("host.bridge.say(1)", "attempt to index nil with 'bridge'"),
         ] {
             let (_scratch, mut layer) = started("mistake", script);
-            assert!(layer.error().is_some_and(|error| error.contains(says)), "{script}: {:?}", layer.error());
+            assert!(layer.error().is_some_and(|error| error.message.contains(says)), "{script}: {:?}", layer.error());
             assert_eq!(layer.take_sub_layers(), None);
         }
     }
@@ -379,7 +379,7 @@ mod tests {
     fn a_layer_has_no_options_of_its_own() {
         let (_scratch, installed) = layer_with("options", "option('speed', field.number(1))", "");
         let layer = LayerScript::start(installed, Variant::Ansi, None);
-        assert!(layer.error().is_some_and(|error| error.contains("the option speed is outside an action")), "{:?}", layer.error());
+        assert!(layer.error().is_some_and(|error| error.message.contains("the option speed is outside an action")), "{:?}", layer.error());
     }
 
     fn shown(slot: usize) -> ShownKey {
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn a_failing_unload_is_told_and_one_that_stopped_before_isnt_unloaded() {
         let (_scratch, layer) = started("unload-fails", "script.on_unload(function() error('no') end)");
-        assert!(layer.unload().error.is_some_and(|error| error.contains("in script.on_unload")));
+        assert!(layer.unload().error.is_some_and(|error| error.context == "in script.on_unload"));
         let (_scratch, mut layer) = started("stopped-before", "script.on_unload(function() keyboard.send(keyboard.keys.F13) end) bridge.on_mode(function() error('broke') end)");
         layer.deliver_message(0, &mode("any"));
         let Unloaded { sends, error } = layer.unload();

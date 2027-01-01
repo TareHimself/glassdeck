@@ -5,12 +5,14 @@
 
 use std::fmt;
 
-use anyhow::{Context, Result, bail, ensure};
 use glassdeck_key_layers::details::LayerDetails;
 use glassdeck_proto::Codec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use specta::Type;
 
+use crate::error::Result;
+use crate::manifest_fields::{ManifestError, ManifestProblem, check_format};
 use crate::{Format, PANEL};
 
 /// What both formats say. `C` is what they say about a canvas, which is how they differ.
@@ -22,36 +24,9 @@ pub struct Manifest<C> {
     pub kind: Kind<C>,
 }
 
-/// A manifest written in a newer format than this build reads. Callers find it in an error's chain with `downcast_ref`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NewerFormat {
-    pub what: String,
-    pub found: u64,
-    pub ours: u32,
-}
-
-impl std::fmt::Display for NewerFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { what, found, ours } = self;
-        write!(f, "{what} format {found} is from another version of Glassdeck (this one has {ours}): pack it again, or update Glassdeck")
-    }
-}
-
-impl std::error::Error for NewerFormat {}
-
-/// Checks a `format` against this build's.
-pub(crate) fn check_format(what: &str, found: Option<&Value>, ours: u32) -> Result<()> {
-    match found.and_then(Value::as_u64) {
-        Some(found) if found == u64::from(ours) => Ok(()),
-        Some(found) if found > u64::from(ours) => Err(NewerFormat { what: what.to_owned(), found, ours }.into()),
-        Some(found) => bail!("{what} format {found} is too old (this Glassdeck has {ours})"),
-        None => bail!("a format number is missing from the {what}, like \"format\": {ours}"),
-    }
-}
-
 /// The `format` of a kind's `details`.
-fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result<u32> {
-    Ok(match (kind, content) {
+fn details_format<F: Format>(kind: PackageType, details: &Value) -> Result<u32, ManifestError> {
+    Ok(match (kind, details.get("content").and_then(Value::as_str)) {
         (PackageType::Widget, _) => 1,
         (PackageType::Effect, _) => 1,
         (PackageType::KeySet, _) => 1,
@@ -60,21 +35,40 @@ fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result
         (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
         (PackageType::Background, Some("video")) => 1,
         (PackageType::Background, Some("image")) => 2,
-        (PackageType::Background, other) => bail!("a background's content is canvas, video or image, not {other:?}"),
+        (PackageType::Background, _) => return Err(ManifestError::in_field("details.content", ManifestProblem::UnknownContent).with_value(details.get("content"))),
     })
 }
 
-pub(crate) fn read_details<F: Format>(kind: PackageType, details: &Value) -> Result<Kind<F::Canvas>> {
-    let ours = details_format::<F>(kind, details.get("content").and_then(Value::as_str))?;
-    check_format("details", details.get("format"), ours)?;
-    serde_json::from_value(json!({ "type": kind, "details": details })).context("reading its details")
+/// `line` is the one `details` is on.
+pub(crate) fn read_details<F: Format>(kind: PackageType, details: &Value, line: Option<u32>) -> Result<Kind<F::Canvas>, ManifestError> {
+    let read = || {
+        check_format("details.format", details.get("format"), details_format::<F>(kind, details)?)?;
+        kind_from::<F>(kind, details)
+    };
+    read().map_err(|e: ManifestError| e.on_line(line))
+}
+
+fn kind_from<F: Format>(kind: PackageType, details: &Value) -> Result<Kind<F::Canvas>, ManifestError> {
+    let wrong_type = |e: serde_json::Error| ManifestError::in_field("details", ManifestProblem::WrongType { message: e.to_string() });
+    match kind {
+        PackageType::Widget => {
+            let size = RawWidgetSize::deserialize(details).map_err(wrong_type)?;
+            size.try_into().map(Kind::Widget).map_err(|e| ManifestError::in_field("details", ManifestProblem::WidgetSize(e)))
+        }
+        PackageType::Effect => {
+            let effect = RawEffectDetails::deserialize(details).map_err(wrong_type)?;
+            let refused = |e| ManifestError::in_field("details.linger", ManifestProblem::Linger(e)).with_value(details.get("linger"));
+            effect.try_into().map(Kind::Effect).map_err(refused)
+        }
+        PackageType::Layer => LayerDetails::read(details).map(Kind::Layer).map_err(|e| ManifestError::in_field("details", ManifestProblem::Layer(e))),
+        PackageType::Background | PackageType::KeySet | PackageType::Controller => serde_json::from_value(json!({ "type": kind, "details": details })).map_err(wrong_type),
+    }
 }
 
 /// A kind's `details`, with their `format`.
 pub fn write_details<F: Format>(kind: &Kind<F::Canvas>) -> Result<Value> {
     let mut details = serde_json::to_value(kind)?["details"].take();
-    let format = details_format::<F>(kind.package_type(), details.get("content").and_then(Value::as_str))?;
-    details.as_object_mut().context("details are an object")?.insert("format".into(), format.into());
+    details["format"] = details_format::<F>(kind.package_type(), &details)?.into();
     Ok(details)
 }
 
@@ -139,7 +133,7 @@ impl<C> Kind<C> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageType {
     Background,
@@ -164,7 +158,12 @@ impl PackageType {
 
     const ALL: [Self; 6] = [Self::Background, Self::Widget, Self::Effect, Self::KeySet, Self::Controller, Self::Layer];
 
-    fn parse(text: &str) -> Option<Self> {
+    /// Every type, for a message that lists them.
+    pub(crate) fn names() -> String {
+        Self::ALL.map(Self::as_str).join(", ")
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.as_str() == text)
     }
 }
@@ -189,6 +188,48 @@ pub enum Content<C> {
     Image { file: String },
 }
 
+/// Text that isn't a package's id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct IdError {
+    pub id: String,
+    pub problem: IdProblem,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum IdProblem {
+    /// It isn't three parts of a to z, 0 to 9 and -
+    Parts,
+    /// A qualified id that doesn't start with a package type
+    MissingType,
+}
+
+impl fmt::Display for IdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { id, problem } = self;
+        match problem {
+            IdProblem::Parts => write!(f, "{id:?} isn't a package id. Use three parts with a to z, 0 to 9 and -, for example local.user.clock"),
+            IdProblem::MissingType => write!(f, "{id:?} is missing its package type ({}). Use an id such as widget.local.user.clock", PackageType::names()),
+        }
+    }
+}
+
+impl std::error::Error for IdError {}
+
+/// Text that isn't three numbers with dots between them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct VersionError {
+    pub version: String,
+}
+
+impl fmt::Display for VersionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?} isn't a version. Use three numbers, for example 1.0.0", self.version)
+    }
+}
+
+impl std::error::Error for VersionError {}
+
 /// `{tld}.{entity}.{name}` in lowercase, such as `local.user.clock`: what a package calls itself.
 /// Unique within its type; Glassdeck keys packages by `QualifiedId`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -196,15 +237,17 @@ pub enum Content<C> {
 pub struct PackageId(String);
 
 impl PackageId {
-    pub fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, IdError> {
         let part_ok = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
         let parts: Vec<&str> = text.split('.').collect();
-        ensure!(parts.len() == 3 && parts.iter().all(|p| part_ok(p)), "id {text:?} is not {{tld}}.{{entity}}.{{name}} in lowercase, like local.user.clock");
+        if parts.len() != 3 || !parts.iter().all(|p| part_ok(p)) {
+            return Err(IdError { id: text.to_owned(), problem: IdProblem::Parts });
+        }
         Ok(Self(text.to_owned()))
     }
 
     /// An id under `prefix` (`{tld}.{entity}`) made from any name: lowercase, with runs of anything else as one `-`.
-    pub fn from_name(prefix: &str, name: &str) -> Result<Self> {
+    pub fn from_name(prefix: &str, name: &str) -> Result<Self, IdError> {
         let mut slug = String::new();
         for c in name.chars() {
             match c.to_ascii_lowercase() {
@@ -222,8 +265,8 @@ impl PackageId {
 }
 
 impl TryFrom<String> for PackageId {
-    type Error = anyhow::Error;
-    fn try_from(text: String) -> Result<Self> {
+    type Error = IdError;
+    fn try_from(text: String) -> Result<Self, IdError> {
         Self::parse(&text)
     }
 }
@@ -251,12 +294,9 @@ impl QualifiedId {
         Self(format!("{package_type}.{id}"))
     }
 
-    pub fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, IdError> {
         let (package_type, id) = text.split_once('.').unwrap_or((text, ""));
-        let package_type = PackageType::parse(package_type).with_context(|| {
-            let types = PackageType::ALL.map(PackageType::as_str).join(", ");
-            format!("{text:?} must start with a package type ({types}), for example widget.local.user.clock")
-        })?;
+        let package_type = PackageType::parse(package_type).ok_or_else(|| IdError { id: text.to_owned(), problem: IdProblem::MissingType })?;
         Ok(Self::new(package_type, &PackageId::parse(id)?))
     }
 
@@ -278,8 +318,8 @@ impl QualifiedId {
 }
 
 impl TryFrom<String> for QualifiedId {
-    type Error = anyhow::Error;
-    fn try_from(text: String) -> Result<Self> {
+    type Error = IdError;
+    fn try_from(text: String) -> Result<Self, IdError> {
         Self::parse(&text)
     }
 }
@@ -302,17 +342,16 @@ impl fmt::Display for QualifiedId {
 pub struct Version(String);
 
 impl Version {
-    pub fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, VersionError> {
         let parts: Vec<&str> = text.split('.').collect();
         let ok = parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-        ensure!(ok, "version {text:?} is not major.minor.patch, like 1.0.0");
-        Ok(Self(text.to_owned()))
+        if ok { Ok(Self(text.to_owned())) } else { Err(VersionError { version: text.to_owned() }) }
     }
 }
 
 impl TryFrom<String> for Version {
-    type Error = anyhow::Error;
-    fn try_from(text: String) -> Result<Self> {
+    type Error = VersionError;
+    fn try_from(text: String) -> Result<Self, VersionError> {
         Self::parse(&text)
     }
 }
@@ -376,6 +415,21 @@ pub enum EffectProgram {
 const MAX_LINGER_SECONDS: f32 = 10.0;
 const DEFAULT_LINGER_SECONDS: f32 = 0.3;
 
+/// A linger that isn't 0 to `longest` seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Type)]
+pub struct LingerError {
+    pub linger: f32,
+    pub longest: f32,
+}
+
+impl fmt::Display for LingerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "linger is {} seconds, but it must be 0 to {}", self.linger, self.longest)
+    }
+}
+
+impl std::error::Error for LingerError {}
+
 /// A key effect's details: what draws it, where it draws each press, and how long a press lasts after
 /// its key comes up.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -389,7 +443,7 @@ pub struct EffectDetails {
 
 impl EffectDetails {
     /// Refuses a linger out of range.
-    pub fn new(program: EffectProgram, area: EffectArea, linger: f32) -> std::result::Result<Self, String> {
+    pub fn new(program: EffectProgram, area: EffectArea, linger: f32) -> Result<Self, LingerError> {
         Self::try_from(RawEffectDetails { program, area, linger })
     }
 
@@ -414,10 +468,10 @@ fn default_linger() -> f32 {
 }
 
 impl TryFrom<RawEffectDetails> for EffectDetails {
-    type Error = String;
-    fn try_from(raw: RawEffectDetails) -> std::result::Result<Self, String> {
+    type Error = LingerError;
+    fn try_from(raw: RawEffectDetails) -> Result<Self, LingerError> {
         if !(0.0..=MAX_LINGER_SECONDS).contains(&raw.linger) {
-            return Err(format!("an effect's linger is seconds from 0 to {MAX_LINGER_SECONDS}, not {}", raw.linger));
+            return Err(LingerError { linger: raw.linger, longest: MAX_LINGER_SECONDS });
         }
         Ok(Self { program: raw.program, area: raw.area, linger: raw.linger })
     }
@@ -446,20 +500,43 @@ struct RawWidgetSize {
     max: Option<Size>,
 }
 
+/// What is wrong with a widget's sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetSizeProblem {
+    Empty { which: &'static str },
+    OnlyMinOrMax,
+    OutsideMinAndMax { w: u32, h: u32 },
+}
+
+impl fmt::Display for WidgetSizeProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty { which } => write!(f, "{which} must be at least 1x1"),
+            Self::OnlyMinOrMax => write!(f, "it must have both min and max, or neither for a fixed size"),
+            Self::OutsideMinAndMax { w, h } => write!(f, "size {w}x{h} must be between min and max"),
+        }
+    }
+}
+
+impl std::error::Error for WidgetSizeProblem {}
+
 impl TryFrom<RawWidgetSize> for WidgetSize {
-    type Error = anyhow::Error;
-    fn try_from(raw: RawWidgetSize) -> Result<Self> {
-        ensure!(raw.size.w > 0 && raw.size.h > 0, "size must not be zero");
-        let resize = match (raw.min, raw.max) {
+    type Error = WidgetSizeProblem;
+    fn try_from(RawWidgetSize { size, min, max }: RawWidgetSize) -> Result<Self, WidgetSizeProblem> {
+        let not_empty = |which, size: Size| if size.w > 0 && size.h > 0 { Ok(()) } else { Err(WidgetSizeProblem::Empty { which }) };
+        not_empty("size", size)?;
+        let resize = match (min, max) {
             (None, None) => Resize::Fixed,
             (Some(min), Some(max)) => {
-                ensure!(min.w > 0 && min.h > 0, "min must not be zero");
+                not_empty("min", min)?;
                 Resize::Between { min, max }
             }
-            _ => bail!("give both min and max, or neither for a fixed size"),
+            _ => return Err(WidgetSizeProblem::OnlyMinOrMax),
         };
-        ensure!(resize.allows(raw.size, raw.size), "size {}x{} is outside min and max", raw.size.w, raw.size.h);
-        Ok(Self { size: raw.size, resize })
+        if !resize.allows(size, size) {
+            return Err(WidgetSizeProblem::OutsideMinAndMax { w: size.w, h: size.h });
+        }
+        Ok(Self { size, resize })
     }
 }
 
@@ -600,11 +677,11 @@ mod tests {
     fn details_follow_the_type_and_keep_their_format() {
         let video = json!({ "format": 1, "content": "video", "file": "video.mp4", "codec": "hevc", "width": 1920, "height": 1080,
             "frame_rate": { "numerator": 24, "denominator": 1 } });
-        let kind = read_details::<DeckFormat>(PackageType::Background, &video).unwrap();
+        let kind = read_details::<DeckFormat>(PackageType::Background, &video, None).unwrap();
         let Kind::Background(Content::Video { file, format }) = &kind else { panic!("not video") };
         assert_eq!((file.as_str(), format.codec, format.frame_rate.numerator), ("video.mp4", Codec::Hevc, 24));
         assert_eq!(write_details::<DeckFormat>(&kind).unwrap(), video);
-        assert!(read_details::<DeckFormat>(PackageType::Widget, &video).is_err());
+        assert!(read_details::<DeckFormat>(PackageType::Widget, &video, None).is_err());
     }
 
     #[test]
@@ -618,28 +695,28 @@ mod tests {
             let read = |format: Value| {
                 let mut details = details.clone();
                 details["format"] = format;
-                read_details::<DeckFormat>(kind, &details).map_err(|e| format!("{e:#}"))
+                read_details::<DeckFormat>(kind, &details, None).map_err(|e| format!("{e:#}"))
             };
             let written = write_details::<DeckFormat>(&read(json!(ours)).unwrap()).unwrap();
             assert_eq!((&written["format"], &written["content"]), (&json!(ours), &details["content"]));
-            assert!(read(json!(ours + 1)).unwrap_err().contains(&format!("details format {} is from another version of Glassdeck", ours + 1)));
-            assert!(read(json!(ours - 1)).unwrap_err().contains(&format!("details format {} is too old", ours - 1)));
+            assert!(read(json!(ours + 1)).unwrap_err().contains(&format!("\"details.format\" is {}, and this Glassdeck reads {ours}", ours + 1)));
+            assert!(read(json!(ours - 1)).unwrap_err().contains(&format!("\"details.format\" is {}, which is too old", ours - 1)));
             for bad in [json!("1"), json!(null), json!(1.5), json!(-1)] {
-                assert!(read(bad).unwrap_err().contains("a format number is missing from the details"));
+                assert!(read(bad).unwrap_err().contains("\"details.format\" must be a number"));
             }
         }
-        let error = format!("{:#}", read_details::<DeckFormat>(PackageType::Background, &json!({ "format": 1, "content": "song" })).unwrap_err());
+        let error = format!("{:#}", read_details::<DeckFormat>(PackageType::Background, &json!({ "format": 1, "content": "song" }), None).unwrap_err());
         assert!(error.contains("canvas, video or image"), "{error}");
     }
 
     #[test]
     fn details_can_have_new_optional_fields() {
         let widget = json!({ "format": 1, "size": { "w": 8, "h": 8, "new": 1 }, "new": { "a": 1 } });
-        assert!(read_details::<DeckFormat>(PackageType::Widget, &widget).is_ok());
+        assert!(read_details::<DeckFormat>(PackageType::Widget, &widget, None).is_ok());
         let canvas = json!({ "format": 1, "content": "canvas", "new": true });
-        assert_eq!(read_details::<DeckFormat>(PackageType::Background, &canvas).unwrap(), Kind::Background(Content::Canvas(SourceCanvas {})));
+        assert_eq!(read_details::<DeckFormat>(PackageType::Background, &canvas, None).unwrap(), Kind::Background(Content::Canvas(SourceCanvas {})));
         let compiled = json!({ "format": 1, "content": "canvas", "scale": 1.0, "frame_rate": 60, "inputs": [], "new": true });
-        assert!(read_details::<BoardFormat>(PackageType::Background, &compiled).is_ok());
+        assert!(read_details::<BoardFormat>(PackageType::Background, &compiled, None).is_ok());
     }
 
     #[test]
@@ -647,7 +724,7 @@ mod tests {
         let widget = |details: &str| {
             let mut details: Value = serde_json::from_str(details).unwrap();
             details["format"] = json!(1);
-            read_details::<DeckFormat>(PackageType::Widget, &details)
+            read_details::<DeckFormat>(PackageType::Widget, &details, None)
         };
         let read = widget(r#"{"size":{"w":240,"h":120},"min":{"w":160,"h":80},"max":{"w":480,"h":240}}"#).unwrap();
         let Kind::Widget(size) = read else { panic!("not a widget") };

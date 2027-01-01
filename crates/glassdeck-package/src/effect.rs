@@ -1,11 +1,12 @@
 //! A shader effect: `effect.slang` in a `.deck`, and in a `.board` the code it's compiled to, as for a
 //! canvas: GLSL ES for GL, one function for Murrine, and the inputs the keyboard fills in.
 
-use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::canvas::check_inputs;
+use crate::error::{Located, PackageProblem, Result, missing};
 use crate::format::BoardFormat;
-use crate::{Board, EffectDetails, EffectProgram, InputField, InputKind, Kind, KEYBOARD_SCRIPT, MurrineFunction, PackageWriter, SHADER, murrine};
+use crate::{Board, EffectDetails, EffectProgram, InputField, Kind, KEYBOARD_SCRIPT, MurrineFunction, PackageWriter, SHADER, murrine};
 
 /// A shader effect's shader, in a `.deck` and in its source folder
 pub const EFFECT_SOURCE: &str = "effect.slang";
@@ -56,18 +57,6 @@ impl EffectCode {
     }
 }
 
-fn check_inputs(inputs: &[InputField]) -> Result<()> {
-    for (i, field) in inputs.iter().enumerate() {
-        ensure!(!inputs[..i].iter().any(|f| f.name == field.name), "input {} is listed twice", field.name);
-        if let InputKind::Float { components } = field.kind
-            && !(1..=4).contains(&components)
-        {
-            bail!("input {} has {components} components", field.name);
-        }
-    }
-    Ok(())
-}
-
 /// What the keyboard needs to run a shader effect, and the app to preview it.
 #[derive(Clone)]
 pub struct EffectShaderFiles {
@@ -86,15 +75,15 @@ impl EffectShaderFiles {
         let manifest = package.manifest();
         let details = match &manifest.kind {
             Kind::Effect(details @ EffectDetails { program: EffectProgram::Shader, .. }) => *details,
-            _ => bail!("{} isn't a shader effect", manifest.id),
+            _ => return Err(PackageProblem::WrongKind { id: manifest.id.clone(), needed: "shader effect" }.into()),
         };
-        let info = package.text(EFFECT_INFO)?.with_context(|| format!("{} has no {EFFECT_INFO}", manifest.id))?;
-        let EffectInfo { inputs } = serde_json::from_str(&info).with_context(|| format!("reading {EFFECT_INFO}"))?;
+        let info = package.text(EFFECT_INFO)?.ok_or_else(|| missing(&manifest.id, EFFECT_INFO))?;
+        let EffectInfo { inputs } = serde_json::from_str(&info).in_entry(EFFECT_INFO)?;
         check_inputs(&inputs)?;
         Ok(Self {
             details,
             inputs,
-            fragment: package.text(SHADER)?.with_context(|| format!("{} has no {SHADER}", manifest.id))?,
+            fragment: package.text(SHADER)?.ok_or_else(|| missing(&manifest.id, SHADER))?,
             murrine: murrine::read_effect(package)?,
             script: package.text(KEYBOARD_SCRIPT)?,
             messages: package.bridge_script()?,

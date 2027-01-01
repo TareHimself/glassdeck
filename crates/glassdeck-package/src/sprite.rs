@@ -3,9 +3,10 @@
 //! down, so only the last part can be part-full.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
-use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use specta::Type;
 
 use crate::resource::ResourceName;
 
@@ -16,6 +17,61 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 pub const DEFAULT_DELAY_MS: u32 = 83;
 /// A cell and its one-pixel edge copy fit in 2048 pixels.
 pub const MAX_CELL_SIDE: u32 = 2046;
+
+/// What is wrong with a sprite's `.sprite.json` or parts. Parts and frames count from 1.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SpriteProblem {
+    /// The `.sprite.json` has a field that is missing or of the wrong type, in serde's words
+    Malformed { message: String },
+    NotASheet { name: String },
+    CellSize { w: u32, h: u32 },
+    NoCells,
+    /// Only the sprites that Glassdeck writes for the keyboard have a slot
+    HasSlots,
+    SlotTooSmall,
+    /// `frame` is left out for the delay of every frame
+    NoDelay { frame: Option<u32> },
+    NotAFrame { frame: String },
+    DelayPastTheEnd { frame: u32, frames: u32 },
+    NoParts { first: String },
+    /// The parts before `part` are there, but not the one just before it
+    PartMissing { missing: String },
+    PartWithoutSheet { sheet: String },
+    PartIsNoPng { part: String },
+    PartSize { part: u32, width: u32, height: u32, w: u32, h: u32 },
+    TooFewCells { room: u32, cells: u32 },
+    /// Only the last part can have empty cells
+    EmptyPart { frames: u32 },
+    TooManyFrames,
+}
+
+impl fmt::Display for SpriteProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Malformed { message } => f.write_str(message),
+            Self::NotASheet { name } => write!(f, "{name} isn't a .sprite.json"),
+            Self::CellSize { w, h } => write!(f, "the cell is {w}x{h}, but each side must be 1 to {MAX_CELL_SIDE}"),
+            Self::NoCells => write!(f, "\"cells\" must be at least 1"),
+            Self::HasSlots => write!(f, "\"slot\" is only for the sprites that Glassdeck makes for the keyboard. Leave it out"),
+            Self::SlotTooSmall => write!(f, "\"slot\" must be at least 2 pixels wider and higher than \"cell\""),
+            Self::NoDelay { frame: None } => write!(f, "\"delay\" must be at least 1 ms"),
+            Self::NoDelay { frame: Some(frame) } => write!(f, "the delay of frame {frame} must be at least 1 ms"),
+            Self::NotAFrame { frame } => write!(f, "{frame:?} in \"delays\" must be a frame number, counting from 1"),
+            Self::DelayPastTheEnd { frame, frames } => write!(f, "\"delays\" has frame {frame}, but the sprite has {frames} frames"),
+            Self::NoParts { first } => write!(f, "the sprite has no pictures. The first must be {first}"),
+            Self::PartMissing { missing } => write!(f, "the sprite is missing {missing}"),
+            Self::PartWithoutSheet { sheet } => write!(f, "this picture is part of a sprite, but {sheet} is missing"),
+            Self::PartIsNoPng { part } => write!(f, "{part} isn't a PNG"),
+            Self::PartSize { part, width, height, w, h } => write!(f, "picture {part} is {width}x{height}, which isn't a whole number of {w}x{h} cells"),
+            Self::TooFewCells { room, cells } => write!(f, "\"cells\" is {cells}, but the pictures have room for {room}"),
+            Self::EmptyPart { frames } => write!(f, "the {frames} frames don't reach the last picture. Delete the empty pictures"),
+            Self::TooManyFrames => write!(f, "the sprite has too many frames"),
+        }
+    }
+}
+
+impl std::error::Error for SpriteProblem {}
 
 /// What a file is to a sprite, by its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,9 +100,11 @@ impl<'a> SpriteFile<'a> {
 pub struct SpriteSheetName(ResourceName);
 
 impl SpriteSheetName {
-    pub fn of(name: ResourceName) -> Result<Self> {
-        ensure!(matches!(SpriteFile::of(name.as_str()), Some(SpriteFile::Sheet { .. })), "{} isn't a .sprite.json", name.as_str());
-        Ok(Self(name))
+    pub fn of(name: ResourceName) -> Result<Self, SpriteProblem> {
+        match SpriteFile::of(name.as_str()) {
+            Some(SpriteFile::Sheet { .. }) => Ok(Self(name)),
+            _ => Err(SpriteProblem::NotASheet { name: name.as_str().to_owned() }),
+        }
     }
 
     pub fn name(&self) -> &ResourceName {
@@ -60,7 +118,7 @@ impl SpriteSheetName {
     }
 
     /// What `read` makes of each part from 1, until it finds no part with that number.
-    pub fn parts<T>(&self, mut read: impl FnMut(ResourceName) -> Result<Option<T>>) -> impl Iterator<Item = Result<T>> {
+    pub fn parts<T, E>(&self, mut read: impl FnMut(ResourceName) -> Result<Option<T>, E>) -> impl Iterator<Item = Result<T, E>> {
         (1..).map_while(move |number| read(self.part(number)).transpose())
     }
 }
@@ -105,41 +163,48 @@ pub struct SpriteSheet {
 }
 
 impl SpriteSheet {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let file: SheetFile = serde_json::from_slice(bytes).context("reading a .sprite.json")?;
+    pub fn parse(bytes: &[u8]) -> Result<Self, SpriteProblem> {
+        let refuse_if = |wrong: bool, problem| if wrong { Err(problem) } else { Ok(()) };
+        let file: SheetFile = serde_json::from_slice(bytes).map_err(|e| SpriteProblem::Malformed { message: e.to_string() })?;
         let CellFile { w, h } = file.cell;
-        ensure!((1..=MAX_CELL_SIDE).contains(&w) && (1..=MAX_CELL_SIDE).contains(&h), "a cell can't be {w}x{h}: each side is 1 to {MAX_CELL_SIDE}");
-        ensure!(file.cells != Some(0), "a sprite needs at least one cell");
+        refuse_if(![w, h].iter().all(|side| (1..=MAX_CELL_SIDE).contains(side)), SpriteProblem::CellSize { w, h })?;
+        refuse_if(file.cells == Some(0), SpriteProblem::NoCells)?;
         let slot = file.slot.map(|CellFile { w: sw, h: sh }| (sw, sh));
-        ensure!(slot.is_none_or(|(sw, sh)| sw >= w + 2 && sh >= h + 2), "a slot holds its cell and a pixel round it");
+        refuse_if(slot.is_some_and(|(sw, sh)| sw < w + 2 || sh < h + 2), SpriteProblem::SlotTooSmall)?;
         let delay_ms = file.delay.unwrap_or(DEFAULT_DELAY_MS);
-        ensure!(delay_ms >= 1, "a frame's delay is at least 1 ms");
+        refuse_if(delay_ms == 0, SpriteProblem::NoDelay { frame: None })?;
         let mut delays = BTreeMap::new();
         for (frame, ms) in file.delays {
-            let number = frame.parse::<u32>().ok().filter(|&n| n >= 1 && n.to_string() == frame).with_context(|| format!("delays: {frame:?} isn't a frame number from 1"))?;
-            ensure!(ms >= 1, "delays: frame {number}'s delay is at least 1 ms");
+            let number = frame.parse::<u32>().ok().filter(|&n| n >= 1 && n.to_string() == frame).ok_or(SpriteProblem::NotAFrame { frame })?;
+            refuse_if(ms == 0, SpriteProblem::NoDelay { frame: Some(number) })?;
             delays.insert(number, ms);
         }
         Ok(Self { cell: (w, h), slot, cells: file.cells, delay_ms, delays })
     }
 
-    /// Lays its frames out over parts of these sizes, in order.
-    pub fn layout(&self, parts: &[(u32, u32)]) -> Result<SpriteLayout> {
-        ensure!(!parts.is_empty(), "a sprite has at least one part");
+    /// Lays its frames out over parts of these sizes, in order. There's at least one.
+    pub fn layout(&self, parts: &[(u32, u32)]) -> Result<SpriteLayout, SpriteProblem> {
         let (w, h) = self.slot.unwrap_or(self.cell);
         let mut grids = Vec::new();
         for (index, &(width, height)) in parts.iter().enumerate() {
-            ensure!(width % w == 0 && height % h == 0, "part {} is {width}x{height}, which isn't a whole number of {w}x{h} cells", index + 1);
+            if width % w != 0 || height % h != 0 {
+                return Err(SpriteProblem::PartSize { part: index as u32 + 1, width, height, w, h });
+            }
             grids.push((width / w, height / h));
         }
         let room: u64 = grids.iter().map(|&(c, r)| u64::from(c) * u64::from(r)).sum();
         let last = grids.last().map_or(0, |&(c, r)| u64::from(c) * u64::from(r));
-        let frames = u64::from(self.cells.unwrap_or(u32::MAX)).min(room);
-        ensure!(self.cells.is_none_or(|cells| u64::from(cells) <= room), "its parts have room for {room} cells, not {}", self.cells.unwrap_or_default());
-        ensure!(frames > room - last, "only the last part can be part-full, but {frames} cells leave more than the last part empty");
-        let frames = u32::try_from(frames).context("a sprite has too many frames")?;
+        let count = |cells: u64| u32::try_from(cells).map_err(|_| SpriteProblem::TooManyFrames);
+        let (room, room_before_the_last) = (count(room)?, count(room - last)?);
+        let frames = self.cells.unwrap_or(room);
+        if frames > room {
+            return Err(SpriteProblem::TooFewCells { room, cells: frames });
+        }
+        if frames <= room_before_the_last {
+            return Err(SpriteProblem::EmptyPart { frames });
+        }
         if let Some((&frame, _)) = self.delays.range(frames + 1..).next() {
-            anyhow::bail!("delays: frame {frame} is past its {frames} frames");
+            return Err(SpriteProblem::DelayPastTheEnd { frame, frames });
         }
         let delays = (1..=frames).map(|frame| self.delays.get(&frame).copied().unwrap_or(self.delay_ms)).collect();
         Ok(SpriteLayout { cell: self.cell, grids, delays })
@@ -193,10 +258,10 @@ mod tests {
         let sheet = SpriteSheetName::of(ResourceName::parse("a/run.sprite.json").unwrap()).unwrap();
         assert_eq!(sheet.part(2).as_str(), "a/run.sprite.2.png");
         let held = ["a/run.sprite.1.png", "a/run.sprite.2.png", "a/run.sprite.4.png"];
-        let parts: Vec<String> = sheet.parts(|part| Ok(held.contains(&part.as_str()).then(|| part.as_str().to_owned()))).collect::<Result<_>>().unwrap();
+        let parts: Vec<String> = sheet.parts(|part| Ok(held.contains(&part.as_str()).then(|| part.as_str().to_owned()))).collect::<Result<_, ()>>().unwrap();
         assert_eq!(parts, ["a/run.sprite.1.png", "a/run.sprite.2.png"], "parts stop at the first one missing");
-        let failing: Result<Vec<()>> = sheet.parts(|part| anyhow::bail!("can't read {}", part.as_str())).collect();
-        assert!(failing.unwrap_err().to_string().contains("can't read a/run.sprite.1.png"));
+        let failing: Result<Vec<()>, String> = sheet.parts(|part| Err(part.as_str().to_owned())).collect();
+        assert_eq!(failing, Err("a/run.sprite.1.png".to_owned()));
         assert!(SpriteSheetName::of(ResourceName::parse("a/run.sprite.1.png").unwrap()).is_err());
     }
 

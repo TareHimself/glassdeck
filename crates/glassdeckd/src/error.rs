@@ -16,6 +16,8 @@ use crate::link::LinkDown;
 pub struct Refused {
     pub code: ErrorCode,
     pub message: String,
+    /// The package that was refused, if it's about one
+    pub package: Option<String>,
 }
 
 impl fmt::Display for Refused {
@@ -27,7 +29,7 @@ impl fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 fn refused(code: ErrorCode, message: impl fmt::Display) -> anyhow::Error {
-    Refused { code, message: message.to_string() }.into()
+    Refused { code, message: message.to_string(), package: None }.into()
 }
 
 pub fn bad_request(message: impl fmt::Display) -> anyhow::Error {
@@ -40,6 +42,16 @@ pub fn conflict(message: impl fmt::Display) -> anyhow::Error {
 
 pub fn not_found(message: impl fmt::Display) -> anyhow::Error {
     refused(ErrorCode::NotFound, message)
+}
+
+/// `package`, in the request, can't be used.
+pub fn broken_package(package: &str, message: impl fmt::Display) -> anyhow::Error {
+    Refused { code: ErrorCode::BrokenPackage, message: message.to_string(), package: Some(package.to_owned()) }.into()
+}
+
+/// The keyboard was sent `package` and refused it.
+pub fn keyboard_refused(package: &str, message: impl fmt::Display) -> anyhow::Error {
+    Refused { code: ErrorCode::KeyboardRefused, message: message.to_string(), package: Some(package.to_owned()) }.into()
 }
 
 /// What a handler fails with: any error, answered with the code it was marked with.
@@ -74,17 +86,22 @@ pub fn code_of(error: &anyhow::Error) -> ErrorCode {
 }
 
 pub fn answer(code: ErrorCode, error: String) -> Response {
-    let status = StatusCode::from_u16(code.http_status()).expect("error codes map to valid statuses");
-    (status, Json(ApiError { code, error })).into_response()
+    answer_about(ApiError { code, error, package: None })
+}
+
+fn answer_about(error: ApiError) -> Response {
+    let status = StatusCode::from_u16(error.code.http_status()).expect("error codes map to valid statuses");
+    (status, Json(error)).into_response()
 }
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         let code = code_of(&self.0);
-        if code == ErrorCode::Internal {
+        if matches!(code, ErrorCode::Internal | ErrorCode::KeyboardRefused) {
             eprintln!("error: API: {:#}", self.0);
         }
-        answer(code, format!("{:#}", self.0))
+        let package = self.0.downcast_ref::<Refused>().and_then(|refused| refused.package.clone());
+        answer_about(ApiError { code, error: format!("{:#}", self.0), package })
     }
 }
 

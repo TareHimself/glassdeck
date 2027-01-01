@@ -1,10 +1,14 @@
 //! Luau's type checker, through `glassdeck_luau_check`, the small C++ wrapper over Luau's Analysis
 //! library in `native/glassdeck-luau-check-native` that silo builds.
 
-use std::ffi::{CString, c_char};
-use std::path::Path;
+mod problem;
 
-use anyhow::{Context, Result, bail};
+use std::ffi::{CString, c_char};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+pub use problem::TypeProblem;
+use problem::problems_in;
 
 /// A Luau file as text: a definition file, or the script to check.
 #[derive(Clone, Copy)]
@@ -29,6 +33,32 @@ type TextData = unsafe extern "C" fn(*const GdLuauText) -> *const u8;
 type TextSize = unsafe extern "C" fn(*const GdLuauText) -> usize;
 type TextFree = unsafe extern "C" fn(*mut GdLuauText);
 
+/// Why the checker couldn't check a script. What's wrong with the script itself is a `TypeProblem`.
+#[derive(Debug)]
+pub enum CheckError {
+    /// The checker's library couldn't be loaded
+    Library { path: PathBuf, error: libloading::Error },
+    /// The text of `file` has a NUL byte
+    Nul { file: String },
+    /// Luau refused the definition files themselves, and says why
+    Definitions { message: String },
+    /// The checker failed with a status of its own
+    Status(i32),
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CheckError::Library { path, error } => write!(f, "couldn't load {}: {error}", path.display()),
+            CheckError::Nul { file } => write!(f, "{file} contains a NUL byte"),
+            CheckError::Definitions { message } => write!(f, "couldn't load Luau's type definitions:\n{message}"),
+            CheckError::Status(status) => write!(f, "the Luau checker failed with status {status}"),
+        }
+    }
+}
+
+impl std::error::Error for CheckError {}
+
 /// Mirrors `GdLuauStatus` in the wrapper's header.
 const OK: i32 = 0;
 const DEFINITIONS_FAILED: i32 = 2;
@@ -43,10 +73,14 @@ pub struct LuauChecker {
 
 impl LuauChecker {
     /// Loads `glassdeck_luau_check` from `dir`.
-    pub fn load(dir: &Path) -> Result<Self> {
+    pub fn load(dir: &Path) -> Result<Self, CheckError> {
         let path = dir.join(libloading::library_filename("glassdeck_luau_check"));
+        Self::open(&path).map_err(|error| CheckError::Library { path, error })
+    }
+
+    fn open(path: &Path) -> Result<Self, libloading::Error> {
         // SAFETY: loading the wrapper runs no initialisers beyond the C++ runtime's.
-        let library = unsafe { libloading::Library::new(&path) }.with_context(|| format!("loading {}", path.display()))?;
+        let library = unsafe { libloading::Library::new(path) }?;
         // SAFETY: the symbols are the wrapper's exports, declared with these signatures in its header.
         unsafe {
             Ok(Self {
@@ -59,24 +93,21 @@ impl LuauChecker {
         }
     }
 
-    /// Type-checks `script` in strict mode against `definitions`; each problem is "name:line:column: message".
-    pub fn check(&self, definitions: &[LuauFile], script: LuauFile) -> Result<Vec<String>> {
-        let strings = definitions
-            .iter()
-            .chain([&script])
-            .map(|f| Ok((CString::new(f.name)?, CString::new(f.text).with_context(|| format!("{} has a NUL in it", f.name))?)))
-            .collect::<Result<Vec<_>>>()?;
+    /// Type-checks `script` in strict mode against `definitions`.
+    pub fn check(&self, definitions: &[LuauFile], script: LuauFile) -> Result<Vec<TypeProblem>, CheckError> {
+        let text_of = |file: &LuauFile, text: &str| CString::new(text).map_err(|_| CheckError::Nul { file: file.name.to_owned() });
+        let strings = definitions.iter().chain([&script]).map(|file| Ok((text_of(file, file.name)?, text_of(file, file.text)?))).collect::<Result<Vec<_>, CheckError>>()?;
         let files: Vec<GdLuauFile> = strings.iter().map(|(name, text)| GdLuauFile { name: name.as_ptr(), text: text.as_ptr() }).collect();
         let (script, definitions) = files.split_last().expect("the script is always there");
-        let count = i32::try_from(definitions.len()).context("too many definition files")?;
+        let count = i32::try_from(definitions.len()).expect("fewer than 2^31 definition files");
         let mut text = std::ptr::null_mut();
         // SAFETY: `strings` keeps every pointer alive for the call; the text is ours to free.
         let status = unsafe { (self.check)(definitions.as_ptr(), count, script, &mut text) };
         let text = self.take(text);
         match status {
-            OK => Ok(text.lines().map(with_short_lists).collect()),
-            DEFINITIONS_FAILED => bail!("Luau's type definitions didn't load:\n{}", text.trim_end()),
-            other => bail!("the Luau checker failed with status {other}"),
+            OK => Ok(problems_in(&text)),
+            DEFINITIONS_FAILED => Err(CheckError::Definitions { message: text.trim_end().to_owned() }),
+            other => Err(CheckError::Status(other)),
         }
     }
 
@@ -92,32 +123,6 @@ impl LuauChecker {
             owned
         }
     }
-}
-
-const TEXTS_SHOWN: usize = 5;
-
-/// `problem` with each long list of texts, such as every key's id, cut to its first few. The editor's
-/// `withShortLists` does the same.
-fn with_short_lists(problem: &str) -> String {
-    let between = "\" | \"";
-    let mut parts = problem.split(between);
-    let mut short = parts.next().unwrap_or_default().to_owned();
-    let mut texts = 1;
-    for part in parts {
-        texts += 1;
-        let end = part.find(['"', '\'']);
-        if texts <= TEXTS_SHOWN {
-            short.extend([between, part]);
-        } else if let Some(end) = end {
-            let after = part[end..].trim_start_matches('"');
-            short.push_str("\" | ...");
-            short.push_str(after.split_once("*TRUNCATED*").map_or(after, |(_, after)| after));
-        }
-        if end.is_some() {
-            texts = 1;
-        }
-    }
-    short
 }
 
 /// The canvas and widget script APIs, as the type checker reads them.
@@ -342,22 +347,6 @@ pub mod definitions {
                 .filter(|file| matches!(file.source, TypeSource::Api(_) | TypeSource::KeyboardOptions))
                 .map(|file| file.name)
                 .collect()
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_lists_of_texts_are_cut_short() {
-        let list = |last: &str| format!("Expected this to be '\"A\" | \"B\" | \"C\" | \"D\" | \"E\" | \"F\" | \"G{last}', but got '\"X\"'");
-        for last in ["\"", "\"... *TRUNCATED*", "... *TRUNCATED*", "\" | ... *TRUNCATED*"] {
-            assert_eq!(with_short_lists(&list(last)), "Expected this to be '\"A\" | \"B\" | \"C\" | \"D\" | \"E\" | ...', but got '\"X\"'", "{last}");
-        }
-        for short in ["Expected this to be '\"A\" | \"B\"', but got 'number'", "Unknown global 'x'"] {
-            assert_eq!(with_short_lists(short), short);
         }
     }
 }

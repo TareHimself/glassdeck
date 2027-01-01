@@ -30,7 +30,7 @@ impl PackageResources {
     pub fn of<F: Format>(package: &Rc<Package<F>>) -> Self {
         let files = ResourceKind::ALL.into_iter().flat_map(|kind| package.resources(kind).into_iter().map(move |name| Resource { kind, name })).collect();
         let readable = Rc::clone(package);
-        Self { files, reader: Rc::new(move |resource| readable.resource(resource)) }
+        Self { files, reader: Rc::new(move |resource| Ok(readable.resource(resource)?)) }
     }
 
     fn names(&self, kind: ResourceKind) -> Vec<ResourceName> {

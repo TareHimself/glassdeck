@@ -4,7 +4,7 @@ import { commands, type BackgroundSummary, type LibraryError } from "../bindings
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { useImportCount } from "../imports";
-import { describeLibraryError } from "../library";
+import { describeLibraryError } from "../libraryErrors";
 import { CanvasEditor } from "./CanvasEditor";
 import { ImagePage } from "./ImagePage";
 import { VideoPage } from "./VideoPage";

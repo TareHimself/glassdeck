@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
     API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageType, QualifiedId, SourceCanvas,
-    new_manifest, pack_folder, write_details,
+    new_manifest, write_details,
 };
 use glassdeck_slang::pack::CANVAS_SOURCE;
 use glassdeck_slang::compile::Compilers;
@@ -132,7 +132,7 @@ fn summarize(folder: &Path) -> Result<Option<BackgroundSummary>, LibraryError> {
     if deck.kind != PackageType::Background {
         return Ok(None);
     }
-    let kind = kind_of(folder).ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("a background folder holds {CANVAS_SOURCE} or {VIDEO_RECORD}")))?;
+    let kind = kind_of(folder).ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("a background folder must have {CANVAS_SOURCE}, {VIDEO_RECORD} or {}", crate::images::IMAGE_RECORD)))?;
     Ok(Some(BackgroundSummary {
         id: QualifiedId::new(PackageType::Background, &deck.id).to_string(),
         title: deck.title,
@@ -173,7 +173,7 @@ pub fn create_background(root: &Path, new: NewBackground) -> Result<(BackgroundS
 pub fn import_background(root: &Path, deck: &Path) -> Result<BackgroundSummary, LibraryError> {
     let package = Deck::open(deck).map_err(crate::library::not_a_package)?;
     if !matches!(package.manifest().kind, Kind::Background(_)) {
-        return Err(LibraryError::NotABackground { reason: format!("{} isn't a background", package.manifest().id) });
+        return Err(LibraryError::WrongType { id: package.id().to_string(), wanted: PackageType::Background });
     }
     let folder = unpack_into_library(root, &package)?;
     background_summary(&folder)
@@ -222,7 +222,7 @@ pub fn save_canvas(root: &Path, id: &QualifiedId, opened: &str, edit: SourceEdit
 /// Makes `at` seconds the moment the canvas's still is drawn from, in its `manifest.json`.
 pub fn set_preview_time(root: &Path, id: &QualifiedId, at: f32) -> Result<BackgroundSummary, LibraryError> {
     if !at.is_finite() || at < 0.0 {
-        return Err(LibraryError::InvalidTime { reason: format!("{at} isn't a time from 0 seconds on") });
+        return Err(LibraryError::InvalidTime);
     }
     let folder = canvas_folder(root, id)?;
     let editing = crate::library::editing();
@@ -270,7 +270,7 @@ pub fn check_canvas(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Can
         Err(e) => return Ok((CanvasCheck { shader_error: Some(format!("{e:#}")), problems: Vec::new(), checked: 0 }, None)),
     };
     let check = glassdeck_slang::pack::canvas_problems(&luau, &compiled.types, &sources).map_err(crate::library::checker_unavailable)?;
-    Ok((CanvasCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 }, Some(compiled.types)))
+    Ok((CanvasCheck { shader_error: None, problems: check.lines(), checked: check.checked.len() as u32 }, Some(compiled.types)))
 }
 
 /// Puts a converted video's details in its manifest, which hashing and packing it need. Every other
@@ -286,18 +286,17 @@ pub fn save_converted_details(folder: &Path) -> Result<(), LibraryError> {
 /// are, which check a canvas.
 pub fn export_background(background: &PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     let folder = &background.path;
-    let failed = crate::library::failed("exporting a background");
     match kind_of(folder) {
         Some(BackgroundKind::Canvas) => {
             let compilers = Compilers::load(native).map_err(crate::library::checker_unavailable)?;
             let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(crate::library::checker_unavailable)?;
-            pack_canvas(&compilers, &luau, folder, out).map_err(failed)
+            pack_canvas(&compilers, &luau, folder, out).map_err(crate::library::failed(crate::library::LibraryTask::Pack { id: background.id.to_string() }))
         }
         Some(BackgroundKind::Video) => {
             videos::save_details(folder)?;
-            pack_folder(folder, out).map_err(failed)
+            crate::library::pack(folder, out)
         }
-        Some(BackgroundKind::Image) => pack_folder(folder, out).map_err(failed),
+        Some(BackgroundKind::Image) => crate::library::pack(folder, out),
         None => Err(LibraryError::NotFound { id: background.id.to_string() }),
     }
 }
@@ -325,8 +324,8 @@ mod tests {
         set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), 2.5).unwrap();
         let (deck, _) = DeckManifest::read(&root.join("background.local.user.aurora")).unwrap();
         assert_eq!(deck.preview_at, Some(2.5));
-        assert!(matches!(set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), -1.0), Err(LibraryError::InvalidTime { .. })));
-        assert!(matches!(set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), f32::NAN), Err(LibraryError::InvalidTime { .. })));
+        assert!(matches!(set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), -1.0), Err(LibraryError::InvalidTime)));
+        assert!(matches!(set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), f32::NAN), Err(LibraryError::InvalidTime)));
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -351,9 +350,9 @@ mod tests {
         let widget = crate::library::NewWidget { title: "Clock".into(), id: "local.user.clock".into(), sizing: crate::library::Sizing::Fixed { size: crate::library::Dims { w: 64, h: 32 } } };
         crate::library::create_widget(&root, widget).unwrap();
         let deck = root.join("clock.deck");
-        crate::library::export_widget(&root.join("widget.local.user.clock"), &deck).unwrap();
+        crate::library::pack(&root.join("widget.local.user.clock"), &deck).unwrap();
         let elsewhere = root.join("elsewhere");
-        assert!(matches!(import_background(&elsewhere, &deck), Err(LibraryError::NotABackground { .. })));
+        assert!(matches!(import_background(&elsewhere, &deck), Err(LibraryError::WrongType { .. })));
         assert!(!elsewhere.exists(), "nothing is written for a refused .deck");
         fs::remove_dir_all(&root).unwrap();
     }
@@ -428,7 +427,7 @@ mod tests {
         rename_package(&root, &copy, "Dawn").unwrap();
         let titles: Vec<String> = list_backgrounds(&root).unwrap().backgrounds.into_iter().map(|b| b.title).collect();
         assert_eq!(titles, ["Aurora", "Dawn"]);
-        assert!(matches!(parse_new(&root, new(" ", "local.user.x", NewContent::Canvas)), Err(LibraryError::InvalidTitle { .. })));
+        assert!(matches!(parse_new(&root, new(" ", "local.user.x", NewContent::Canvas)), Err(LibraryError::MissingTitle)));
         assert!(matches!(parse_new(&root, new("X", "aurora", NewContent::Canvas)), Err(LibraryError::InvalidId { .. })));
         fs::remove_dir_all(&root).unwrap();
     }

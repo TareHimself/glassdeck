@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use glassdeck_proto::RunsOn;
 use glassdeck_package::{
-    ArmCode, Board, BoardCompiler, BoardPictures, PictureEncoder, CanvasCode, CanvasSource, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
+    ArmCode, Board, BoardCompiler, BoardPictures, OtherError, PackageError, PictureEncoder, CanvasCode, CanvasSource, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -245,7 +245,7 @@ impl Compilers {
 
 /// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas or a shader
 /// effect, which are compiled for both drivers. `runs_on` says who draws a canvas.
-pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures, runs_on: RunsOn) -> Result<Board> {
+pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures, runs_on: RunsOn) -> Result<Board, PackageError> {
     deck.write_board(out, LoadWhenNeeded::new(compilers, runs_on), BoardPictures::ForTheKeyboard(pictures))
 }
 
@@ -265,7 +265,7 @@ impl AstcPictures {
 }
 
 impl PictureEncoder for AstcPictures {
-    fn encode(&self, rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+    fn encode(&self, rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, OtherError> {
         let image = self.encoder.encode(rgba, width, height, glassdeck_astc::Block::FOUR, glassdeck_astc::Quality::Medium)?;
         Ok(zstd::bulk::compress(&image.to_file(), PICTURE_ZSTD_LEVEL)?)
     }
@@ -273,11 +273,11 @@ impl PictureEncoder for AstcPictures {
 
 /// A canvas's or shader effect's code for both drivers, for a canvas the keyboard draws.
 impl BoardCompiler for &Compilers {
-    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
-        self.canvas(source, RunsOn::Keyboard)
+    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode, OtherError> {
+        Ok(self.canvas(source, RunsOn::Keyboard)?)
     }
 
-    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
+    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode, OtherError> {
         let arm = self.effect_arm(source).context("compiling the effect for GL")?;
         let murrine = self.effect_murrine(source).context("compiling the effect for Murrine")?;
         Ok(EffectCode { arm, murrine })
@@ -300,11 +300,11 @@ impl<F> LoadWhenNeeded<F> {
 }
 
 impl<F: FnOnce() -> Result<C>, C: Borrow<Compilers>> BoardCompiler for LoadWhenNeeded<F> {
-    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
-        (self.load)()?.borrow().canvas(source, self.runs_on)
+    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode, OtherError> {
+        Ok((self.load)()?.borrow().canvas(source, self.runs_on)?)
     }
 
-    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
+    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode, OtherError> {
         (self.load)()?.borrow().compile_effect(source)
     }
 }

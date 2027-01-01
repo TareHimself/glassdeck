@@ -142,12 +142,12 @@ test("builds of one release that don't match say so, without guessing which is o
   await expect(page.getByText(/different builds of Glassdeck/)).toBeVisible();
 });
 
-test("a theme that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
+test("a kept theme with a problem gets only the sentence of the app and can be applied again", async ({ page }) => {
   const reason = "widget.local.user.clock: it's made for an older API";
   const alert = page.getByRole("alert");
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();
   await page.evaluate((reason) => window.glassdeckMock?.setThemeProblem(reason), reason);
-  await expect(alert).toContainText(reason);
+  await expect(alert).toHaveText("The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them.");
   await expect(page.getByRole("button", { name: "Select Clock" })).toBeVisible();
 
   await page.getByRole("link", { name: "Widgets", exact: true }).click();

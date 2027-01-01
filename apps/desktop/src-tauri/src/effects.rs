@@ -270,7 +270,7 @@ pub fn check_effect(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Eff
     let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(crate::library::checker_unavailable)?;
     if program_of(&folder) != Some(EffectProgram::Shader) {
         let checked = glassdeck_slang::pack::effect_problems(&luau, &folder).map_err(crate::library::checker_unavailable)?;
-        let check = EffectCheck { shader_error: None, problems: checked.check.problems, checked: checked.check.checked.len() as u32 };
+        let check = EffectCheck { shader_error: None, problems: checked.check.lines(), checked: checked.check.checked.len() as u32 };
         return Ok((check, Some(checked.types)));
     }
     let slang = glassdeck_slang::Slang::load(native).map_err(crate::library::checker_unavailable)?;
@@ -289,7 +289,7 @@ pub fn check_effect(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Eff
         Err(e) => return Ok((EffectCheck { shader_error: Some(format!("{e:#}")), problems: Vec::new(), checked: 0 }, None)),
     };
     let check = glassdeck_slang::pack::canvas_problems(&luau, &compiled.types, &sources).map_err(crate::library::checker_unavailable)?;
-    Ok((EffectCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 }, Some(compiled.types)))
+    Ok((EffectCheck { shader_error: None, problems: check.lines(), checked: check.checked.len() as u32 }, Some(compiled.types)))
 }
 
 /// Saves the editor's files, title and version, and where and how long the effect draws. The effect becomes
@@ -306,7 +306,7 @@ pub fn save_effect(root: &Path, id: &QualifiedId, opened: &str, edit: EffectEdit
 pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError> {
     let has_shader = edit.source.files.iter().any(|file| file.name == EFFECT_SOURCE);
     let program = if has_shader { Program::Shader } else { Program::Script };
-    let details = EffectDetails::new(program.into(), edit.draws.into(), edit.linger).map_err(|reason| LibraryError::InvalidEffect { reason })?;
+    let details = EffectDetails::new(program.into(), edit.draws.into(), edit.linger).map_err(|problem| crate::library::refused(problem, LibraryError::InvalidLinger { problem }))?;
     let written = write_details::<DeckFormat>(&Kind::Effect(details)).expect("an effect's details serialize");
     write_sources_and(folder, edit.source, files_of(program), |deck| {
         deck.insert("details".into(), json!(written));
@@ -314,15 +314,11 @@ pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError>
     })
 }
 
-pub fn export_effect(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
-    glassdeck_package::pack_folder(folder, out).map_err(crate::library::failed("packing a key effect"))
-}
-
 /// Unpacks an effect `.deck` as a source folder.
 pub fn import_effect(root: &Path, deck: &Path) -> Result<EffectSummary, LibraryError> {
     let package = Deck::open(deck).map_err(crate::library::not_a_package)?;
     if package.manifest().effect().is_none() {
-        return Err(LibraryError::NotAnEffect { reason: format!("{} isn't a key effect", package.manifest().id) });
+        return Err(LibraryError::WrongType { id: package.id().to_string(), wanted: PackageType::Effect });
     }
     let folder = unpack_into_library(root, &package)?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
@@ -353,11 +349,11 @@ mod tests {
         let Saved { summary: saved, revision } = save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), &opened.revision, EffectEdit { source, draws: Draws::WholeBoard, linger: 1.5 }).unwrap();
         assert_eq!((saved.version.as_str(), saved.draws, saved.linger), ("1.1.0", Draws::WholeBoard, 1.5));
         let source = SourceEdit { title: "Glow".into(), version: "1.1.0".into(), files: opened.files };
-        assert!(matches!(save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), &revision, EffectEdit { source, draws: Draws::AroundKey, linger: 20.0 }), Err(LibraryError::InvalidEffect { .. })));
+        assert!(matches!(save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), &revision, EffectEdit { source, draws: Draws::AroundKey, linger: 20.0 }), Err(LibraryError::InvalidLinger { .. })));
 
         let listed = list_effects(&root).unwrap();
         assert_eq!(listed.effects.len(), 1);
-        let deck = export_effect(&root.join(&made.id), &root.join("glow.deck")).unwrap();
+        let deck = crate::library::pack(&root.join(&made.id), &root.join("glow.deck")).unwrap();
         drop(deck);
         let other = scratch("import");
         assert_eq!(import_effect(&other, &root.join("glow.deck")).unwrap().draws, Draws::WholeBoard);

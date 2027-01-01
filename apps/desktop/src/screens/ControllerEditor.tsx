@@ -5,7 +5,6 @@ import { Card } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog } from "../components/SourcePanel";
-import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEditor";
 import { ResourceGallery } from "../components/ResourceGallery";
 import { PackageDetails, editorClass, EditorUnopened, EditorActions } from "../components/EditorParts";
@@ -48,7 +47,7 @@ export function ControllerEditor() {
         }
       />
 
-      {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
+      {editor.problem && <Problem>{editor.problem}</Problem>}
 
       <div className={editorClass.columns}>
         <SourcePanel

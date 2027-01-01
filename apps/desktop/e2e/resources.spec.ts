@@ -198,10 +198,10 @@ test("a CSS url() value is quoted, with a quote, backslash or line break in it e
 });
 
 test("a file dialog that fails says so", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_resource_files: { kind: "io" } })));
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_resource_files: { kind: "failed", task: { type: "pick_file" } } })));
   await openGallery(page);
   await page.getByRole("button", { name: "Add files" }).first().click();
-  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Couldn't open the file picker. The app log has the details." })).toBeVisible();
 });
 
 test("the gallery moves between modes only as its table lists", () => {

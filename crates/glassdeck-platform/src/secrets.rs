@@ -6,9 +6,55 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Mutex;
 
-use anyhow::{Result, anyhow, ensure};
-
 use crate::os;
+
+type Result<T> = std::result::Result<T, SecretError>;
+
+/// Why a secret couldn't be named, read or saved. It never holds the secret's value.
+#[derive(Debug)]
+pub enum SecretError {
+    Empty,
+    /// More bytes than the OS's store takes
+    TooLong { bytes: usize, longest: usize },
+    /// A package id or option path with characters a secret's name can't have
+    Name { part: NamePart, text: String },
+    /// Something other than Glassdeck saved bytes that aren't text as `secret`
+    NotText { secret: String },
+    /// The OS's store refused
+    System { doing: &'static str, secret: String, error: Box<dyn std::error::Error + Send + Sync> },
+    /// A thread panicked while it held the secrets
+    Poisoned,
+    /// This OS has no store here yet
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamePart {
+    Package,
+    OptionPath,
+}
+
+impl fmt::Display for SecretError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("the secret is empty"),
+            Self::TooLong { bytes, longest } => write!(f, "the secret is {bytes} bytes, and the longest allowed is {longest}"),
+            Self::Name { part, text } => {
+                let part = match part {
+                    NamePart::Package => "package id",
+                    NamePart::OptionPath => "option path",
+                };
+                write!(f, "{text:?} can't be a secret's {part}. Use only lowercase letters, digits, '.', '_' and '-'")
+            }
+            Self::NotText { secret } => write!(f, "{secret} isn't text"),
+            Self::System { doing, secret, error } => write!(f, "couldn't {doing} {secret}: {error}"),
+            Self::Poisoned => f.write_str("a thread panicked while it held the secrets"),
+            Self::Unsupported => write!(f, "secrets aren't supported on {} yet", std::env::consts::OS),
+        }
+    }
+}
+
+impl std::error::Error for SecretError {}
 
 /// Where a secret lives: its package's qualified id, such as `widget.local.user.weather`, and its
 /// option's path, such as `token` or `account.token`.
@@ -20,8 +66,8 @@ pub struct SecretName {
 
 impl SecretName {
     pub fn new(package: &str, path: &str) -> Result<Self> {
-        check_part("package", package)?;
-        check_part("option path", path)?;
+        check_part(NamePart::Package, package)?;
+        check_part(NamePart::OptionPath, path)?;
         Ok(Self { package: package.to_owned(), path: path.to_owned() })
     }
 
@@ -45,10 +91,9 @@ pub(crate) fn package_prefix(package: &str) -> String {
 }
 
 /// Keeps `/` and `*` out, so one package's prefix never matches another's secrets.
-pub(crate) fn check_part(what: &str, text: &str) -> Result<()> {
+pub(crate) fn check_part(part: NamePart, text: &str) -> Result<()> {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-');
-    ensure!(!text.is_empty() && text.bytes().all(allowed), "a secret's {what} can only have lowercase letters, digits, '.', '_' and '-', not {text:?}");
-    Ok(())
+    if !text.is_empty() && text.bytes().all(allowed) { Ok(()) } else { Err(SecretError::Name { part, text: text.to_owned() }) }
 }
 
 /// A secret's value. It prints as `***`, so it can't reach a log or an error by accident.
@@ -57,8 +102,7 @@ pub struct Secret(String);
 
 impl Secret {
     pub fn new(value: String) -> Result<Self> {
-        ensure!(!value.is_empty(), "a secret can't be empty");
-        Ok(Self(value))
+        if value.is_empty() { Err(SecretError::Empty) } else { Ok(Self(value)) }
     }
 
     pub fn expose(&self) -> &str {
@@ -105,7 +149,7 @@ pub struct MemorySecrets(Mutex<BTreeMap<SecretName, Secret>>);
 
 impl MemorySecrets {
     fn with<T>(&self, f: impl FnOnce(&mut BTreeMap<SecretName, Secret>) -> T) -> Result<T> {
-        let mut secrets = self.0.lock().map_err(|_| anyhow!("a thread panicked while it held the secrets"))?;
+        let mut secrets = self.0.lock().map_err(|_| SecretError::Poisoned)?;
         Ok(f(&mut secrets))
     }
 }
@@ -128,12 +172,12 @@ impl SecretStore for MemorySecrets {
     }
 
     fn paths(&self, package: &str) -> Result<Vec<String>> {
-        check_part("package", package)?;
+        check_part(NamePart::Package, package)?;
         self.with(|secrets| secrets.keys().filter(|name| name.package == package).map(|name| name.path.clone()).collect())
     }
 
     fn delete_package(&self, package: &str) -> Result<()> {
-        check_part("package", package)?;
+        check_part(NamePart::Package, package)?;
         self.with(|secrets| secrets.retain(|name, _| name.package != package))
     }
 }

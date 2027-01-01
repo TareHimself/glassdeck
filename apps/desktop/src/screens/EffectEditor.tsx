@@ -13,7 +13,6 @@ import { Problem } from "../components/Problem";
 import { RunNote } from "../components/RunNote";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { forgetEffectStill, useEffectPreview, useStripKeys, type LayerKey } from "../effects";
-import { describeLibraryError } from "../library";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { EDIT_SETTLE_MS, listOf, openedAs, useSourceEditor, type Check, sourceProps } from "../sourceEditor";
@@ -100,7 +99,7 @@ export function EffectEditor() {
       runLog.saved(runStatus);
       forgetEffectStill(id);
     },
-    refuse: () => (linger === null ? { kind: "invalid_effect", reason: t("effectEditor.lingerRange", { longest: MAX_LINGER }) } : null),
+    refuse: () => (linger === null ? t("errors.lingerRange", { longest: MAX_LINGER }) : null),
     edited: (effect) => draws !== effect.draws || linger !== (effect.linger ?? 0),
   });
   const { loaded, files, setFiles, check } = editor;
@@ -154,7 +153,7 @@ export function EffectEditor() {
       />
 
       <IncompatibleNote pkg={effect} />
-      {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
+      {editor.problem && <Problem>{editor.problem}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
       <div className={editorClass.columns}>

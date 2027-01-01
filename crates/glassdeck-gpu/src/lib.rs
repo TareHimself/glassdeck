@@ -34,7 +34,7 @@ pub const BUILT_IN: &[u8] = include_bytes!("../builtin/gradient.board");
 
 /// The built-in gradient's package.
 pub fn built_in_package() -> anyhow::Result<glassdeck_package::Board> {
-    glassdeck_package::Board::built_in(BUILT_IN)
+    Ok(glassdeck_package::Board::built_in(BUILT_IN)?)
 }
 
 /// The built-in gradient, ready to run.

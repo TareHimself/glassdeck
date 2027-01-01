@@ -245,11 +245,11 @@ test("the theme's key effect reads Keyboard up to date in its editor", async ({ 
   await expect(upToDate(page)).toBeDisabled();
 });
 
-test("a canvas that couldn't be compiled for Murrine isn't applied, and says why", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.murrine-fails", "a thread needs 5000 bytes of stack"));
+test("a canvas that couldn't be built for the keyboard isn't applied, and is named", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.murrine-fails", "background.local.user.aurora"));
   await page.goto("/backgrounds/background.local.user.aurora");
   await page.getByRole("button", { name: "Apply to keyboard" }).click();
-  const message = "compiling the canvas for Murrine: a thread needs 5000 bytes of stack";
+  const message = "Couldn't build background.local.user.aurora for the keyboard. Open it to look for errors. The app log has the details.";
   await expect(page.getByText(message, { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
 });

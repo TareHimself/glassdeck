@@ -13,7 +13,6 @@ use crate::copies::{LibraryCopies, LibraryCopy};
 use crate::glassdeckd::{self, Glassdeckd, GlassdeckdError};
 use crate::key_layers;
 use crate::library::{self, LibraryError};
-use crate::logged::logged;
 use crate::native::native_libraries;
 use crate::quit::{Busy, Task};
 use crate::secrets::ChosenSecrets;
@@ -63,11 +62,8 @@ pub async fn stream_snapshot(glassdeckd: State<'_, Glassdeckd>, name: String) ->
 #[derive(Clone, Debug, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ApplyError {
-    /// A package couldn't be packed from the library
+    /// A package couldn't be packed from the library, or a secret typed into the app couldn't be stored
     Library { error: LibraryError },
-    /// A secret typed into the app couldn't be stored
-    /// Secrets couldn't be kept in Windows' credential store; the log says why
-    Secrets,
     Glassdeckd { error: GlassdeckdError },
 }
 
@@ -114,7 +110,7 @@ pub async fn apply_theme(
     })
     .await
     .map_err(|error| ApplyError::Library { error })?;
-    secrets.store_chosen().map_err(|e| logged("keeping the chosen secrets", &e, ApplyError::Secrets))?;
+    secrets.store_chosen().map_err(|error| ApplyError::Library { error })?;
     let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
     busy.completed();
     Ok(Applied { theme })

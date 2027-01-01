@@ -9,7 +9,7 @@ use super::pictures::{add_image, add_pressable, apply, changed_sample, play_on};
 use super::running::add_controller;
 use super::writing::with_ai;
 use super::*;
-use crate::apply_request::{Pressed, Stage};
+use crate::apply_request::{ApplyFailure, Pressed, Stage};
 use crate::check::Folders;
 
 const CLOCK: &str = "widget.local.user.clock";
@@ -249,7 +249,7 @@ fn only_what_the_dialog_lists_is_applied() {
         }
         let id = room.app.question.shown().unwrap().id;
         fs::remove_dir_all(library.join("widget.local.user.clock")).unwrap();
-        assert!(matches!(press(&room, id, Pressed::Apply), (false, Some(Stage::Failed { why })) if why.contains(CLOCK)));
+        assert!(matches!(press(&room, id, Pressed::Apply), (false, Some(Stage::Failed { why: ApplyFailure::CantApplyNow { why } })) if why.contains(CLOCK)));
         add_sample(&library, "widgets/clock");
         assert_eq!(press(&room, id, Pressed::Apply), (false, Some(Stage::Asking { changed: true })));
         let id = room.app.question.shown().unwrap().id;
@@ -274,7 +274,7 @@ fn a_keyboard_that_isnt_set_up_or_is_being_updated_cant_be_asked_for() {
 #[test]
 fn an_ai_is_told_what_the_user_answered() {
     let room = asking_room("asking-answers");
-    let failed = || Pressed::ApplyFailed { why: "The keyboard isn't connected".into() };
+    let failed = || Pressed::ApplyFailed { why: ApplyFailure::Refused { shown: "The keyboard isn't connected".into() } };
     let answers = [
         (vec![Pressed::Apply, Pressed::Applied], "applied", "it's applied"),
         (vec![Pressed::Close], "no", "Nothing changed"),

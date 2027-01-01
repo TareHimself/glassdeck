@@ -3,6 +3,7 @@
 //! `video.mp4` in the keyboard's spec once converted; its still is in the app's cache (see `stills`).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -19,7 +20,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::backgrounds::{BackgroundSummary, VIDEO_RECORD, background_summary, typed_background};
-use crate::library::{LibraryError, io, read_manifest};
+use crate::library::{LibraryError, io, read_manifest, refused};
 use crate::logged::logged;
 use crate::quit::{Busy, Task};
 
@@ -39,19 +40,40 @@ pub struct VideoCut {
     pub end: f64,
 }
 
+/// Why a video can't be cut like that. Times are in seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CutError {
+    Crop { crop: f32 },
+    EmptyLoop { start: f64, end: f64 },
+    EndsAfterTheVideo { end: f64, length: f64 },
+}
+
+impl fmt::Display for CutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Crop { crop } => write!(f, "crop is {crop}, but it must be 0 to 1"),
+            Self::EmptyLoop { start, end } => write!(f, "the loop goes from {start} s to {end} s, but it must end after it starts"),
+            Self::EndsAfterTheVideo { end, length } => write!(f, "the loop ends at {end} s, but the video is {length:.1} s long"),
+        }
+    }
+}
+
+impl std::error::Error for CutError {}
+
 impl VideoCut {
-    fn parse(self, length: Option<f64>) -> Result<Cut, LibraryError> {
-        let bad = |reason: String| LibraryError::InvalidCut { reason };
+    pub(crate) fn parse(self, length: Option<f64>) -> Result<Cut, LibraryError> {
+        let bad = |problem: CutError| refused(problem, LibraryError::InvalidCut { problem });
         if !(0.0..=1.0).contains(&self.crop) {
-            return Err(bad(format!("crop {} isn't between 0 and 1", self.crop)));
+            return Err(bad(CutError::Crop { crop: self.crop }));
         }
         if self.start < 0.0 || self.end <= self.start {
-            return Err(bad(format!("the loop {}s to {}s is empty", self.start, self.end)));
+            return Err(bad(CutError::EmptyLoop { start: self.start, end: self.end }));
         }
         if let Some(length) = length
             && self.end > length + 0.5
         {
-            return Err(bad(format!("the loop ends at {}s, after the video's {length:.1}s", self.end)));
+            return Err(bad(CutError::EndsAfterTheVideo { end: self.end, length }));
         }
         Ok(Cut { crop: self.crop, start: self.start, end: Some(self.end) })
     }
@@ -299,7 +321,7 @@ pub fn read_video(root: &Path, id: &QualifiedId, conversions: &Conversions) -> R
 /// Makes the converted video's frame at `seconds` its still, keeping the time in `manifest.json`; the new image.
 pub fn set_preview(root: &Path, id: &QualifiedId, seconds: f64) -> Result<String, LibraryError> {
     if !seconds.is_finite() || seconds < 0.0 {
-        return Err(LibraryError::InvalidTime { reason: format!("{seconds} isn't a time from 0 seconds on") });
+        return Err(LibraryError::InvalidTime);
     }
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
     let bad = |e: anyhow::Error| logged("setting a video's preview", &e, LibraryError::BadVideo);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { commands } from "../bindings";
+import { describeLayerError } from "../libraryErrors";
 import type { SubLayerType } from "../subLayers";
 import { Button, ButtonRow, Dialog, Field, Input, Segments, Stack, Text } from "../ui";
 import { t } from "../texts";
@@ -17,7 +18,7 @@ function useNameProblem(name: string, others: string[]) {
     if (!name) return;
     let stale = false;
     void commands.subLayerNameProblem(name, beside.split(" ").filter(Boolean)).then((problem) => {
-      if (!stale) setChecked({ name, problem });
+      if (!stale) setChecked({ name, problem: problem && describeLayerError(problem) });
     });
     return () => {
       stale = true;

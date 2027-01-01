@@ -40,7 +40,7 @@ test("a library that can't be listed says so once, and nothing reads as missing"
   const denied = { kind: "io" };
   await failing(page, { list_backgrounds: denied, list_widgets: denied, list_effects: denied });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toHaveCount(1);
+  await expect(page.getByRole("alert").filter({ hasText: "Couldn't read or write a file. The app log has the details." })).toHaveCount(1);
   await expect(effectCard(page)).toContainText("effect.local.user.sparkle");
   await expect(page.getByText("Missing effect")).toHaveCount(0);
 });
@@ -52,7 +52,7 @@ test("the Overview says why a layer cannot be opened and offers Apply", async ({
   await page.evaluate(() => window.glassdeckMock?.breakLayer("layer.local.user.music"));
   await page.getByRole("link", { name: "Widgets", exact: true }).click();
   await page.getByRole("link", { name: "Overview" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: 'layer.local.user.music can\'t be opened. It has a mistake: on line 5: write "id" instead of "key"' })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: 'layer.local.user.music can\'t be opened. A key from key_set.local.user.media has "key" in manifest.json. Rename it to "id", and add a "type".' })).toBeVisible();
   await expect(apply).toHaveText("Apply to keyboard");
   await expect(apply).toBeEnabled();
   await page.getByRole("link", { name: "Key layers" }).click();
@@ -62,7 +62,7 @@ test("the Overview says why a layer cannot be opened and offers Apply", async ({
 test("widget previews that can't start say so", async ({ page }) => {
   await failing(page, { preview_widget_layer: { kind: "io" } });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Couldn't read or write a file. The app log has the details." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Select Clock" })).toContainText("Clock");
 });
 
@@ -74,7 +74,7 @@ test("a secret that can't be kept says so by its options", async ({ page }) => {
   const token = page.getByLabel("API token");
   await token.fill("sk-live-4417");
   await token.press("Enter");
-  await expect(page.getByText("Something went wrong. The app log has the details.")).toBeVisible();
+  await expect(page.getByText("Couldn't read or write a file. The app log has the details.")).toBeVisible();
   await expect(token).toHaveAttribute("placeholder", "Not set");
   await expect(page.getByLabel("City")).toBeVisible();
 });

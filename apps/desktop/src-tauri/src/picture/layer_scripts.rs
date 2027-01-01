@@ -112,7 +112,7 @@ impl LayerScripts {
     pub fn turn_off(&mut self, layer: &LayerId) {
         if let Some(running) = self.running.remove(layer) {
             if let Some(error) = running.keys.script.unload().error {
-                self.log.add(&layer.0, LogKind::Error, error);
+                self.log.add(&layer.0, LogKind::Error, error.to_string());
             }
             self.now.remove(layer);
             self.off.insert(layer.clone());

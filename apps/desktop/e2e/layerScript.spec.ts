@@ -110,14 +110,14 @@ test("the layer editor lists only the keys of key sets beside fixed and dynamic 
   expect(onDisk?.sub_layers).toEqual([newSubLayer("loadout", "dynamic"), ...starCitizenLayer().sub_layers]);
 });
 
-test("the Key layers tab shows that a layer stopped and why", async ({ page }) => {
+test("the Key layers tab shows that a layer stopped and what to do", async ({ page }) => {
   await open(page);
   await page.goto("/key-layers");
   await expect(button(page, "Remove Star Citizen from Base")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   const stop = (error: string | null) => page.evaluate(([layer, error]) => window.glassdeckMock?.setStoppedLayers(error ? [{ layer, error }] : []), [STAR_CITIZEN, error] as const);
   await stop("keyboard.luau:12: attempt to index nil with 'mode'");
-  await expect(page.getByRole("alert")).toHaveText("Stopped: keyboard.luau:12: attempt to index nil with 'mode'. Save a change and apply it to start it again.");
+  await expect(page.getByRole("alert")).toHaveText("This layer's script stopped. Fix it in its editor, then apply again.");
   await stop(null);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
