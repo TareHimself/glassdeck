@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const CLOCK = "widget.local.user.clock";
 const AURORA = "background.local.user.aurora";
-const WHY = "Made for API 0.2, and crashed on 0.7";
+const WHY = "Made for API 0.2 and crashed on API 0.7";
 
 const blocked = (id: string, deck = "abc") => ({
   package: id,

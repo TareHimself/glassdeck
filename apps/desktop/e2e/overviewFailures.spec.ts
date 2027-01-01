@@ -8,7 +8,7 @@ const effectCard = (page: Page) => page.locator("section", { has: page.getByRole
 test("a theme that can't be read says so", async ({ page }) => {
   await failing(page, { theme: { kind: "bad_answer" } });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "glassdeckd sent an answer the app can't read." })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Couldn't read the answer from glassdeckd. The app log has the details." })).toBeVisible();
 });
 
 test("while glassdeckd starts, the Overview waits for it instead of saying it isn't running", async ({ page }) => {

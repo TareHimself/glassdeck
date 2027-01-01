@@ -18,7 +18,7 @@ test("a wrong id says what an id looks like", async ({ page }) => {
   await page.locator("header").getByRole("button", { name: "New widget" }).click();
   await page.getByLabel("Title").fill("My Clock");
   await page.getByRole("button", { name: "Create" }).click();
-  await expect(alert(page)).toHaveText('"My Clock" can\'t be used as an id. Use three parts of a to z, 0 to 9 and -, with dots between them, for example local.user.clock.');
+  await expect(alert(page)).toHaveText('"My Clock" isn\'t a valid id. Use three parts separated by dots, each made of a to z, 0 to 9 and -, for example local.user.clock.');
 });
 
 test("a wrong version says what a version looks like", async ({ page }) => {
@@ -26,7 +26,7 @@ test("a wrong version says what a version looks like", async ({ page }) => {
   await page.goto(`/widgets/${CLOCK}`);
   await page.getByLabel("Version").fill("1.x");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(alert(page)).toHaveText('"1.x" isn\'t a version. Use three numbers with dots between them, for example 1.0.2.');
+  await expect(alert(page)).toHaveText('"1.x" isn\'t a valid version. Use three numbers separated by dots, for example 1.0.2.');
 });
 
 test("a wrong sub-layer name says which characters it can have", async ({ page }) => {
@@ -103,15 +103,15 @@ async function expectRefusal(page: Page, error: ApiError, says: string) {
 }
 
 test("glassdeckd refuses a package and the app names it", async ({ page }) => {
-  await expectRefusal(page, { code: "broken_package", error: RAW, package: CLOCK }, `${CLOCK} has a mistake, so it can't go on the keyboard. Open it to look for errors. The app log has the details.`);
+  await expectRefusal(page, { code: "broken_package", error: RAW, package: CLOCK }, `${CLOCK} has an error, so it can't go on the keyboard. Open it to look for errors. The app log has the details.`);
 });
 
 test("an old stream that is still stopping doesn't read as a refusal", async ({ page }) => {
-  await expectRefusal(page, { code: "conflict", error: RAW, package: null }, "glassdeckd is busy. Try again in a moment.");
+  await expectRefusal(page, { code: "conflict", error: RAW, package: null }, "glassdeckd is still working on another change. Try again in a moment.");
 });
 
 test("the keyboard refuses a package and the app names it", async ({ page }) => {
-  await expectRefusal(page, { code: "keyboard_refused", error: RAW, package: CLOCK }, `The keyboard couldn't install ${CLOCK}. The app log has the details.`);
+  await expectRefusal(page, { code: "keyboard_refused", error: RAW, package: CLOCK }, `Couldn't install ${CLOCK} on the keyboard. The app log has the details.`);
 });
 
 test("unreadable options show their error only in the editor", async ({ page }) => {
@@ -124,7 +124,7 @@ test("unreadable options show their error only in the editor", async ({ page }) 
   await expect(page.getByText(`config.luau:3: ${message}`)).toBeVisible();
   await page.goto("/");
   await page.getByRole("button", { name: "Select Clock" }).click();
-  await expect(page.getByText("The options can't be read. Open the package to see why.")).toBeVisible();
+  await expect(page.getByText("Couldn't read the options. Open the package to see why.")).toBeVisible();
   await expect(page.getByText(message)).toHaveCount(0);
 });
 

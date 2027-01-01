@@ -28,7 +28,7 @@ function useReading(on: boolean): Reading {
       if (stopped) return;
       setReading((before) =>
         result.status === "error"
-          ? { ...before, problem: describeKeyboardError(result.error) }
+          ? { ...before, problem: describeKeyboardError(result.error, "readKeys") }
           : {
               read: result.data,
               histories: result.data.state === "keys" ? nextHistories(before.histories, result.data.keys) : before.histories,
@@ -57,7 +57,7 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
   const shown = draft ?? keyNow.actuation;
   const send = async (to: number | null) => {
     const result = await commands.setKeyActuation(index, to);
-    setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
+    setProblem(result.status === "error" ? describeKeyboardError(result.error, "setActuation") : null);
     setDraft(null);
   };
   const sendDraft = () => {

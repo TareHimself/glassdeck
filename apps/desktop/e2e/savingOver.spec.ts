@@ -91,7 +91,7 @@ test("a changed sub-layer cannot be put back once the version on disk is used", 
     await page.goto("/layers");
     await page.goto(`/layers/${STAR_CITIZEN}`);
     await page.getByRole("group", { name: "flight", exact: true }).click();
-    await button(page, "More for flight").click();
+    await button(page, "More actions for flight").click();
     await page.getByRole("menuitem", { name: step }).click();
     if (step === "Rename") {
       await page.getByRole("dialog").getByLabel("Name").fill("cruise");

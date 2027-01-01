@@ -88,7 +88,7 @@ export const DESIGN_STATES: DesignState[] = [
   { name: "layer-new", library: SUB_LAYERS_LIBRARY, board: "SubLayersNewLayer", app: "/layers/new", appSteps: press("Save") },
   { name: "layer-dynamic", library: SUB_LAYERS_LIBRARY, board: "SubLayersDynamic", app: STAR_CITIZEN_PAGE, appSteps: row("binds") },
   { name: "layer-taken-name", library: SUB_LAYERS_LIBRARY, board: "SubLayersDialog", app: STAR_CITIZEN_PAGE, appSteps: steps(press("Add sub-layer"), named("combat")), dialogOnly: true },
-  { name: "layer-renamed", library: SUB_LAYERS_LIBRARY, board: "SubLayersRenamed", app: STAR_CITIZEN_PAGE, appSteps: steps(withKey("combat", "1, Text"), press("More for combat"), item("Rename"), named("dogfight"), inDialog("Rename")) },
+  { name: "layer-renamed", library: SUB_LAYERS_LIBRARY, board: "SubLayersRenamed", app: STAR_CITIZEN_PAGE, appSteps: steps(withKey("combat", "1, Text"), press("More actions for combat"), item("Rename"), named("dogfight"), inDialog("Rename")) },
   { name: "key-sets", library: BOARD_LIBRARY, board: "KeySets", app: "/key-sets" },
   { name: "add-key-set", library: BOARD_LIBRARY, board: "KeySetsSelect", app: "/layers/layer.local.user.music", appSteps: press("Add key set") },
   { name: "key-set-keys", library: BOARD_LIBRARY, board: "KeySetPage", app: `${OBS}/keys` },

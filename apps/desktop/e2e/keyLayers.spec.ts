@@ -142,7 +142,7 @@ test("the Layer editor places a key dragged onto the keyboard", async ({ page })
   await page.getByRole("button", { name: "Remove from main" }).click();
   await expect(page.getByRole("tab", { name: "Key" })).toBeDisabled();
   await expect(page.getByText("1 key placed")).toBeVisible();
-  await page.getByRole("button", { name: "Take Media out of this layer" }).click();
+  await page.getByRole("button", { name: "Remove Media from this layer" }).click();
   await expect(page.getByText("0 keys placed")).toBeVisible();
 });
 

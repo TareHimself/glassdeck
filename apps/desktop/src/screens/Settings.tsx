@@ -77,7 +77,7 @@ function Logs() {
     setDownloading(true);
     const result = await commands.saveKeyboardLogs();
     setDownloading(false);
-    setProblem(result.status === "ok" ? null : describeKeyboardError(result.error));
+    setProblem(result.status === "ok" ? null : describeKeyboardError(result.error, "downloadLogs"));
   };
 
   const button = (

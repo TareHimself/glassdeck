@@ -22,7 +22,7 @@ const open = async (page: Page, script = "") => {
 };
 
 const rename = async (page: Page, from: string, to: string) => {
-  await button(page, `More for ${from}`).click();
+  await button(page, `More actions for ${from}`).click();
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill(to);
   await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();

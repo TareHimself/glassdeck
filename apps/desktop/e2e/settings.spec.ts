@@ -27,7 +27,7 @@ test("closing the window keeps the app in the tray until Quit is chosen, and the
 test("settings that can't be read say so, and choosing one replaces them", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("glassdeck.mock.settings-problem", ""));
   await page.goto("/settings");
-  await expect(page.getByRole("alert")).toHaveText("Your settings couldn't be read. Choosing one saves them again.");
+  await expect(page.getByRole("alert")).toHaveText("Couldn't read your settings. Change any setting to save them again.");
   await expect(tray(page)).not.toBeChecked();
   await expect(quit(page)).not.toBeChecked();
   await choose(page, "Keep running in the tray");
@@ -40,7 +40,7 @@ test("a choice that can't be saved isn't shown as chosen", async ({ page }) => {
   await page.goto("/settings");
   await expect(tray(page)).toBeChecked();
   await choose(page, "Quit Glassdeck");
-  await expect(page.getByRole("alert")).toHaveText("That setting couldn't be saved.");
+  await expect(page.getByRole("alert")).toHaveText("Couldn't save that setting.");
   await expect(tray(page)).toBeChecked();
   await expect(quit(page)).not.toBeChecked();
 });

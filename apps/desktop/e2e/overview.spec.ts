@@ -147,7 +147,7 @@ test("a kept theme with a problem gets only the sentence of the app and can be a
   const alert = page.getByRole("alert");
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();
   await page.evaluate((reason) => window.glassdeckMock?.setThemeProblem(reason), reason);
-  await expect(alert).toHaveText("The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them.");
+  await expect(alert).toHaveText("Couldn't load the saved theme, so the keyboard stays as it is. Apply the theme again.");
   await expect(page.getByRole("button", { name: "Select Clock" })).toBeVisible();
 
   await page.getByRole("link", { name: "Widgets", exact: true }).click();
