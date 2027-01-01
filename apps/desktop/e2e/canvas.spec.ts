@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+
+const shader = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", `${name}.essl`), "utf8");
 
 /**
  * The built-in gradient's real shader (e2e/fixtures/gradient.essl, Slang's output as packed in
@@ -6,9 +10,8 @@ import { expect, test } from "@playwright/test";
  */
 test("the gradient's real Slang shader draws in WebGL2 with its inputs", async ({ page }) => {
   await page.goto("/");
-  const center = await page.evaluate(async () => {
-    const { CanvasRenderer } = await import("/src/canvasRenderer.ts");
-    const fragment: string = (await import("/e2e/fixtures/gradient.essl?raw")).default;
+  const center = await page.evaluate(async (fragment) => {
+    const { CanvasRenderer } = await window.glassdeckMock!.canvasRenderer();
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
     const renderer = await CanvasRenderer.create(canvas);
@@ -35,7 +38,7 @@ test("the gradient's real Slang shader draws in WebGL2 with its inputs", async (
     const pixel = new Uint8Array(4);
     gl.readPixels(480, 270, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     return Array.from(pixel);
-  });
+  }, shader("gradient"));
   const [r = 0, g = 0, b = 0, a = 0] = center;
   expect(a).toBe(255);
   expect(r + g + b, `the colours the inputs set, not black: ${center}`).toBeGreaterThan(60);
@@ -44,9 +47,8 @@ test("the gradient's real Slang shader draws in WebGL2 with its inputs", async (
 /** The audio spectrum's real shader (e2e/fixtures/spectrum.essl), whose levels are an array input. */
 test("an array input reaches the shader", async ({ page }) => {
   await page.goto("/");
-  const [low, high] = await page.evaluate(async () => {
-    const { CanvasRenderer } = await import("/src/canvasRenderer.ts");
-    const fragment: string = (await import("/e2e/fixtures/spectrum.essl?raw")).default;
+  const [low, high] = await page.evaluate(async (fragment) => {
+    const { CanvasRenderer } = await window.glassdeckMock!.canvasRenderer();
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
     const renderer = await CanvasRenderer.create(canvas);
@@ -63,7 +65,7 @@ test("an array input reaches the shader", async ({ page }) => {
       return pixel[0]! + pixel[1]! + pixel[2]!;
     };
     return [brightness(100), brightness(860)];
-  });
+  }, shader("spectrum"));
   expect(low, "a band set to 0.9 draws a bar").toBeGreaterThan(200);
   expect(high, "a silent band draws none").toBeLessThan(80);
 });
@@ -71,10 +73,8 @@ test("an array input reaches the shader", async ({ page }) => {
 /** Flow's real shaders (e2e/fixtures/flow-pass.essl and flow.essl): its pass reads its own last frame. */
 test("a feedback target keeps last frame's picture", async ({ page }) => {
   await page.goto("/");
-  const [after1, after20] = await page.evaluate(async () => {
-    const { CanvasRenderer } = await import("/src/canvasRenderer.ts");
-    const pass: string = (await import("/e2e/fixtures/flow-pass.essl?raw")).default;
-    const fragment: string = (await import("/e2e/fixtures/flow.essl?raw")).default;
+  const [after1, after20] = await page.evaluate(async ({ pass, fragment }) => {
+    const { CanvasRenderer } = await window.glassdeckMock!.canvasRenderer();
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
     const renderer = await CanvasRenderer.create(canvas);
@@ -102,7 +102,7 @@ test("a feedback target keeps last frame's picture", async ({ page }) => {
       if (index === 0 || index === 19) results.push(brightness());
     }
     return results;
-  });
+  }, { pass: shader("flow-pass"), fragment: shader("flow") });
   // Every frame gets the same inputs, so without the history frame 20 would match frame 1 exactly.
   expect(after20, `ink builds up over frames: ${after1} then ${after20}`).toBeGreaterThan((after1 ?? 0) * 1.1);
 });

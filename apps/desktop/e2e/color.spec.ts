@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { PanelItem } from "../src/bindings";
 import { fromHsva, parseColor, toHsva } from "../src/color";
+import type { MockLibrary } from "../src/mock/backend";
 
 test("colours are read as config.luau reads them", () => {
   expect(parseColor("#F80")).toBe("#ff8800ff");
@@ -68,11 +70,9 @@ test("the hue stays where it was when the colour is dragged to black and back", 
 });
 
 test("without alpha there's no opacity to pick, and the colour keeps its own", async ({ page }) => {
-  await page.route("**/src/mock/backend.ts*", async (route) => {
-    const response = await route.fetch();
-    const body = (await response.text()).replaceAll("#50ffb4ff", "#50ffb480").replace("alpha: true", "alpha: false");
-    await route.fulfill({ response, body });
-  });
+  const low: PanelItem = { item: "option", path: "low", label: "Low colour", kind: { type: "color", default: "#50ffb480", alpha: false }, value: "#50ffb480", visible: true, hint: null };
+  const library: MockLibrary = { options: { "background.local.user.aurora": { set: [low], keys: {} } } };
+  await page.addInitScript((library) => localStorage.setItem("glassdeck.mock.library", library), JSON.stringify(library));
   await page.goto("/backgrounds/background.local.user.aurora");
   const field = page.getByLabel("Low colour");
   await expect(field).toHaveText("#50ffb450%");

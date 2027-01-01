@@ -35,7 +35,7 @@ This serves the app at `http://localhost:1421` with a fake backend from `src/moc
 pnpm test:e2e
 ```
 
-This runs the Playwright tests in `e2e/` against that mode, in the Edge already installed on your PC, so Playwright downloads no browser. A test can change the fake keyboard and other state through `window.glassdeckMock`. If the app calls a command that has no handler in `src/mock/backend.ts`, the call throws, so add a handler with every new command.
+This builds the app in that mode and runs the Playwright tests in `e2e/` against the build, in the Edge already installed on your PC, so Playwright downloads no browser. A test can change the fake keyboard and other state through `window.glassdeckMock`. If the app calls a command that has no handler in `src/mock/backend.ts`, the call throws, so add a handler with every new command.
 
 ## Icon
 

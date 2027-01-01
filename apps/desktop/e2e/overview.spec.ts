@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FIRST_FRAME_MS } from "./fixtures/stream";
 import type { MockLibrary } from "../src/mock/backend";
 import { BACKGROUNDS } from "../src/mock/fixtures";
 
@@ -206,7 +207,7 @@ test("an attached stream plays live over WebRTC and the session ends with it", a
   await page.getByRole("option", { name: "monitor-1" }).click();
   const video = page.getByLabel("monitor-1 live");
   await expect(video).toBeVisible({ timeout: 10_000 });
-  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(480);
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: FIRST_FRAME_MS }).toBe(480);
   expect(await page.evaluate(() => window.glassdeckMock?.watching())).toBe(1);
   await streamCard.getByRole("button", { name: /Stream/ }).click();
   await page.getByRole("option", { name: "None" }).click();

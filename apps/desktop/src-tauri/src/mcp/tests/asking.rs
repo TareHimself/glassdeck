@@ -426,6 +426,16 @@ fn the_same_asked_twice_while_it_builds_is_one_question() {
     });
 }
 
+/// Waits until the window was brought to the front that often.
+async fn shown_times(room: &Room, times: usize) {
+    let shown = async {
+        while room.app.shown.lock().unwrap().len() < times {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), shown).await.expect("asking again brings the window to the front again");
+}
+
 #[test]
 fn the_same_question_waits_for_the_answer_and_another_is_refused() {
     let room = asking_room("asking-twice");
@@ -438,9 +448,8 @@ fn the_same_question_waits_for_the_answer_and_another_is_refused() {
             let shown = tokio::task::spawn_blocking(move || user.join().unwrap()).await.unwrap();
             let refused = third.call("ask_to_apply", json!({ "fn_layers": [] , "layers": [{ "id": "layer.local.user.desk", "controlled": false }] })).await.unwrap_err();
             assert!(refused.contains("already asking"), "{refused}");
-            let later = room.app.question.clone();
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            later.press(shown.id, Pressed::Close).unwrap();
+            shown_times(&room, 2).await;
+            room.app.question.press(shown.id, Pressed::Close).unwrap();
         };
         let again = async {
             while room.app.question.shown().is_none() {
@@ -452,6 +461,6 @@ fn the_same_question_waits_for_the_answer_and_another_is_refused() {
         assert_eq!((&first.unwrap()["answer"], &second.unwrap()["answer"]), (&json!("no"), &json!("no")));
     });
     let shown = room.app.shown.lock().unwrap();
-    assert_eq!(shown.len(), 2, "asking again brings the window to the front again");
+    assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].id, shown[1].id);
 }

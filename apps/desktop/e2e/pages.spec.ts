@@ -1,9 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FIRST_FRAME_MS } from "./fixtures/stream";
 
 type PageState = { name: string; path: string; failing?: Record<string, unknown>; setUp?: (page: Page) => Promise<void>; live?: (page: Page) => ReturnType<Page["locator"]>[] };
 
 const card = (page: Page, title: string) => page.locator("section", { has: page.getByRole("heading", { name: title, exact: true }) });
 const converting = (fraction: number) => (page: Page) => page.evaluate((fraction) => window.glassdeckMock?.sendVideo({ id: "background.local.user.rain", state: { state: "converting", fraction } }), fraction);
+
+/** The graph moves until the held key fills it, about 4 seconds of reads and longer on a busy PC. */
+const heldThroughout = async (page: Page) => {
+  const line = page.getByRole("img", { name: /^Travel of L/ }).locator("polyline");
+  const heights = async () => new Set((await line.getAttribute("points"))?.split(" ").map((point) => point.split(",")[1]));
+  await expect.poll(async () => (await heights()).size, { timeout: 20_000 }).toBe(1);
+};
 
 const STATES: PageState[] = [
   { name: "overview", path: "/" },
@@ -17,7 +25,7 @@ const STATES: PageState[] = [
   { name: "key-set-editor", path: "/key-sets/key_set.local.user.obs" },
   { name: "layer-editor", path: "/layers/layer.local.user.music" },
   { name: "keyboard", path: "/keyboard" },
-  { name: "key-actuation", path: "/keyboard/actuation?still-travel" },
+  { name: "key-actuation", path: "/keyboard/actuation?still-travel", setUp: heldThroughout },
   { name: "settings", path: "/settings" },
   { name: "video", path: "/backgrounds/background.local.user.rain" },
   { name: "image", path: "/backgrounds/background.local.user.mountain-dawn" },
@@ -47,7 +55,7 @@ const STATES: PageState[] = [
       await card(page, "Stream").getByRole("button", { name: /Stream/ }).click();
       await page.getByRole("option", { name: "monitor-1" }).click();
       await expect(card(page, "Stream").getByText("Live")).toHaveAttribute("data-live", "true");
-      await expect(page.getByLabel("monitor-1 live")).not.toHaveAttribute("data-hidden");
+      await expect(page.getByLabel("monitor-1 live")).not.toHaveAttribute("data-hidden", { timeout: FIRST_FRAME_MS });
       // The mock's stream moves, so no two pictures of it are the same
       await page.addStyleTag({ content: "video { visibility: hidden }" });
     },
